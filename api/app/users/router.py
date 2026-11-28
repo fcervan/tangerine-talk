@@ -8,11 +8,13 @@ from datetime import timedelta
 from fastapi import APIRouter, HTTPException, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth.cookies import clear_auth_cookies
 from ..auth.deps import CurrentUser, OwnerUser, SessionDep
 from ..auth.schemas import (
     DeleteMeIn,
+    InferenceCredentialIn,
     InviteCreated,
     InviteIn,
     InviteOut,
@@ -21,13 +23,24 @@ from ..auth.schemas import (
     OnboardingIn,
     OnboardingOut,
     PasswordChangeIn,
+    ProviderKeyIn,
     UserOut,
 )
 from ..config import settings
 from ..i18n import exercise_mode
 from ..mail import send_invite
-from ..models import AuthSession, Invite, ProviderCredential, User, UserLessonProgress
+from ..models import (
+    AuthSession,
+    Invite,
+    ProviderCredential,
+    ProviderRoute,
+    User,
+    UserLessonProgress,
+)
 from ..models.base import utcnow
+from ..providers.catalog import get_spec
+from ..providers.routes import replace_routes, routes_by_role
+from ..security.keys import encrypt_secret, mask_secret
 from ..security.passwords import hash_password, verify_password
 from ..security.tokens import hash_token, new_refresh_token
 
@@ -51,6 +64,92 @@ async def update_me(payload: MeUpdateIn, user: CurrentUser, session: SessionDep)
     return user
 
 
+async def _save_inference_credentials(
+    session: AsyncSession, user: User, entries: list[InferenceCredentialIn]
+) -> tuple[list[str], dict[str, str]]:
+    """Cadastra/atualiza modelo e token de cada provedor. Devolve a cadeia criada.
+
+    O token é cifrado (Fernet) e nunca volta para o cliente. Provedor sem token
+    novo mantém a credencial anterior — só o modelo é atualizado.
+    """
+    chain: list[str] = []
+    models: dict[str, str] = {}
+    for entry in entries:
+        spec = get_spec(entry.provider)
+        if spec is None:
+            continue
+        row = await session.scalar(
+            select(ProviderCredential).where(
+                ProviderCredential.user_id == user.id,
+                ProviderCredential.provider == entry.provider,
+            )
+        )
+        if row is None:
+            if spec.needs_key and not entry.api_key:
+                # Sem token não há credencial: o provedor fica de fora da cadeia.
+                continue
+            row = ProviderCredential(
+                user_id=user.id,
+                provider=entry.provider,
+                api_key_encrypted=encrypt_secret(entry.api_key) if entry.api_key else None,
+                key_hint=mask_secret(entry.api_key) if entry.api_key else None,
+                base_url=spec.default_base_url,
+                model=entry.model or spec.default_model,
+                is_active=True,
+            )
+            session.add(row)
+        else:
+            if entry.api_key:
+                row.api_key_encrypted = encrypt_secret(entry.api_key)
+                row.key_hint = mask_secret(entry.api_key)
+            if entry.model:
+                row.model = entry.model
+        chain.append(entry.provider)
+        models[entry.provider] = entry.model or row.model
+    return chain, models
+
+
+async def _save_provider_keys(
+    session: AsyncSession, user: User, entries: list[ProviderKeyIn]
+) -> None:
+    """Cadastra/atualiza a chave de cada provedor (formato atual do onboarding).
+
+    O token é cifrado (Fernet) e nunca volta para o cliente. Chave vazia mantém
+    a que já estava cadastrada.
+    """
+    for entry in entries:
+        spec = get_spec(entry.provider)
+        if spec is None:
+            continue
+        row = await session.scalar(
+            select(ProviderCredential).where(
+                ProviderCredential.user_id == user.id,
+                ProviderCredential.provider == entry.provider,
+            )
+        )
+        if row is None:
+            if spec.needs_key and not entry.api_key:
+                # Sem token não há credencial: o provedor fica fora das rotas.
+                continue
+            row = ProviderCredential(
+                user_id=user.id,
+                provider=entry.provider,
+                api_key_encrypted=encrypt_secret(entry.api_key) if entry.api_key else None,
+                key_hint=mask_secret(entry.api_key) if entry.api_key else None,
+                base_url=entry.base_url or spec.default_base_url,
+                model=spec.default_model,
+                is_active=True,
+            )
+            session.add(row)
+        else:
+            if entry.api_key:
+                row.api_key_encrypted = encrypt_secret(entry.api_key)
+                row.key_hint = mask_secret(entry.api_key)
+            if entry.base_url:
+                row.base_url = entry.base_url
+    await session.flush()
+
+
 @router.post("/me/onboarding", response_model=OnboardingOut)
 async def onboarding(
     payload: OnboardingIn, user: CurrentUser, session: SessionDep
@@ -63,28 +162,49 @@ async def onboarding(
     user.level_band = payload.level_band
     user.program_source = payload.program_source
     user.program_topics = payload.program_topics
-    user.inference_provider = payload.inference_provider
-    user.inference_fallbacks = list(payload.inference_fallbacks)
+
+    models: dict[str, str] = {}
+    if payload.model_routes is not None:
+        # Formato atual: chaves por provedor + rotas por papel.
+        await _save_provider_keys(session, user, payload.provider_keys)
+        await replace_routes(session, user, payload.model_routes.routes)
+        for role, entries in payload.model_routes.routes.items():
+            if role == "text":
+                for entry in entries:
+                    models[entry.provider] = entry.model
+    else:
+        # Formato antigo: lista de provedores com modelo e token.
+        chain, models = await _save_inference_credentials(
+            session, user, payload.inference_credentials
+        )
+        if chain:
+            # A ordem do cadastro é a ordem da cadeia: principal primeiro.
+            user.inference_provider = chain[0]
+            user.inference_fallbacks = chain[1:]
+        else:
+            user.inference_provider = payload.inference_provider
+            user.inference_fallbacks = list(payload.inference_fallbacks)
+
+        # O modelo escolhido no onboarding vale para a credencial do provedor principal.
+        if payload.inference_model and user.inference_provider:
+            row = await session.scalar(
+                select(ProviderCredential).where(
+                    ProviderCredential.user_id == user.id,
+                    ProviderCredential.provider == user.inference_provider,
+                )
+            )
+            if row is not None:
+                row.model = payload.inference_model
+
     user.settings = {
         **user.settings,
         "level_band": payload.level_band,
         "daily_goal_minutes": payload.daily_goal_minutes,
         "inference_model": payload.inference_model or "",
+        "inference_models": models,
     }
     user.onboarding_completed = True
     await session.commit()
-
-    # O modelo escolhido no onboarding vale para a credencial do provedor principal.
-    if payload.inference_model:
-        row = await session.scalar(
-            select(ProviderCredential).where(
-                ProviderCredential.user_id == user.id,
-                ProviderCredential.provider == payload.inference_provider,
-            )
-        )
-        if row is not None:
-            row.model = payload.inference_model
-            await session.commit()
 
     data = UserOut.model_validate(user).model_dump()
     data["exercise_mode"] = exercise_mode(payload.ui_language, payload.study_languages[0])
@@ -133,6 +253,7 @@ async def export_me(user: CurrentUser, session: SessionDep) -> JSONResponse:
             .order_by(UserLessonProgress.completed_at)
         )
     )
+    routes = await routes_by_role(session, user.id)
     payload = {
         "exported_at": utcnow().isoformat() + "Z",
         "profile": {
@@ -177,6 +298,13 @@ async def export_me(user: CurrentUser, session: SessionDep) -> JSONResponse:
             }
             for row in credentials
         ],
+        "model_routes": {
+            role: [
+                {"provider": row.provider, "model": row.model, "voice": row.voice}
+                for row in rows
+            ]
+            for role, rows in routes.items()
+        },
         "lesson_progress": [
             {
                 "lesson_id": str(row.lesson_id),
@@ -208,6 +336,7 @@ async def delete_me(payload: DeleteMeIn, user: CurrentUser, session: SessionDep)
             )
 
     await session.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+    await session.execute(delete(ProviderRoute).where(ProviderRoute.user_id == user.id))
     await session.execute(delete(ProviderCredential).where(ProviderCredential.user_id == user.id))
     await session.execute(delete(UserLessonProgress).where(UserLessonProgress.user_id == user.id))
     await session.execute(delete(Invite).where(Invite.created_by == user.id))

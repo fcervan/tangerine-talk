@@ -29,7 +29,7 @@ from ..db import Base
 from .base import Timestamp, UUIDBinary, utcnow, uuid7
 
 LEVELS = ("A1", "A2", "B1", "B2", "C1", "C2")
-EXERCISE_TYPES = ("flashcard", "multiple_choice", "translation")
+EXERCISE_TYPES = ("flashcard", "multiple_choice", "translation", "image_naming")
 
 
 class Unit(Base):
@@ -107,12 +107,17 @@ class ItemTranslation(Base):
 
 
 class Exercise(Base):
-    """Exercício pronto para o player da Fase 4. Sem áudio ainda."""
+    """Exercício pronto para o player da Fase 4.
+
+    `image_prompt` descreve o objeto a desenhar (usado pelo papel `image`) e
+    `image_static` aponta o arquivo do pacote estático que serve de reserva
+    quando o usuário não tem provedor de imagem configurado.
+    """
 
     __tablename__ = "exercises"
     __table_args__ = (
         CheckConstraint(
-            "type IN ('flashcard','multiple_choice','translation')",
+            "type IN ('flashcard','multiple_choice','translation','image_naming')",
             name="ck_exercises_type",
         ),
     )
@@ -128,6 +133,8 @@ class Exercise(Base):
     prompt: Mapped[str] = mapped_column(String(500))
     answer: Mapped[str] = mapped_column(String(500))
     options: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    image_prompt: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    image_static: Mapped[str | None] = mapped_column(String(120), nullable=True)
     order_index: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
 

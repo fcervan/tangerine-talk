@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from .catalog import ProviderSlug, ProviderSpec, get_spec
 
 TestStatus = Literal["ok", "invalid_key", "quota", "provider_error", "network"]
+RouteRole = Literal["text", "stt", "tts", "image"]
+ROUTE_ROLES: frozenset[str] = frozenset({"text", "stt", "tts", "image"})
 
 
 def clean_url(value: str | None) -> str | None:
@@ -91,7 +93,7 @@ class ProviderOut(BaseModel):
     provider: str
     label: str
     key_hint: str | None
-    base_url: str
+    base_url: str | None = None
     model: str
     capabilities: list[str]
     is_active: bool
@@ -101,11 +103,71 @@ class ProviderOut(BaseModel):
     created_at: datetime
 
 
+class ProviderRouteIn(BaseModel):
+    """Uma rota: provedor + modelo (e voz, no papel de TTS)."""
+
+    provider: ProviderSlug
+    model: str = Field(min_length=1, max_length=120)
+    voice: str | None = Field(default=None, max_length=64)
+
+    @field_validator("model")
+    @classmethod
+    def check_model(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Informe o nome do modelo.")
+        return stripped
+
+    @field_validator("voice")
+    @classmethod
+    def check_voice(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        return stripped or None
+
+
+class ModelRoutesIn(BaseModel):
+    """Substituição atômica das rotas de todos os papéis."""
+
+    routes: dict[str, list[ProviderRouteIn]] = Field(default_factory=dict)
+
+    @field_validator("routes")
+    @classmethod
+    def check_routes(
+        cls, value: dict[str, list[ProviderRouteIn]]
+    ) -> dict[str, list[ProviderRouteIn]]:
+        unknown = set(value) - ROUTE_ROLES
+        if unknown:
+            raise ValueError(
+                "Papel desconhecido em routes. Use: text, stt, tts, image."
+            )
+        for role, items in value.items():
+            seen: set[str] = set()
+            for item in items:
+                if item.provider in seen:
+                    raise ValueError(
+                        f"Provedor {item.provider} aparece mais de uma vez no papel {role}."
+                    )
+                seen.add(item.provider)
+        return value
+
+
+class RouteItem(BaseModel):
+    provider: str
+    label: str
+    model: str
+    voice: str | None = None
+
+
 class ProviderListOut(BaseModel):
     items: list[ProviderOut]
     catalog: list[dict[str, object]]
     fallback_order: list[str]
     offline_mode: bool
+    routes: dict[str, list[RouteItem]] = Field(default_factory=dict)
+    # O motor de voz local só funciona se o modelo estiver instalado no servidor.
+    local_tts_available: bool = True
 
 
 class ProviderTestOut(BaseModel):
@@ -114,12 +176,12 @@ class ProviderTestOut(BaseModel):
     status: TestStatus
     message: str
     latency_ms: int | None = None
-
-
-class RouteItem(BaseModel):
-    provider: str
-    label: str
-    model: str
+    # Áudio do teste de TTS (base64), quando o papel é `tts`.
+    audio_base64: str | None = None
+    content_type: str | None = None
+    # Imagem do teste de imagem (base64), quando o papel é `image`.
+    image_base64: str | None = None
+    image_content_type: str | None = None
 
 
 class RouteOut(BaseModel):

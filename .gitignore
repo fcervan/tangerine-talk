@@ -25,6 +25,7 @@ secrets/
 
 # dados locais (áudio, dumps, bancos, índices)
 /data/
+/api/data/
 /uploads/
 /audio/
 /qdrant_storage/
@@ -37,6 +38,9 @@ secrets/
 *.duckdb
 *.sql
 *.dump
+
+# modelos de IA baixados (motor de voz local)
+/models/
 
 # caches de ferramentas
 __pycache__/

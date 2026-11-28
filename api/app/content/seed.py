@@ -8,7 +8,7 @@ a frase estudada permanece sempre no idioma alvo.
 
 from __future__ import annotations
 
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,6 +32,9 @@ class ExerciseSpec(TypedDict):
     answer: str
     options: list[str] | None
     order: int
+    # Exercício de imagem: o que desenhar e o arquivo do pacote estático.
+    image_prompt: NotRequired[str]
+    image_static: NotRequired[str]
 
 
 class LessonSpec(TypedDict):
@@ -1081,6 +1084,16 @@ ES_UNITS: list[UnitSpec] = [
                         "options": ["Leche", "Agua", "Carne"],
                         "order": 2,
                     },
+                    {
+                        "type": "image_naming",
+                        "item": "pan",
+                        "prompt": "Pão",
+                        "answer": "Pan",
+                        "options": None,
+                        "order": 3,
+                        "image_prompt": "a loaf of bread",
+                        "image_static": "bread.svg",
+                    },
                 ],
             },
             {
@@ -1140,6 +1153,16 @@ ES_UNITS: list[UnitSpec] = [
                         "answer": "Escuela",
                         "options": ["Escuela", "Casa", "Mercado"],
                         "order": 2,
+                    },
+                    {
+                        "type": "image_naming",
+                        "item": "casa",
+                        "prompt": "Casa",
+                        "answer": "Casa",
+                        "options": None,
+                        "order": 3,
+                        "image_prompt": "a simple house with a red roof",
+                        "image_static": "house.svg",
                     },
                 ],
             },
@@ -1776,6 +1799,8 @@ EN_UNITS: list[UnitSpec] = [
                     "good_morning",
                     "good_afternoon",
                     "good_night",
+                    "how_are_you",
+                    "nice_to_meet_you",
                     "goodbye",
                     "see_you_later",
                 ],
@@ -2280,6 +2305,16 @@ EN_UNITS: list[UnitSpec] = [
                         "options": ["Milk", "Water", "Meat"],
                         "order": 2,
                     },
+                    {
+                        "type": "image_naming",
+                        "item": "bread",
+                        "prompt": "Pão",
+                        "answer": "Bread",
+                        "options": None,
+                        "order": 3,
+                        "image_prompt": "a loaf of bread",
+                        "image_static": "bread.svg",
+                    },
                 ],
             },
             {
@@ -2339,6 +2374,16 @@ EN_UNITS: list[UnitSpec] = [
                         "answer": "School",
                         "options": ["School", "House", "Market"],
                         "order": 2,
+                    },
+                    {
+                        "type": "image_naming",
+                        "item": "house",
+                        "prompt": "Casa",
+                        "answer": "House",
+                        "options": None,
+                        "order": 3,
+                        "image_prompt": "a simple house with a red roof",
+                        "image_static": "house.svg",
                     },
                 ],
             },
@@ -2820,7 +2865,32 @@ FR_UNITS: list[UnitSpec] = [
                         "order": 3,
                     },
                 ],
-            }
+            },
+            {
+                "slug": "politesses",
+                "title": "Politesses",
+                "order": 2,
+                "xp": 10,
+                "items": ["comment_ca_va", "je_mappelle", "merci", "de_rien"],
+                "exercises": [
+                    {
+                        "type": "flashcard",
+                        "item": "merci",
+                        "prompt": "Merci",
+                        "answer": "Obrigado",
+                        "options": None,
+                        "order": 1,
+                    },
+                    {
+                        "type": "translation",
+                        "item": "je_mappelle",
+                        "prompt": "Eu me chamo",
+                        "answer": "Je m'appelle",
+                        "options": None,
+                        "order": 2,
+                    },
+                ],
+            },
         ],
     },
     {
@@ -2947,6 +3017,138 @@ FR_UNITS: list[UnitSpec] = [
                         "prompt": "J'ai un chat = ?",
                         "answer": "Tenho um gato",
                         "options": ["Tenho um gato", "Sou um gato", "Vou um gato"],
+                        "order": 2,
+                    },
+                ],
+            },
+            {
+                "slug": "actions",
+                "title": "Aller, manger, boire",
+                "order": 2,
+                "xp": 15,
+                "items": ["aller", "manger", "boire"],
+                "exercises": [
+                    {
+                        "type": "flashcard",
+                        "item": "manger",
+                        "prompt": "Manger",
+                        "answer": "Comer",
+                        "options": None,
+                        "order": 1,
+                    },
+                    {
+                        "type": "translation",
+                        "item": "boire",
+                        "prompt": "Beber",
+                        "answer": "Boire",
+                        "options": None,
+                        "order": 2,
+                    },
+                ],
+            },
+        ],
+    },
+    {
+        "slug": "aliments",
+        "title": "Aliments",
+        "description": "La nourriture de tous les jours.",
+        "level": "A1",
+        "order": 5,
+        "prerequisite": "verbes",
+        "lessons": [
+            {
+                "slug": "nourriture",
+                "title": "Nourriture",
+                "order": 1,
+                "xp": 15,
+                "items": ["pain", "eau", "lait", "viande", "poisson", "riz", "fruit", "legume"],
+                "exercises": [
+                    {
+                        "type": "flashcard",
+                        "item": "lait",
+                        "prompt": "Lait",
+                        "answer": "Leite",
+                        "options": None,
+                        "order": 1,
+                    },
+                    {
+                        "type": "image_naming",
+                        "item": "pain",
+                        "prompt": "Pão",
+                        "answer": "Pain",
+                        "options": None,
+                        "order": 2,
+                        "image_prompt": "a loaf of bread",
+                        "image_static": "bread.svg",
+                    },
+                ],
+            }
+        ],
+    },
+    {
+        "slug": "lieux",
+        "title": "Lieux",
+        "description": "Où l'on habite et l'on travaille.",
+        "level": "A1",
+        "order": 6,
+        "prerequisite": "aliments",
+        "lessons": [
+            {
+                "slug": "endroits",
+                "title": "Endroits",
+                "order": 1,
+                "xp": 15,
+                "items": ["maison", "ecole", "travail"],
+                "exercises": [
+                    {
+                        "type": "flashcard",
+                        "item": "maison",
+                        "prompt": "Maison",
+                        "answer": "Casa",
+                        "options": None,
+                        "order": 1,
+                    },
+                    {
+                        "type": "translation",
+                        "item": "ecole",
+                        "prompt": "Escola",
+                        "answer": "École",
+                        "options": None,
+                        "order": 2,
+                    },
+                ],
+            }
+        ],
+    },
+    {
+        "slug": "temps",
+        "title": "Jours",
+        "description": "Hier, aujourd'hui, demain.",
+        "level": "A1",
+        "order": 7,
+        "prerequisite": "lieux",
+        "lessons": [
+            {
+                "slug": "jours",
+                "title": "Hier, aujourd'hui, demain",
+                "order": 1,
+                "xp": 15,
+                "items": ["aujourdhui", "demain", "hier"],
+                "exercises": [
+                    {
+                        "type": "flashcard",
+                        "item": "hier",
+                        "prompt": "Hier",
+                        "answer": "Ontem",
+                        "options": None,
+                        "order": 1,
+                    },
+                    {
+                        "type": "translation",
+                        "item": "demain",
+                        "prompt": "Amanhã",
+                        "answer": "Demain",
+                        "options": None,
                         "order": 2,
                     },
                 ],
@@ -3625,6 +3827,20 @@ JA_ITEMS: list[ItemSpec] = [
         "example": "水を飲みます。",
         "glosses": {"pt-BR": "Beber", "en-US": "To drink"},
     },
+    {
+        "key": "inu",
+        "kind": "word",
+        "front_text": "犬",
+        "example": "犬です。",
+        "glosses": {"pt-BR": "Cachorro", "en-US": "Dog"},
+    },
+    {
+        "key": "ringo",
+        "kind": "word",
+        "front_text": "りんご",
+        "example": "りんごを一つ。",
+        "glosses": {"pt-BR": "Maçã", "en-US": "Apple"},
+    },
 ]
 
 JA_UNITS: list[UnitSpec] = [
@@ -3660,7 +3876,32 @@ JA_UNITS: list[UnitSpec] = [
                         "order": 2,
                     },
                 ],
-            }
+            },
+            {
+                "slug": "arigatou-sumimasen",
+                "title": "ありがとう / すみません",
+                "order": 2,
+                "xp": 10,
+                "items": ["arigatou", "sumimasen", "ogenki", "watashi_wa"],
+                "exercises": [
+                    {
+                        "type": "flashcard",
+                        "item": "arigatou",
+                        "prompt": "ありがとう",
+                        "answer": "Obrigado",
+                        "options": None,
+                        "order": 1,
+                    },
+                    {
+                        "type": "multiple_choice",
+                        "item": "sumimasen",
+                        "prompt": "「すみません」は？",
+                        "answer": "すみません",
+                        "options": ["すみません", "ありがとう", "さようなら"],
+                        "order": 2,
+                    },
+                ],
+            },
         ],
     },
     {
@@ -3695,7 +3936,32 @@ JA_UNITS: list[UnitSpec] = [
                         "order": 2,
                     },
                 ],
-            }
+            },
+            {
+                "slug": "roku-juu",
+                "title": "六〜十",
+                "order": 2,
+                "xp": 10,
+                "items": ["roku", "nana", "hachi", "kyuu", "juu"],
+                "exercises": [
+                    {
+                        "type": "flashcard",
+                        "item": "juu",
+                        "prompt": "十",
+                        "answer": "Dez",
+                        "options": None,
+                        "order": 1,
+                    },
+                    {
+                        "type": "translation",
+                        "item": "hachi",
+                        "prompt": "Oito",
+                        "answer": "八",
+                        "options": None,
+                        "order": 2,
+                    },
+                ],
+            },
         ],
     },
     {
@@ -3748,6 +4014,68 @@ JA_UNITS: list[UnitSpec] = [
                         "options": None,
                         "order": 1,
                     }
+                ],
+            },
+            {
+                "slug": "tabeta-nomita",
+                "title": "食べます / 飲みます",
+                "order": 2,
+                "xp": 15,
+                "items": ["tabemasu", "nomimasu"],
+                "exercises": [
+                    {
+                        "type": "flashcard",
+                        "item": "tabemasu",
+                        "prompt": "食べます",
+                        "answer": "Comer",
+                        "options": None,
+                        "order": 1,
+                    },
+                    {
+                        "type": "translation",
+                        "item": "nomimasu",
+                        "prompt": "Beber",
+                        "answer": "飲みます",
+                        "options": None,
+                        "order": 2,
+                    },
+                ],
+            },
+        ],
+    },
+    {
+        "slug": "mono",
+        "title": "もの",
+        "description": "ものの名前。",
+        "level": "A1",
+        "order": 5,
+        "prerequisite": "doushi",
+        "lessons": [
+            {
+                "slug": "inu-ringo",
+                "title": "犬 / りんご",
+                "order": 1,
+                "xp": 10,
+                "items": ["inu", "ringo"],
+                "exercises": [
+                    {
+                        "type": "flashcard",
+                        "item": "inu",
+                        "prompt": "犬",
+                        "answer": "Cachorro",
+                        "options": None,
+                        "order": 1,
+                    },
+                    {
+                        "type": "image_naming",
+                        "item": "ringo",
+                        "prompt": "Maçã",
+                        "answer": "りんご",
+                        "options": None,
+                        "order": 2,
+                        "image_prompt": "a red apple",
+                        "image_static": "apple.svg",
+                    },
                 ],
             }
         ],
@@ -4321,6 +4649,20 @@ ZH_ITEMS: list[ItemSpec] = [
         "example": "喝水。",
         "glosses": {"pt-BR": "Beber", "en-US": "To drink"},
     },
+    {
+        "key": "gou",
+        "kind": "word",
+        "front_text": "狗",
+        "example": "一只狗。",
+        "glosses": {"pt-BR": "Cachorro", "en-US": "Dog"},
+    },
+    {
+        "key": "pingguo",
+        "kind": "word",
+        "front_text": "苹果",
+        "example": "一个苹果。",
+        "glosses": {"pt-BR": "Maçã", "en-US": "Apple"},
+    },
 ]
 
 ZH_UNITS: list[UnitSpec] = [
@@ -4356,7 +4698,32 @@ ZH_UNITS: list[UnitSpec] = [
                         "order": 2,
                     },
                 ],
-            }
+            },
+            {
+                "slug": "queshao",
+                "title": "你好吗 / 谢谢",
+                "order": 2,
+                "xp": 10,
+                "items": ["nihao_ma", "wo_jiao", "xiexie", "bukeqi"],
+                "exercises": [
+                    {
+                        "type": "flashcard",
+                        "item": "xiexie",
+                        "prompt": "谢谢",
+                        "answer": "Obrigado",
+                        "options": None,
+                        "order": 1,
+                    },
+                    {
+                        "type": "multiple_choice",
+                        "item": "bukeqi",
+                        "prompt": "「不客气」= ?",
+                        "answer": "不客气",
+                        "options": ["不客气", "谢谢", "再见"],
+                        "order": 2,
+                    },
+                ],
+            },
         ],
     },
     {
@@ -4391,7 +4758,32 @@ ZH_UNITS: list[UnitSpec] = [
                         "order": 2,
                     },
                 ],
-            }
+            },
+            {
+                "slug": "liu-shi",
+                "title": "六〜十",
+                "order": 2,
+                "xp": 10,
+                "items": ["liu", "qi", "ba", "jiu", "shi"],
+                "exercises": [
+                    {
+                        "type": "flashcard",
+                        "item": "shi",
+                        "prompt": "十",
+                        "answer": "Dez",
+                        "options": None,
+                        "order": 1,
+                    },
+                    {
+                        "type": "translation",
+                        "item": "ba",
+                        "prompt": "Oito",
+                        "answer": "八",
+                        "options": None,
+                        "order": 2,
+                    },
+                ],
+            },
         ],
     },
     {
@@ -4444,6 +4836,68 @@ ZH_UNITS: list[UnitSpec] = [
                         "options": None,
                         "order": 1,
                     }
+                ],
+            },
+            {
+                "slug": "chifan-heshui",
+                "title": "吃 / 喝 / 去",
+                "order": 2,
+                "xp": 15,
+                "items": ["chi", "he", "qu"],
+                "exercises": [
+                    {
+                        "type": "flashcard",
+                        "item": "chi",
+                        "prompt": "吃",
+                        "answer": "Comer",
+                        "options": None,
+                        "order": 1,
+                    },
+                    {
+                        "type": "translation",
+                        "item": "he",
+                        "prompt": "Beber",
+                        "answer": "喝",
+                        "options": None,
+                        "order": 2,
+                    },
+                ],
+            },
+        ],
+    },
+    {
+        "slug": "dongwu",
+        "title": "动物和水果",
+        "description": "常见的动物和水果。",
+        "level": "A1",
+        "order": 5,
+        "prerequisite": "dongci",
+        "lessons": [
+            {
+                "slug": "gou-pingguo",
+                "title": "狗 / 苹果",
+                "order": 1,
+                "xp": 10,
+                "items": ["gou", "pingguo"],
+                "exercises": [
+                    {
+                        "type": "flashcard",
+                        "item": "gou",
+                        "prompt": "狗",
+                        "answer": "Cachorro",
+                        "options": None,
+                        "order": 1,
+                    },
+                    {
+                        "type": "image_naming",
+                        "item": "pingguo",
+                        "prompt": "Maçã",
+                        "answer": "苹果",
+                        "options": None,
+                        "order": 2,
+                        "image_prompt": "a red apple",
+                        "image_static": "apple.svg",
+                    },
                 ],
             }
         ],
@@ -4504,13 +4958,13 @@ ZH_DECKS: list[DeckSpec] = [
 # AGREGAÇÃO POR IDIOMA ALVO
 # =============================================================================
 
+# Alemão e coreano continuam no arquivo apenas como histórico: o produto não
+# os atende enquanto o TTS local não cobrir esses idiomas. Não entram no seed.
 CONTENT_BY_LANG: dict[str, dict[str, list[Any]]] = {
     "es": {"items": ES_ITEMS, "units": ES_UNITS, "decks": ES_DECKS},
     "en": {"items": EN_ITEMS, "units": EN_UNITS, "decks": EN_DECKS},
     "fr": {"items": FR_ITEMS, "units": FR_UNITS, "decks": FR_DECKS},
-    "de": {"items": DE_ITEMS, "units": DE_UNITS, "decks": DE_DECKS},
     "ja": {"items": JA_ITEMS, "units": JA_UNITS, "decks": JA_DECKS},
-    "ko": {"items": KO_ITEMS, "units": KO_UNITS, "decks": KO_DECKS},
     "zh": {"items": ZH_ITEMS, "units": ZH_UNITS, "decks": ZH_DECKS},
 }
 
@@ -4520,18 +4974,19 @@ TARGET_LANGUAGES = list(CONTENT_BY_LANG.keys())
 async def seed_content(
     session: AsyncSession, *, target_language: str | None = None
 ) -> dict[str, int]:
-    """Cria o conteúdo oficial para todos os idiomas (ou um específico)."""
+    """Cria (ou completa) o conteúdo oficial de todos os idiomas.
+
+    O seed é aditivo: cada entidade é casada por uma chave natural (unidade
+    por slug, lição por slug dentro da unidade, item por `front_text` dentro
+    da lição, exercício por ordem dentro da lição, deck por slug). Rodar de
+    novo não duplica nada e acrescenta o que faltar — por exemplo, os
+    exercícios de imagem de uma versão mais nova do conteúdo.
+    """
     langs = [target_language] if target_language else TARGET_LANGUAGES
     total_overall = {"units": 0, "lessons": 0, "items": 0, "exercises": 0, "decks": 0}
 
     for lang in langs:
         if lang not in CONTENT_BY_LANG:
-            continue
-
-        existing = await session.scalar(
-            select(Unit.id).where(Unit.target_language == lang).limit(1)
-        )
-        if existing is not None:
             continue
 
         data = CONTENT_BY_LANG[lang]
@@ -4540,49 +4995,76 @@ async def seed_content(
         DECKS = data["decks"]
 
         total = {"units": 0, "lessons": 0, "items": 0, "exercises": 0, "decks": 0}
-        unit_by_slug: dict[str, Unit] = {}
-        lesson_by_slug: dict[str, Lesson] = {}
 
         # 1. Unidades
+        unit_by_slug: dict[str, Unit] = {}
         for unit_spec in UNITS:
-            unit = Unit(
-                id=uuid7(),
-                target_language=lang,
-                level=unit_spec["level"],
-                slug=unit_spec["slug"],
-                title=unit_spec["title"],
-                description=unit_spec["description"],
-                order_index=unit_spec["order"],
-                is_published=True,
+            existing = await session.scalar(
+                select(Unit).where(
+                    Unit.target_language == lang, Unit.slug == unit_spec["slug"]
+                )
             )
-            session.add(unit)
-            unit_by_slug[unit.slug] = unit
-            total["units"] += 1
+            if existing is None:
+                unit = Unit(
+                    id=uuid7(),
+                    target_language=lang,
+                    level=unit_spec["level"],
+                    slug=unit_spec["slug"],
+                    title=unit_spec["title"],
+                    description=unit_spec["description"],
+                    order_index=unit_spec["order"],
+                    is_published=True,
+                )
+                session.add(unit)
+                total["units"] += 1
+            else:
+                unit = existing
+                unit.level = unit_spec["level"]
+                unit.title = unit_spec["title"]
+                unit.description = unit_spec["description"]
+                unit.order_index = unit_spec["order"]
+                unit.is_published = True
+            unit_by_slug[unit_spec["slug"]] = unit
         await session.flush()
 
         for unit_spec in UNITS:
             prerequisite = unit_spec["prerequisite"]
             if prerequisite is not None:
-                unit_by_slug[unit_spec["slug"]].prerequisite_id = unit_by_slug[prerequisite].id
+                unit_by_slug[unit_spec["slug"]].prerequisite_id = unit_by_slug[
+                    prerequisite
+                ].id
         await session.flush()
 
         # 2. Lições
+        lesson_by_slug: dict[str, Lesson] = {}
         for unit_spec in UNITS:
             unit = unit_by_slug[unit_spec["slug"]]
             for lesson_spec in unit_spec["lessons"]:
-                lesson = Lesson(
-                    id=uuid7(),
-                    unit_id=unit.id,
-                    slug=lesson_spec["slug"],
-                    title=lesson_spec["title"],
-                    order_index=lesson_spec["order"],
-                    kind="lesson",
-                    xp_reward=lesson_spec["xp"],
-                    is_published=True,
+                existing = await session.scalar(
+                    select(Lesson).where(
+                        Lesson.unit_id == unit.id, Lesson.slug == lesson_spec["slug"]
+                    )
                 )
-                session.add(lesson)
-                lesson_by_slug[lesson.slug] = lesson
-                total["lessons"] += 1
+                if existing is None:
+                    lesson = Lesson(
+                        id=uuid7(),
+                        unit_id=unit.id,
+                        slug=lesson_spec["slug"],
+                        title=lesson_spec["title"],
+                        order_index=lesson_spec["order"],
+                        kind="lesson",
+                        xp_reward=lesson_spec["xp"],
+                        is_published=True,
+                    )
+                    session.add(lesson)
+                    total["lessons"] += 1
+                else:
+                    lesson = existing
+                    lesson.title = lesson_spec["title"]
+                    lesson.order_index = lesson_spec["order"]
+                    lesson.xp_reward = lesson_spec["xp"]
+                    lesson.is_published = True
+                lesson_by_slug[lesson_spec["slug"]] = lesson
         await session.flush()
 
         # 3. Itens e glossas
@@ -4595,20 +5077,45 @@ async def seed_content(
 
         items_by_key: dict[str, Item] = {}
         for item_spec in ITEMS:
+            # Item sem lição não entra no currículo: o seed nunca quebra por
+            # conteúdo órfão.
+            if item_spec["key"] not in item_lesson:
+                continue
             lesson, index = item_lesson[item_spec["key"]]
-            item = Item(
-                id=uuid7(),
-                lesson_id=lesson.id,
-                kind=item_spec["kind"],
-                front_text=item_spec["front_text"],
-                example=item_spec["example"],
-                order_index=index,
+            existing = await session.scalar(
+                select(Item).where(
+                    Item.lesson_id == lesson.id, Item.front_text == item_spec["front_text"]
+                )
             )
+            if existing is None:
+                item = Item(
+                    id=uuid7(),
+                    lesson_id=lesson.id,
+                    kind=item_spec["kind"],
+                    front_text=item_spec["front_text"],
+                    example=item_spec["example"],
+                    order_index=index,
+                )
+                session.add(item)
+                await session.flush()
+                total["items"] += 1
+            else:
+                item = existing
+                item.kind = item_spec["kind"]
+                item.example = item_spec["example"]
+                item.order_index = index
             items_by_key[item_spec["key"]] = item
-            session.add(item)
-            total["items"] += 1
+
+            glosses = await session.scalars(
+                select(ItemTranslation).where(ItemTranslation.item_id == item.id)
+            )
+            by_locale = {row.locale: row for row in glosses}
             for locale, gloss in item_spec["glosses"].items():
-                session.add(ItemTranslation(item_id=item.id, locale=locale, gloss=gloss))
+                row = by_locale.get(locale)
+                if row is None:
+                    session.add(ItemTranslation(item_id=item.id, locale=locale, gloss=gloss))
+                else:
+                    row.gloss = gloss
         await session.flush()
 
         # 4. Exercícios e baralhos
@@ -4616,34 +5123,76 @@ async def seed_content(
             for lesson_spec in unit_spec["lessons"]:
                 lesson = lesson_by_slug[lesson_spec["slug"]]
                 for exercise_spec in lesson_spec["exercises"]:
-                    session.add(
-                        Exercise(
-                            id=uuid7(),
-                            lesson_id=lesson.id,
-                            item_id=items_by_key[exercise_spec["item"]].id,
-                            type=exercise_spec["type"],
-                            prompt=exercise_spec["prompt"],
-                            answer=exercise_spec["answer"],
-                            options=exercise_spec["options"],
-                            order_index=exercise_spec["order"],
+                    exercise_item = items_by_key.get(exercise_spec["item"])
+                    if exercise_item is None:
+                        continue
+                    existing = await session.scalar(
+                        select(Exercise).where(
+                            Exercise.lesson_id == lesson.id,
+                            Exercise.order_index == exercise_spec["order"],
                         )
                     )
-                    total["exercises"] += 1
+                    if existing is None:
+                        session.add(
+                            Exercise(
+                                id=uuid7(),
+                                lesson_id=lesson.id,
+                                item_id=exercise_item.id,
+                                type=exercise_spec["type"],
+                                prompt=exercise_spec["prompt"],
+                                answer=exercise_spec["answer"],
+                                options=exercise_spec["options"],
+                                image_prompt=exercise_spec.get("image_prompt"),
+                                image_static=exercise_spec.get("image_static"),
+                                order_index=exercise_spec["order"],
+                            )
+                        )
+                        total["exercises"] += 1
+                    else:
+                        existing.item_id = exercise_item.id
+                        existing.type = exercise_spec["type"]
+                        existing.prompt = exercise_spec["prompt"]
+                        existing.answer = exercise_spec["answer"]
+                        existing.options = exercise_spec["options"]
+                        existing.image_prompt = exercise_spec.get("image_prompt")
+                        existing.image_static = exercise_spec.get("image_static")
 
         for deck_spec in DECKS:
-            deck = Deck(
-                id=uuid7(),
-                target_language=lang,
-                level=deck_spec["level"],
-                slug=deck_spec["slug"],
-                title=deck_spec["title"],
-                description=deck_spec["description"],
-                is_official=True,
+            existing = await session.scalar(
+                select(Deck).where(
+                    Deck.target_language == lang, Deck.slug == deck_spec["slug"]
+                )
             )
-            session.add(deck)
+            if existing is None:
+                deck = Deck(
+                    id=uuid7(),
+                    target_language=lang,
+                    level=deck_spec["level"],
+                    slug=deck_spec["slug"],
+                    title=deck_spec["title"],
+                    description=deck_spec["description"],
+                    is_official=True,
+                )
+                session.add(deck)
+                await session.flush()
+                total["decks"] += 1
+            else:
+                deck = existing
+                deck.level = deck_spec["level"]
+                deck.title = deck_spec["title"]
+                deck.description = deck_spec["description"]
+                deck.is_official = True
+
+            deck_items = set(
+                await session.scalars(
+                    select(DeckItem.item_id).where(DeckItem.deck_id == deck.id)
+                )
+            )
             for key in deck_spec["items"]:
-                session.add(DeckItem(deck_id=deck.id, item_id=items_by_key[key].id))
-            total["decks"] += 1
+                deck_item = items_by_key.get(key)
+                if deck_item is None or deck_item.id in deck_items:
+                    continue
+                session.add(DeckItem(deck_id=deck.id, item_id=deck_item.id))
 
         await session.commit()
 

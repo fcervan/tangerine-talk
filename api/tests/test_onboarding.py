@@ -134,6 +134,114 @@ async def test_provedor_de_inferencia_desconhecido_e_rejeitado(
     assert response.status_code == 422
 
 
+async def test_onboarding_cadastra_modelo_e_token_de_cada_provedor(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    await make_user(session, "tokens@example.com")
+    await login(client, "tokens@example.com")
+
+    response = await client.post(
+        "/me/onboarding",
+        json=onboarding_payload(
+            inference_credentials=[
+                {
+                    "provider": "groq",
+                    "model": "llama-3.3-70b-versatile",
+                    "api_key": "gsk_token_groq_123456",
+                },
+                {
+                    "provider": "ollama_cloud",
+                    "model": "gpt-oss-120b",
+                    "api_key": "oc_token_ollama_123456",
+                },
+                {
+                    "provider": "openrouter",
+                    "model": "deepseek/deepseek-chat",
+                    "api_key": "or_token_openrouter_123456",
+                },
+            ]
+        ),
+    )
+
+    assert response.status_code == 200, response.text
+    data: dict[str, Any] = response.json()
+    assert data["inference_provider"] == "groq"
+    assert data["inference_fallbacks"] == ["ollama_cloud", "openrouter"]
+
+    providers = (await client.get("/me/providers")).json()
+    itens = {item["provider"]: item for item in providers["items"]}
+    assert set(itens) == {"groq", "ollama_cloud", "openrouter"}
+    assert itens["groq"]["model"] == "llama-3.3-70b-versatile"
+    assert itens["ollama_cloud"]["model"] == "gpt-oss-120b"
+    assert itens["openrouter"]["model"] == "deepseek/deepseek-chat"
+
+    # O token nunca volta para o cliente.
+    assert "gsk_token_groq_123456" not in response.text
+    assert "oc_token_ollama_123456" not in response.text
+    assert "or_token_openrouter_123456" not in response.text
+    assert "gsk_token_groq_123456" not in (await client.get("/me/export")).text
+
+    chain = (await client.get("/me/providers/route?task=chat")).json()
+    assert [item["provider"] for item in chain["chain"]] == [
+        "groq",
+        "ollama_cloud",
+        "openrouter",
+    ]
+
+
+async def test_onboarding_atualiza_modelo_sem_trocar_o_token(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    await make_user(session, "update@example.com")
+    await login(client, "update@example.com")
+    criado = await client.post(
+        "/me/providers",
+        json={"provider": "groq", "api_key": "gsk_token_antigo_123456"},
+    )
+    assert criado.status_code == 201, criado.text
+    hint_antigo = criado.json()["key_hint"]
+
+    response = await client.post(
+        "/me/onboarding",
+        json=onboarding_payload(
+            inference_credentials=[
+                {"provider": "groq", "model": "llama-3.3-70b-versatile"}
+            ]
+        ),
+    )
+
+    assert response.status_code == 200, response.text
+    providers = (await client.get("/me/providers")).json()
+    groq = next(item for item in providers["items"] if item["provider"] == "groq")
+    assert groq["model"] == "llama-3.3-70b-versatile"
+    assert groq["key_hint"] == hint_antigo
+
+
+async def test_provedor_sem_token_nao_entra_na_cadeia(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    await make_user(session, "semtoken@example.com")
+    await login(client, "semtoken@example.com")
+
+    response = await client.post(
+        "/me/onboarding",
+        json=onboarding_payload(
+            inference_credentials=[
+                {"provider": "groq", "api_key": "gsk_token_groq_123456"},
+                {"provider": "openrouter", "model": "deepseek/deepseek-chat"},
+            ]
+        ),
+    )
+
+    assert response.status_code == 200, response.text
+    data: dict[str, Any] = response.json()
+    assert data["inference_provider"] == "groq"
+    assert data["inference_fallbacks"] == []
+
+    providers = (await client.get("/me/providers")).json()
+    assert [item["provider"] for item in providers["items"]] == ["groq"]
+
+
 async def test_par_igual_gera_deck_monolingual(client: AsyncClient, session: AsyncSession) -> None:
     await make_user(session, "mono@example.com")
     await login(client, "mono@example.com")
@@ -184,12 +292,26 @@ async def test_locale_invalido_e_rejeitado(client: AsyncClient, session: AsyncSe
     ).status_code == 422
 
 
+async def test_idiomas_fora_da_cobertura_sao_rejeitados(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    await make_user(session, "fora@example.com")
+    await login(client, "fora@example.com")
+
+    for code in ("de-DE", "ko-KR"):
+        response = await client.post(
+            "/me/onboarding",
+            json=onboarding_payload(study_languages=[code]),
+        )
+        assert response.status_code == 422, response.text
+
+
 async def test_export_inclui_os_novos_campos(client: AsyncClient, session: AsyncSession) -> None:
     await make_user(session, "export@example.com")
     await login(client, "export@example.com")
     await client.post(
         "/me/onboarding",
-        json=onboarding_payload(study_languages=["de-DE"], level_band="NONE"),
+        json=onboarding_payload(study_languages=["es-ES"], level_band="NONE"),
     )
 
     response = await client.get("/me/export")
@@ -197,7 +319,7 @@ async def test_export_inclui_os_novos_campos(client: AsyncClient, session: Async
     assert response.status_code == 200, response.text
     profile = response.json()["profile"]
     assert profile["ui_language"] == "pt-BR"
-    assert profile["target_language"] == "de-DE"
+    assert profile["target_language"] == "es-ES"
     assert profile["onboarding_completed"] is True
     assert profile["inference_provider"] == "groq"
 
@@ -210,7 +332,7 @@ async def test_onboarding_de_um_usuario_nao_altera_o_outro(
     await login(client, "um@example.com")
     await client.post(
         "/me/onboarding",
-        json=onboarding_payload(study_languages=["ko-KR"], level_band="NONE"),
+        json=onboarding_payload(study_languages=["fr-FR"], level_band="NONE"),
     )
     client.cookies.clear()
     await login(client, "dois@example.com")

@@ -129,7 +129,12 @@ async def tutor_correct(
 @router.post("/tutor/tts", response_model=TtsOut)
 async def tutor_tts(payload: TtsIn, user: CurrentUser, session: SessionDep) -> TtsOut:
     result, tried = await tts_with_fallback(
-        session, user.id, payload.text, voice=payload.voice, response_format=payload.response_format
+        session,
+        user.id,
+        payload.text,
+        voice=payload.voice,
+        language=payload.language,
+        response_format=payload.response_format,
     )
     audio_b64 = base64.b64encode(result.audio_base64).decode() if result.audio_base64 else None
     return TtsOut(

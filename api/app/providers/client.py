@@ -6,6 +6,7 @@ resposta, log ou mensagem de erro. Erros são resumidos em códigos estáveis.
 
 from __future__ import annotations
 
+import base64
 import uuid
 from dataclasses import dataclass
 from time import perf_counter
@@ -16,15 +17,55 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import settings
-from ..models import ProviderCredential, User
+from ..models import ProviderCredential, ProviderRoute, User
 from ..models.base import utcnow
 from ..security.keys import SecretUnavailableError, decrypt_secret
-from .catalog import FALLBACK_ORDER, TASK_CAPABILITIES, TaskName, get_spec
+from .catalog import (
+    FALLBACK_ORDER,
+    TASK_CAPABILITIES,
+    TaskName,
+    default_voice_for,
+    get_spec,
+    provider_languages,
+)
+from .kokoro import KokoroError, KokoroUnavailableError
+from .kokoro import synthesize as kokoro_synthesize
 from .schemas import TestStatus
 
 
 class ProviderConnectionError(Exception):
     """Credencial ilegível ou provedor inalcançável."""
+
+
+@dataclass(frozen=True, slots=True)
+class RouteTarget:
+    """Uma rota resolvida: provedor + modelo + voz + credencial.
+
+    O modelo vem da rota (não da credencial) porque o mesmo provedor pode ter
+    modelos diferentes para texto e TTS. Engines locais (Kokoro) não têm
+    credencial: `credential` é `None` para elas.
+    """
+
+    provider: str
+    model: str
+    voice: str | None
+    credential: ProviderCredential | None
+
+
+# Papéis legados que compartilham a rota de texto.
+_ROLE_ALIASES: dict[str, str] = {
+    "chat": "text",
+    "feedback": "text",
+    "correction": "text",
+}
+
+# A escolha antiga (antes das rotas) vale para texto, áudio e embedding —
+# é o comportamento que as contas existentes já esperam. A imagem é
+# exceção: o papel não existia na tela antiga, então ninguém pediu por ela
+# e ninguém paga por uma imagem sem ter configurado o papel.
+_LEGACY_ROLES: frozenset[str] = frozenset(
+    {"text", "chat", "feedback", "correction", "embedding", "stt", "tts"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +104,31 @@ def _describe(status_code: int) -> tuple[TestStatus, str]:
     return "provider_error", f"Falha HTTP {status_code}."
 
 
+TEST_TTS_TEXT = "Olá! Este é um teste de voz."
+TEST_STT_TEXT = "Teste de transcrição."
+
+
+def _sample_tone_wav() -> bytes:
+    """WAV curto (0,6 s) usado para exercitar o endpoint de transcrição."""
+    import io
+    import math
+    import struct
+    import wave
+
+    rate = 16_000
+    frames = bytearray()
+    for index in range(int(rate * 0.6)):
+        value = int(12_000 * math.sin(2 * math.pi * 440 * index / rate))
+        frames += struct.pack("<h", value)
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(rate)
+        handle.writeframes(bytes(frames))
+    return buffer.getvalue()
+
+
 def api_key_for(row: ProviderCredential) -> str:
     """Devolve a chave em claro somente para uso interno, nunca para a UI."""
     if not row.api_key_encrypted:
@@ -84,6 +150,17 @@ async def test_connection(row: ProviderCredential) -> TestResult:
     except ProviderConnectionError as exc:
         return TestResult(False, "invalid_key", str(exc), None)
 
+    if spec.api_style == "anthropic":
+        result = await _anthropic_chat_completion(
+            row,
+            row.model,
+            api_key,
+            [{"role": "user", "content": "ping"}],
+            temperature=0.0,
+            max_tokens=1,
+        )
+        return TestResult(result.ok, result.status, result.message, result.latency_ms)
+
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
@@ -93,7 +170,7 @@ async def test_connection(row: ProviderCredential) -> TestResult:
         "max_tokens": 1,
         "stream": False,
     }
-    url = f"{row.base_url.rstrip('/')}/chat/completions"
+    url = f"{(row.base_url or '').rstrip('/')}/chat/completions"
 
     started = perf_counter()
     try:
@@ -111,17 +188,83 @@ async def test_connection(row: ProviderCredential) -> TestResult:
     return TestResult(False, status, message, latency)
 
 
-async def resolve_chain(
-    session: AsyncSession, user_id: uuid.UUID, task: TaskName = "chat"
-) -> list[ProviderCredential]:
-    """Credenciais ativas e capazes, na ordem Groq → Ollama Cloud → OpenRouter.
+async def test_tts(
+    target: RouteTarget,
+    *,
+    language: str | None = None,
+) -> tuple[TestResult, bytes | None, str | None]:
+    """Testa a voz de uma rota e devolve o áudio gerado."""
+    result = await tts_synthesize(target, TEST_TTS_TEXT, language=language)
+    return (
+        TestResult(result.ok, result.status, result.message, result.latency_ms),
+        result.audio_base64,
+        result.content_type,
+    )
 
-    `OFFLINE_MODE=1` remove provedores em nuvem da cadeia. O local (Ollama)
-    entra por último, inclusive online, como última opção do próprio usuário.
 
-    A escolha feita no onboarding (`inference_provider` + `inference_fallbacks`)
-    tem prioridade; o que não for escolhido vem depois, na ordem padrão.
-    Provedor sem credencial cadastrada simplesmente não entra na cadeia.
+async def test_stt(row: ProviderCredential) -> TestResult:
+    """Testa a transcrição enviando um WAV curto ao provedor."""
+    spec = get_spec(row.provider)
+    if spec is None or "stt" not in spec.capabilities:
+        return TestResult(False, "provider_error", "Provedor não suporta STT.", None)
+
+    try:
+        api_key = api_key_for(row)
+    except ProviderConnectionError as exc:
+        return TestResult(False, "invalid_key", str(exc), None)
+
+    headers = {}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    files = {"file": ("teste.wav", _sample_tone_wav(), "audio/wav")}
+    data = {"model": row.model}
+    url = f"{(row.base_url or '').rstrip('/')}/audio/transcriptions"
+
+    started = perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=settings.provider_timeout_seconds) as http:
+            response = await http.post(url, headers=headers, files=files, data=data)
+    except httpx.TimeoutException:
+        return TestResult(False, "network", "Tempo limite ao contatar o provedor.", None)
+    except httpx.RequestError:
+        return TestResult(False, "network", "Não foi possível contatar o provedor.", None)
+
+    latency = int((perf_counter() - started) * 1000)
+    if 200 <= response.status_code < 300:
+        return TestResult(True, "ok", "Conexão OK.", latency)
+    status, message = _describe(response.status_code)
+    return TestResult(False, status, message, latency)
+
+
+def _language_allowed(spec_provider: str, role: TaskName, language: str) -> bool:
+    spec = get_spec(spec_provider)
+    if spec is None:
+        return False
+    allowed = provider_languages(spec, role)
+    if allowed is None:
+        return True
+    if language in allowed:
+        return True
+    base = language.split("-", 1)[0].lower()
+    return any(code.split("-", 1)[0].lower() == base for code in allowed)
+
+
+def _target(route: ProviderRoute, credential: ProviderCredential | None) -> RouteTarget:
+    return RouteTarget(
+        provider=route.provider,
+        model=route.model or (credential.model if credential is not None else ""),
+        voice=route.voice,
+        credential=credential,
+    )
+
+
+async def _legacy_chain(
+    session: AsyncSession, user_id: uuid.UUID, role: TaskName
+) -> list[RouteTarget]:
+    """Compatibilidade para usuários criados antes das rotas.
+
+    Vale para texto, áudio e embedding; a imagem nunca é inferida da escolha
+    antiga, porque o papel não existia na tela anterior.
     """
     rows = list(
         await session.scalars(
@@ -138,7 +281,7 @@ async def resolve_chain(
             if provider and provider not in preferred:
                 preferred.append(provider)
     chosen = [*preferred, *FALLBACK_ORDER]
-    needed = TASK_CAPABILITIES.get(task, frozenset({"chat"}))
+    needed = TASK_CAPABILITIES.get(role, frozenset({"chat"}))
     ranked: list[tuple[int, int, str, ProviderCredential]] = []
     for row in rows:
         spec = get_spec(row.provider)
@@ -151,39 +294,123 @@ async def resolve_chain(
         preference = chosen.index(row.provider) if row.provider in chosen else len(chosen)
         ranked.append((preference, spec.fallback_order, str(row.created_at), row))
     ranked.sort(key=lambda item: (item[0], item[1], item[2]))
-    return [item[3] for item in ranked]
+    return [
+        RouteTarget(provider=item[3].provider, model=item[3].model, voice=None, credential=item[3])
+        for item in ranked
+    ]
+
+
+async def resolve_chain(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    role: TaskName = "text",
+    language: str | None = None,
+) -> list[RouteTarget]:
+    """Rotas ativas do usuário para um papel, na ordem escolhida.
+
+    `OFFLINE_MODE=1` remove provedores em nuvem. Engines locais continuam.
+    Provedor sem credencial cadastrada não entra. Em TTS/STT, provedor que não
+    cobre o idioma também fica de fora.
+    """
+    role_key = _ROLE_ALIASES.get(role, role)
+    all_routes = list(
+        await session.scalars(
+            select(ProviderRoute)
+            .where(
+                ProviderRoute.user_id == user_id,
+                ProviderRoute.is_active.is_(True),
+            )
+            .order_by(ProviderRoute.role, ProviderRoute.sort_order, ProviderRoute.created_at)
+        )
+    )
+    routes = [row for row in all_routes if row.role == role_key]
+    if not routes:
+        if not all_routes and role_key in _LEGACY_ROLES:
+            # Usuário ainda sem rotas (configuração antiga): inferência legada.
+            return await _legacy_chain(session, user_id, role)
+        return []
+
+    credentials = {
+        row.provider: row
+        for row in await session.scalars(
+            select(ProviderCredential).where(
+                ProviderCredential.user_id == user_id,
+                ProviderCredential.is_active.is_(True),
+            )
+        )
+    }
+    needed = TASK_CAPABILITIES.get(role, frozenset({"chat"}))
+    targets: list[RouteTarget] = []
+    for route in routes:
+        spec = get_spec(route.provider)
+        if spec is None:
+            continue
+        credential = credentials.get(route.provider)
+        # Engine local (sem chave) dispensa credencial; os demais exigem.
+        if credential is None and spec.needs_key:
+            continue
+        if settings.offline_mode and spec.cloud:
+            continue
+        if not needed.issubset(spec.capabilities):
+            continue
+        if language and not _language_allowed(route.provider, role, language):
+            continue
+        targets.append(_target(route, credential))
+    return targets
 
 
 async def chat_completion(
-    row: ProviderCredential,
+    target: RouteTarget,
     messages: list[dict[str, str]],
     *,
     temperature: float = 0.4,
     max_tokens: int = 400,
 ) -> ChatResult:
-    """Chamada de chat usando a credencial indicada. Não tenta fallback."""
-    spec = get_spec(row.provider)
+    """Chamada de chat usando a rota indicada. Não tenta fallback."""
+    row = target.credential
+    model = target.model
+    spec = get_spec(row.provider if row is not None else target.provider)
     if spec is None:
         return ChatResult(
-            False, "provider_error", "", row.provider, row.model, None, "Provedor desconhecido."
+            False, "provider_error", "", target.provider, model, None, "Provedor desconhecido."
+        )
+    if row is None:
+        return ChatResult(
+            False,
+            "provider_error",
+            "",
+            target.provider,
+            model,
+            None,
+            "Este provedor não tem credencial cadastrada.",
         )
 
     try:
         api_key = api_key_for(row)
     except ProviderConnectionError as exc:
-        return ChatResult(False, "invalid_key", "", row.provider, row.model, None, str(exc))
+        return ChatResult(False, "invalid_key", "", row.provider, model, None, str(exc))
+
+    if spec.api_style == "anthropic":
+        return await _anthropic_chat_completion(
+            row,
+            model,
+            api_key,
+            messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
 
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     body: dict[str, Any] = {
-        "model": row.model,
+        "model": model,
         "messages": messages,
         "temperature": temperature,
         "max_tokens": max_tokens,
         "stream": False,
     }
-    url = f"{row.base_url.rstrip('/')}/chat/completions"
+    url = f"{(row.base_url or '').rstrip('/')}/chat/completions"
     started = perf_counter()
     try:
         async with httpx.AsyncClient(timeout=settings.provider_timeout_seconds) as http:
@@ -194,7 +421,7 @@ async def chat_completion(
             "network",
             "",
             row.provider,
-            row.model,
+            model,
             None,
             "Tempo limite ao contatar o provedor.",
         )
@@ -204,7 +431,7 @@ async def chat_completion(
             "network",
             "",
             row.provider,
-            row.model,
+            model,
             None,
             "Não foi possível contatar o provedor.",
         )
@@ -212,7 +439,7 @@ async def chat_completion(
     latency = int((perf_counter() - started) * 1000)
     if not (200 <= response.status_code < 300):
         status, message = _describe(response.status_code)
-        return ChatResult(False, status, "", row.provider, row.model, latency, message)
+        return ChatResult(False, status, "", row.provider, model, latency, message)
 
     try:
         data = response.json()
@@ -224,7 +451,7 @@ async def chat_completion(
             "provider_error",
             "",
             row.provider,
-            row.model,
+            model,
             latency,
             "Resposta inválida do provedor.",
         )
@@ -234,11 +461,91 @@ async def chat_completion(
             "provider_error",
             "",
             row.provider,
-            row.model,
+            model,
             latency,
             "Resposta vazia do provedor.",
         )
-    return ChatResult(True, "ok", content, row.provider, row.model, latency, "OK")
+    return ChatResult(True, "ok", content, row.provider, model, latency, "OK")
+
+
+async def _anthropic_chat_completion(
+    row: ProviderCredential,
+    model: str,
+    api_key: str,
+    messages: list[dict[str, str]],
+    *,
+    temperature: float,
+    max_tokens: int,
+) -> ChatResult:
+    """Adaptador do formato Anthropic (`/v1/messages`).
+
+    A API não é OpenAI-compatible: `system` é campo separado, o header é
+    `x-api-key` e a resposta vem em blocos de conteúdo.
+    """
+    system = "\n\n".join(
+        message["content"] for message in messages if message["role"] == "system"
+    )
+    conversation = [
+        {"role": message["role"], "content": message["content"]}
+        for message in messages
+        if message["role"] in {"user", "assistant"}
+    ]
+    body: dict[str, Any] = {
+        "model": model,
+        "messages": conversation,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+    }
+    if system:
+        body["system"] = system
+
+    base = (row.base_url or "https://api.anthropic.com").rstrip("/")
+    url = f"{base}/messages" if base.endswith("/v1") else f"{base}/v1/messages"
+    headers = {
+        "Content-Type": "application/json",
+        "x-api-key": api_key,
+        "anthropic-version": "2023-06-01",
+    }
+
+    started = perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=settings.provider_timeout_seconds) as http:
+            response = await http.post(url, headers=headers, json=body)
+    except httpx.TimeoutException:
+        return ChatResult(
+            False, "network", "", row.provider, model, None,
+            "Tempo limite ao contatar o provedor.",
+        )
+    except httpx.RequestError:
+        return ChatResult(
+            False, "network", "", row.provider, model, None,
+            "Não foi possível contatar o provedor.",
+        )
+
+    latency = int((perf_counter() - started) * 1000)
+    if not (200 <= response.status_code < 300):
+        status, message = _describe(response.status_code)
+        return ChatResult(False, status, "", row.provider, model, latency, message)
+
+    try:
+        data = response.json()
+        blocks = data.get("content") or []
+        content = "".join(
+            block.get("text", "")
+            for block in blocks
+            if isinstance(block, dict) and block.get("type") == "text"
+        ).strip()
+    except (ValueError, AttributeError):
+        return ChatResult(
+            False, "provider_error", "", row.provider, model, latency,
+            "Resposta inválida do provedor.",
+        )
+    if not content:
+        return ChatResult(
+            False, "provider_error", "", row.provider, model, latency,
+            "Resposta vazia do provedor.",
+        )
+    return ChatResult(True, "ok", content, row.provider, model, latency, "OK")
 
 
 async def chat_with_fallback(
@@ -265,14 +572,15 @@ async def chat_with_fallback(
 
     tried: list[str] = []
     last: ChatResult | None = None
-    for row in chain:
-        tried.append(row.provider)
+    for target in chain:
+        tried.append(target.provider)
         result = await chat_completion(
-            row, messages, temperature=temperature, max_tokens=max_tokens
+            target, messages, temperature=temperature, max_tokens=max_tokens
         )
         if result.ok:
-            row.last_used_at = utcnow()
-            await session.commit()
+            if target.credential is not None:
+                target.credential.last_used_at = utcnow()
+                await session.commit()
             return result, tried
         last = result
         # quota/invalid_key: tenta o próximo; network/provider_error também.
@@ -303,26 +611,365 @@ class SttResult:
     message: str
 
 
-async def tts_synthesize(
-    row: ProviderCredential,
+@dataclass(frozen=True, slots=True)
+class ImageResult:
+    """Resultado de uma geração de imagem."""
+
+    ok: bool
+    status: TestStatus
+    image_bytes: bytes | None
+    content_type: str | None
+    provider: str | None
+    model: str | None
+    latency_ms: int | None
+    message: str
+
+
+# O prompt oficial nunca pede pessoas: o produto gera objetos para nomear.
+IMAGE_STYLE_SUFFIX = (
+    "Simple flat illustration, single object centered, plain white background, "
+    "no people, no text, no letters, no logo, no watermark."
+)
+
+# Tamanhos aceitos pelo gerador de imagens mais usado (OpenAI).
+IMAGE_SIZES = ("1024x1024", "1536x1024", "1024x1536", "256x256", "512x512", "1792x1024")
+
+
+def build_image_prompt(prompt: str) -> str:
+    """Completa o prompt do conteúdo com o estilo seguro do produto."""
+    cleaned = " ".join(prompt.split()).strip()
+    return f"{cleaned}. {IMAGE_STYLE_SUFFIX}"
+
+
+async def image_generate(
+    target: RouteTarget,
+    prompt: str,
+    *,
+    size: str = "1024x1024",
+) -> ImageResult:
+    """Gera uma imagem via provedor OpenAI-compatible (`/images/generations`).
+
+    Aceita os dois formatos de resposta: `b64_json` (gpt-image-1) e `url`
+    (modelos antigos, como dall-e-3).
+    """
+    row = target.credential
+    provider = row.provider if row is not None else target.provider
+    model = target.model
+    spec = get_spec(provider)
+    if spec is None or "image" not in spec.capabilities:
+        return ImageResult(
+            ok=False,
+            status="provider_error",
+            image_bytes=None,
+            content_type=None,
+            provider=provider,
+            model=model,
+            latency_ms=None,
+            message="Provedor não suporta geração de imagens.",
+        )
+    if row is None:
+        return ImageResult(
+            ok=False,
+            status="provider_error",
+            image_bytes=None,
+            content_type=None,
+            provider=provider,
+            model=model,
+            latency_ms=None,
+            message="Este provedor não tem credencial cadastrada.",
+        )
+
+    try:
+        api_key = api_key_for(row)
+    except ProviderConnectionError as exc:
+        return ImageResult(
+            ok=False,
+            status="invalid_key",
+            image_bytes=None,
+            content_type=None,
+            provider=provider,
+            model=model,
+            latency_ms=None,
+            message=str(exc),
+        )
+
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    body: dict[str, Any] = {
+        "model": model,
+        "prompt": build_image_prompt(prompt),
+        "n": 1,
+        "size": size if size in IMAGE_SIZES else "1024x1024",
+    }
+    url = f"{(row.base_url or '').rstrip('/')}/images/generations"
+
+    started = perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=settings.provider_timeout_seconds) as http:
+            response = await http.post(url, headers=headers, json=body)
+    except httpx.TimeoutException:
+        return ImageResult(
+            ok=False,
+            status="network",
+            image_bytes=None,
+            content_type=None,
+            provider=provider,
+            model=model,
+            latency_ms=int((perf_counter() - started) * 1000),
+            message="Tempo limite ao contatar o provedor.",
+        )
+    except httpx.RequestError:
+        return ImageResult(
+            ok=False,
+            status="network",
+            image_bytes=None,
+            content_type=None,
+            provider=provider,
+            model=model,
+            latency_ms=int((perf_counter() - started) * 1000),
+            message="Não foi possível contatar o provedor.",
+        )
+
+    latency = int((perf_counter() - started) * 1000)
+    if not (200 <= response.status_code < 300):
+        status, message = _describe(response.status_code)
+        return ImageResult(
+            ok=False,
+            status=status,
+            image_bytes=None,
+            content_type=None,
+            provider=provider,
+            model=model,
+            latency_ms=latency,
+            message=message,
+        )
+
+    try:
+        payload = response.json()
+        item = (payload.get("data") or [{}])[0]
+    except (ValueError, AttributeError, IndexError, TypeError):
+        return ImageResult(
+            ok=False,
+            status="provider_error",
+            image_bytes=None,
+            content_type=None,
+            provider=provider,
+            model=model,
+            latency_ms=latency,
+            message="Resposta inválida do provedor.",
+        )
+
+    encoded = item.get("b64_json") if isinstance(item, dict) else None
+    if isinstance(encoded, str) and encoded:
+        try:
+            data = base64.b64decode(encoded)
+        except (ValueError, TypeError):
+            data = b""
+        if data:
+            return ImageResult(
+                ok=True,
+                status="ok",
+                image_bytes=data,
+                content_type="image/png",
+                provider=provider,
+                model=model,
+                latency_ms=latency,
+                message="OK",
+            )
+
+    image_url = item.get("url") if isinstance(item, dict) else None
+    if isinstance(image_url, str) and image_url:
+        try:
+            async with httpx.AsyncClient(timeout=settings.provider_timeout_seconds) as http:
+                download = await http.get(image_url)
+            if 200 <= download.status_code < 300 and download.content:
+                return ImageResult(
+                    ok=True,
+                    status="ok",
+                    image_bytes=download.content,
+                    content_type=download.headers.get("content-type", "image/png"),
+                    provider=provider,
+                    model=model,
+                    latency_ms=int((perf_counter() - started) * 1000),
+                    message="OK",
+                )
+        except (httpx.TimeoutException, httpx.RequestError):
+            pass
+        return ImageResult(
+            ok=False,
+            status="provider_error",
+            image_bytes=None,
+            content_type=None,
+            provider=provider,
+            model=model,
+            latency_ms=latency,
+            message="O provedor devolveu um link de imagem indisponível.",
+        )
+
+    return ImageResult(
+        ok=False,
+        status="provider_error",
+        image_bytes=None,
+        content_type=None,
+        provider=provider,
+        model=model,
+        latency_ms=latency,
+        message="O provedor não devolveu nenhuma imagem.",
+    )
+
+
+async def image_with_fallback(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    prompt: str,
+    *,
+    size: str = "1024x1024",
+) -> tuple[ImageResult, list[str]]:
+    """Tenta a cadeia de imagem do usuário; devolve o resultado e quem foi tentado."""
+    chain = await resolve_chain(session, user_id, "image")
+    if not chain:
+        return (
+            ImageResult(
+                ok=False,
+                status="provider_error",
+                image_bytes=None,
+                content_type=None,
+                provider=None,
+                model=None,
+                latency_ms=None,
+                message="Nenhum provedor configurado para imagens.",
+            ),
+            [],
+        )
+
+    tried: list[str] = []
+    last: ImageResult | None = None
+    for target in chain:
+        tried.append(target.provider)
+        result = await image_generate(target, prompt, size=size)
+        if result.ok:
+            if target.credential is not None:
+                target.credential.last_used_at = utcnow()
+                await session.commit()
+            return result, tried
+        last = result
+    assert last is not None
+    return last, tried
+
+
+async def _local_tts_synthesize(
+    target: RouteTarget,
     text: str,
     *,
-    voice: str = "alloy",
+    voice: str | None,
+    language: str | None,
+) -> TtsResult:
+    """Síntese no motor local (Kokoro), dentro do processo da API."""
+    spec = get_spec(target.provider)
+    target_language = language or "en-US"
+    chosen_voice = (
+        voice
+        or target.voice
+        or (default_voice_for(spec, target_language) if spec is not None else None)
+    )
+    if chosen_voice is None:
+        return TtsResult(
+            ok=False,
+            status="provider_error",
+            audio_base64=None,
+            content_type=None,
+            provider=target.provider,
+            model=target.model,
+            latency_ms=None,
+            message="O motor local não tem voz para este idioma.",
+        )
+
+    started = perf_counter()
+    try:
+        audio = await kokoro_synthesize(
+            text,
+            voice=chosen_voice,
+            language=target_language,
+        )
+    except KokoroUnavailableError as exc:
+        return TtsResult(
+            ok=False,
+            status="provider_error",
+            audio_base64=None,
+            content_type=None,
+            provider=target.provider,
+            model=target.model,
+            latency_ms=int((perf_counter() - started) * 1000),
+            message=str(exc),
+        )
+    except KokoroError as exc:
+        return TtsResult(
+            ok=False,
+            status="provider_error",
+            audio_base64=None,
+            content_type=None,
+            provider=target.provider,
+            model=target.model,
+            latency_ms=int((perf_counter() - started) * 1000),
+            message=str(exc),
+        )
+
+    return TtsResult(
+        ok=True,
+        status="ok",
+        audio_base64=audio,
+        content_type="audio/wav",
+        provider=target.provider,
+        model=target.model,
+        latency_ms=int((perf_counter() - started) * 1000),
+        message="OK",
+    )
+
+
+async def tts_synthesize(
+    target: RouteTarget,
+    text: str,
+    *,
+    voice: str | None = None,
     response_format: str = "mp3",
+    language: str | None = None,
 ) -> TtsResult:
     """Síntese de fala via provedor (OpenAI-compatible /audio/speech)."""
-    spec = get_spec(row.provider)
+    row = target.credential
+    model = target.model
+    provider = row.provider if row is not None else target.provider
+    spec = get_spec(provider)
     if spec is None or "tts" not in spec.capabilities:
         return TtsResult(
             ok=False,
             status="provider_error",
             audio_base64=None,
             content_type=None,
-            provider=row.provider,
-            model=row.model,
+            provider=provider,
+            model=model,
             latency_ms=None,
             message="Provedor não suporta TTS.",
         )
+
+    if spec.kind == "local_tts":
+        return await _local_tts_synthesize(
+            target, text, voice=voice, language=language
+        )
+
+    if row is None:
+        return TtsResult(
+            ok=False,
+            status="provider_error",
+            audio_base64=None,
+            content_type=None,
+            provider=provider,
+            model=model,
+            latency_ms=None,
+            message="Este provedor não tem credencial cadastrada.",
+        )
+
+    chosen_voice = voice or target.voice or "alloy"
 
     try:
         api_key = api_key_for(row)
@@ -333,7 +980,7 @@ async def tts_synthesize(
             audio_base64=None,
             content_type=None,
             provider=row.provider,
-            model=row.model,
+            model=model,
             latency_ms=None,
             message=str(exc),
         )
@@ -342,12 +989,12 @@ async def tts_synthesize(
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     body: dict[str, Any] = {
-        "model": row.model,
+        "model": model,
         "input": text,
-        "voice": voice,
+        "voice": chosen_voice,
         "response_format": response_format,
     }
-    url = f"{row.base_url.rstrip('/')}/audio/speech"
+    url = f"{(row.base_url or '').rstrip('/')}/audio/speech"
     started = perf_counter()
     try:
         async with httpx.AsyncClient(timeout=settings.provider_timeout_seconds) as http:
@@ -359,7 +1006,7 @@ async def tts_synthesize(
             audio_base64=None,
             content_type=None,
             provider=row.provider,
-            model=row.model,
+            model=model,
             latency_ms=None,
             message="Tempo limite ao contatar o provedor.",
         )
@@ -370,7 +1017,7 @@ async def tts_synthesize(
             audio_base64=None,
             content_type=None,
             provider=row.provider,
-            model=row.model,
+            model=model,
             latency_ms=None,
             message="Não foi possível contatar o provedor.",
         )
@@ -384,7 +1031,7 @@ async def tts_synthesize(
             audio_base64=None,
             content_type=None,
             provider=row.provider,
-            model=row.model,
+            model=model,
             latency_ms=latency,
             message=message,
         )
@@ -397,14 +1044,14 @@ async def tts_synthesize(
         audio_base64=audio_b64,
         content_type=content_type,
         provider=row.provider,
-        model=row.model,
+        model=model,
         latency_ms=latency,
         message="OK",
     )
 
 
 async def stt_transcribe(
-    row: ProviderCredential,
+    target: RouteTarget,
     audio_bytes: bytes,
     *,
     file_name: str = "audio.webm",
@@ -412,16 +1059,29 @@ async def stt_transcribe(
     language: str | None = None,
 ) -> SttResult:
     """Transcrição de áudio via provedor (OpenAI-compatible /audio/transcriptions)."""
-    spec = get_spec(row.provider)
+    row = target.credential
+    model = target.model
+    provider = row.provider if row is not None else target.provider
+    spec = get_spec(provider)
     if spec is None or "stt" not in spec.capabilities:
         return SttResult(
             ok=False,
             status="provider_error",
             text="",
-            provider=row.provider,
-            model=row.model,
+            provider=provider,
+            model=model,
             latency_ms=None,
             message="Provedor não suporta STT.",
+        )
+    if row is None:
+        return SttResult(
+            ok=False,
+            status="provider_error",
+            text="",
+            provider=provider,
+            model=model,
+            latency_ms=None,
+            message="Este provedor não tem credencial cadastrada.",
         )
 
     try:
@@ -432,7 +1092,7 @@ async def stt_transcribe(
             status="invalid_key",
             text="",
             provider=row.provider,
-            model=row.model,
+            model=model,
             latency_ms=None,
             message=str(exc),
         )
@@ -441,10 +1101,10 @@ async def stt_transcribe(
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     files = {"file": (file_name, audio_bytes, content_type)}
-    data = {"model": row.model}
+    data = {"model": model}
     if language:
         data["language"] = language
-    url = f"{row.base_url.rstrip('/')}/audio/transcriptions"
+    url = f"{(row.base_url or '').rstrip('/')}/audio/transcriptions"
     started = perf_counter()
     try:
         async with httpx.AsyncClient(timeout=settings.provider_timeout_seconds) as http:
@@ -455,7 +1115,7 @@ async def stt_transcribe(
             status="network",
             text="",
             provider=row.provider,
-            model=row.model,
+            model=model,
             latency_ms=None,
             message="Tempo limite ao contatar o provedor.",
         )
@@ -465,7 +1125,7 @@ async def stt_transcribe(
             status="network",
             text="",
             provider=row.provider,
-            model=row.model,
+            model=model,
             latency_ms=None,
             message="Não foi possível contatar o provedor.",
         )
@@ -478,7 +1138,7 @@ async def stt_transcribe(
             status=status,
             text="",
             provider=row.provider,
-            model=row.model,
+            model=model,
             latency_ms=latency,
             message=message,
         )
@@ -492,7 +1152,7 @@ async def stt_transcribe(
             status="provider_error",
             text="",
             provider=row.provider,
-            model=row.model,
+            model=model,
             latency_ms=latency,
             message="Resposta inválida do provedor.",
         )
@@ -501,7 +1161,7 @@ async def stt_transcribe(
         status="ok",
         text=text,
         provider=row.provider,
-        model=row.model,
+        model=model,
         latency_ms=latency,
         message="OK",
     )
@@ -512,10 +1172,11 @@ async def tts_with_fallback(
     user_id: uuid.UUID,
     text: str,
     *,
-    voice: str = "alloy",
+    voice: str | None = None,
+    language: str | None = None,
     response_format: str = "mp3",
 ) -> tuple[TtsResult, list[str]]:
-    chain = await resolve_chain(session, user_id, "tts")
+    chain = await resolve_chain(session, user_id, "tts", language)
     if not chain:
         return (
             TtsResult(
@@ -533,12 +1194,19 @@ async def tts_with_fallback(
 
     tried: list[str] = []
     last: TtsResult | None = None
-    for row in chain:
-        tried.append(row.provider)
-        result = await tts_synthesize(row, text, voice=voice, response_format=response_format)
+    for target in chain:
+        tried.append(target.provider)
+        result = await tts_synthesize(
+            target,
+            text,
+            voice=voice,
+            response_format=response_format,
+            language=language,
+        )
         if result.ok:
-            row.last_used_at = utcnow()
-            await session.commit()
+            if target.credential is not None:
+                target.credential.last_used_at = utcnow()
+                await session.commit()
             return result, tried
         last = result
     assert last is not None
@@ -554,7 +1222,7 @@ async def stt_with_fallback(
     content_type: str = "audio/webm",
     language: str | None = None,
 ) -> tuple[SttResult, list[str]]:
-    chain = await resolve_chain(session, user_id, "stt")
+    chain = await resolve_chain(session, user_id, "stt", language)
     if not chain:
         return (
             SttResult(
@@ -571,14 +1239,19 @@ async def stt_with_fallback(
 
     tried: list[str] = []
     last: SttResult | None = None
-    for row in chain:
-        tried.append(row.provider)
+    for target in chain:
+        tried.append(target.provider)
         result = await stt_transcribe(
-            row, audio_bytes, file_name=file_name, content_type=content_type, language=language
+            target,
+            audio_bytes,
+            file_name=file_name,
+            content_type=content_type,
+            language=language,
         )
         if result.ok:
-            row.last_used_at = utcnow()
-            await session.commit()
+            if target.credential is not None:
+                target.credential.last_used_at = utcnow()
+                await session.commit()
             return result, tried
         last = result
     assert last is not None

@@ -26,6 +26,7 @@ function Ring({ value, size = 120, stroke = 10, children }: { value: number; siz
   const ref = useRef<HTMLDivElement>(null);
   const inView = useInView(ref, { once: true, margin: "-40px" });
   const r = (size - stroke) / 2;
+  const circumference = 2 * Math.PI * r;
   return (
     <div ref={ref} className="relative shrink-0" style={{ width: size, height: size }}>
       <svg width={size} height={size} className="-rotate-90">
@@ -35,7 +36,22 @@ function Ring({ value, size = 120, stroke = 10, children }: { value: number; siz
           </linearGradient>
         </defs>
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#FFE9DC" strokeWidth={stroke} />
-        <motion.circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={`url(#rg${size}${value})`} strokeWidth={stroke} strokeLinecap="round" initial={{ pathLength: 0 }} animate={{ pathLength: inView ? value / 100 : 0 }} transition={{ duration: 1.6, ease: EASE, delay: 0.2 }} />
+        {/* Anel de progresso por CSS: `pathLength` em <circle> faz o
+            framer-motion escrever `r="undefined"` no DOM. */}
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke={`url(#rg${size}${value})`}
+          strokeWidth={stroke}
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          style={{
+            strokeDashoffset: inView ? circumference * (1 - value / 100) : circumference,
+            transition: "stroke-dashoffset 1.6s cubic-bezier(0.22,1,0.36,1) 0.2s",
+          }}
+        />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">{children}</div>
     </div>
@@ -197,7 +213,7 @@ function SkillTree() {
           const ready = !on && open.includes(n.p);
           return (
             <g key={n.id} onClick={(e) => unlock(n.id, n.p, e as unknown as React.MouseEvent)} className={ready ? "cursor-pointer" : ""} role="button" aria-label={n.l}>
-              {ready && <motion.circle cx={n.x} cy={n.y} r={15} fill="none" stroke="#FF7A33" strokeWidth={1.5} animate={{ r: [15, 21], opacity: [0.8, 0] }} transition={{ duration: 1.6, repeat: Infinity }} />}
+              {ready && <motion.circle cx={n.x} cy={n.y} r={15} fill="none" stroke="#FF7A33" strokeWidth={1.5} style={{ transformOrigin: `${n.x}px ${n.y}px`, transformBox: "fill-box" }} animate={{ scale: [1, 1.4], opacity: [0.8, 0] }} transition={{ duration: 1.6, repeat: Infinity }} />}
               <motion.circle cx={n.x} cy={n.y} r={15} animate={{ fill: on ? "#FF5A0A" : "#F7F7F8", scale: on ? 1 : 0.92 }} style={{ transformOrigin: `${n.x}px ${n.y}px`, transformBox: "fill-box" }} whileHover={ready ? { scale: 1.15 } : {}} transition={{ type: "spring", stiffness: 420, damping: 16 }} stroke={on ? "#E64A00" : "#EDEDED"} strokeWidth={1.5} />
               {on ? <path d={`M${n.x - 5} ${n.y} l3.5 3.5 l6.5 -7`} fill="none" stroke="#fff" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" /> : <circle cx={n.x} cy={n.y} r={3} fill="#5C5C5C" opacity={0.35} />}
               <text x={n.x} y={n.y + 30} textAnchor="middle" fontSize={10.5} fontWeight={600} fill={on ? "#111" : "#5C5C5C"}>{n.l}</text>

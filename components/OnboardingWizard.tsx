@@ -1,12 +1,13 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 import { apiFetch, jsonBody, type OnboardingResult } from "@/lib/api";
 import type { TranslationKey } from "@/lib/i18n";
 
 import { useI18n } from "./LocaleProvider";
+import ModelRoutesPanel, { type ModelRoutesValue } from "./ModelRoutesPanel";
 
 const UI_LOCALES = ["pt-BR", "en-US"] as const;
 const STUDY_LANGUAGES = [
@@ -15,8 +16,6 @@ const STUDY_LANGUAGES = [
   "es-ES",
   "it-IT",
   "fr-FR",
-  "de-DE",
-  "ko-KR",
   "ja-JP",
   "pt-BR",
 ] as const;
@@ -33,12 +32,6 @@ const TOPICS = [
   "emergencies",
 ] as const;
 const LEVEL_BANDS = ["A1_A2", "B1_B2", "C1_C2", "NONE"] as const;
-// Ordem padrão pedida no produto: Groq → Ollama Cloud → OpenRouter.
-const INFERENCE_PROVIDERS = [
-  { slug: "groq", label: "Groq" },
-  { slug: "ollama_cloud", label: "Ollama Cloud" },
-  { slug: "openrouter", label: "OpenRouter" },
-] as const;
 const TOTAL_STEPS = 6;
 
 const inputClass =
@@ -56,12 +49,6 @@ export default function OnboardingWizard() {
   const router = useRouter();
   const [step, setStep] = useState(0);
   const [uiLanguage, setUiLanguage] = useState("pt-BR");
-  const [inferenceProvider, setInferenceProvider] = useState<string>("groq");
-  const [inferenceModel, setInferenceModel] = useState("");
-  const [inferenceFallbacks, setInferenceFallbacks] = useState<string[]>([
-    "ollama_cloud",
-    "openrouter",
-  ]);
   const [studyLanguages, setStudyLanguages] = useState<string[]>([]);
   const [programSource, setProgramSource] = useState<"curriculum" | "topics">("topics");
   const [topics, setTopics] = useState<string[]>([]);
@@ -69,24 +56,22 @@ export default function OnboardingWizard() {
   const [goal, setGoal] = useState(15);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [routesValue, setRoutesValue] = useState<ModelRoutesValue>({
+    provider_keys: [],
+    model_routes: { routes: { text: [], stt: [], tts: [], image: [] } },
+  });
+
+  const handleRoutes = useCallback((value: ModelRoutesValue) => {
+    setRoutesValue(value);
+  }, []);
 
   function toggle(list: string[], value: string, setter: (v: string[]) => void) {
     setter(list.includes(value) ? list.filter((x) => x !== value) : [...list, value]);
   }
 
-  function selectInferenceProvider(slug: string) {
-    setInferenceProvider(slug);
-    // O provedor escolhido não pode ser fallback de si mesmo.
-    setInferenceFallbacks((current) => current.filter((item) => item !== slug));
-  }
-
   function advance() {
     setError(null);
-    if (step === 1 && !inferenceProvider) {
-      setError(t("onboarding.inferenceRequired"));
-      return;
-    }
-    if (step === 2 && studyLanguages.length === 0) {
+    if (step === 1 && studyLanguages.length === 0) {
       setError(t("onboarding.studyRequired"));
       return;
     }
@@ -98,6 +83,11 @@ export default function OnboardingWizard() {
   }
 
   async function finish() {
+    const textRoutes = routesValue.model_routes.routes.text ?? [];
+    if (textRoutes.length === 0) {
+      setError(t("providers.textRequired"));
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -110,9 +100,8 @@ export default function OnboardingWizard() {
           program_source: programSource,
           program_topics: topics,
           daily_goal_minutes: goal,
-          inference_provider: inferenceProvider,
-          inference_fallbacks: inferenceFallbacks,
-          inference_model: inferenceModel.trim() || undefined,
+          provider_keys: routesValue.provider_keys,
+          model_routes: routesValue.model_routes,
         }),
       });
       await setLocale(uiLanguage);
@@ -126,25 +115,53 @@ export default function OnboardingWizard() {
 
   const levelLabel = (band: string) =>
     band === "NONE" ? t("onboarding.levelNone") : band.replace("_", "/");
-  const providerLabel = (slug: string) =>
-    INFERENCE_PROVIDERS.find((item) => item.slug === slug)?.label ?? slug;
   const uiLabel =
-    uiLanguage === "pt-BR" ? t("onboarding.interfaceOptionBr") : t("onboarding.interfaceOptionEn");
+    uiLanguage === "pt-BR"
+      ? t("onboarding.interfaceOptionBr")
+      : t("onboarding.interfaceOptionEn");
+
+  const stepContent = [
+    {
+      title: t("onboarding.steps.ui.title"),
+      subtitle: t("onboarding.steps.ui.subtitle"),
+    },
+    {
+      title: t("onboarding.steps.study.title"),
+      subtitle: t("onboarding.steps.study.subtitle"),
+    },
+    {
+      title: t("onboarding.steps.inference.title"),
+      subtitle: t("onboarding.steps.inference.subtitle"),
+    },
+    {
+      title: t("onboarding.steps.program.title"),
+      subtitle: t("onboarding.steps.program.subtitle"),
+    },
+    {
+      title: t("onboarding.steps.level.title"),
+      subtitle: t("onboarding.steps.level.subtitle"),
+    },
+    {
+      title: t("onboarding.steps.goal.title"),
+      subtitle: t("onboarding.steps.goal.subtitle"),
+    },
+  ][step];
 
   const overview = [
     { label: t("onboarding.overviewStepUi"), value: uiLabel },
-    {
-      label: t("onboarding.overviewStepInference"),
-      value: `${providerLabel(inferenceProvider)}${
-        inferenceModel.trim() ? ` · ${inferenceModel.trim()}` : ""
-      }`,
-    },
     {
       label: t("onboarding.overviewStepStudy"),
       value:
         studyLanguages.length > 0
           ? studyLanguages.map((code) => t(`language.${code}` as TranslationKey)).join(", ")
           : t("app.notSet"),
+    },
+    {
+      label: t("onboarding.overviewStepInference"),
+      value:
+        (routesValue.model_routes.routes.text ?? [])
+          .map((route) => route.provider)
+          .join(" → ") || t("app.notSet"),
     },
     {
       label: t("onboarding.overviewStepProgram"),
@@ -163,9 +180,9 @@ export default function OnboardingWizard() {
     <section className="card w-full max-w-2xl p-7 sm:p-9">
       <p className="eyebrow">Tangerine Talk</p>
       <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink">
-        {t("onboarding.title")}
+        {stepContent.title}
       </h1>
-      <p className="mt-2 text-sm text-body">{t("onboarding.subtitle")}</p>
+      <p className="mt-2 text-sm text-body">{stepContent.subtitle}</p>
 
       <div className="mt-6 flex items-center justify-between text-xs font-medium text-body">
         <span>{t("onboarding.stepLabel", { current: step + 1, total: TOTAL_STEPS })}</span>
@@ -207,76 +224,6 @@ export default function OnboardingWizard() {
       )}
 
       {step === 1 && (
-        <div className="mt-7 space-y-5">
-          <div>
-            <h2 className="text-lg font-semibold text-ink">{t("onboarding.inferenceTitle")}</h2>
-            <p className="mt-1 text-sm text-body">{t("onboarding.inferenceHelp")}</p>
-          </div>
-          <div>
-            <label className="text-sm font-medium text-ink">
-              {t("onboarding.inferenceProviderLabel")}
-            </label>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {INFERENCE_PROVIDERS.map((provider) => (
-                <button
-                  key={provider.slug}
-                  type="button"
-                  aria-pressed={inferenceProvider === provider.slug}
-                  onClick={() => selectInferenceProvider(provider.slug)}
-                  className={chipClass(inferenceProvider === provider.slug)}
-                >
-                  {provider.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div>
-            <label htmlFor="inference-model" className="text-sm font-medium text-ink">
-              {t("onboarding.inferenceModelLabel")}
-            </label>
-            <input
-              id="inference-model"
-              value={inferenceModel}
-              maxLength={120}
-              onChange={(event) => setInferenceModel(event.target.value)}
-              placeholder="llama-3.3-70b-versatile"
-              className={inputClass}
-            />
-            <p className="mt-1.5 text-xs text-body">{t("onboarding.inferenceModelHelp")}</p>
-          </div>
-          <div>
-            <label className="text-sm font-medium text-ink">
-              {t("onboarding.inferenceFallbackLabel")}
-            </label>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {INFERENCE_PROVIDERS.filter((provider) => provider.slug !== inferenceProvider).map(
-                (provider) => {
-                  const position = inferenceFallbacks.indexOf(provider.slug);
-                  return (
-                    <button
-                      key={provider.slug}
-                      type="button"
-                      aria-pressed={position >= 0}
-                      onClick={() =>
-                        toggle(inferenceFallbacks, provider.slug, setInferenceFallbacks)
-                      }
-                      className={chipClass(position >= 0)}
-                    >
-                      {position >= 0 ? `${position + 1}. ${provider.label}` : provider.label}
-                    </button>
-                  );
-                },
-              )}
-            </div>
-            <p className="mt-1.5 text-xs text-body">{t("onboarding.inferenceFallbackHelp")}</p>
-          </div>
-          <div className="rounded-2xl bg-tangerine-soft p-4 text-sm text-body">
-            {t("onboarding.inferenceNeedsKey")}
-          </div>
-        </div>
-      )}
-
-      {step === 2 && (
         <div className="mt-7">
           <h2 className="text-lg font-semibold text-ink">{t("onboarding.studyTitle")}</h2>
           <p className="mt-1 text-sm text-body">{t("onboarding.studyHelp")}</p>
@@ -293,6 +240,17 @@ export default function OnboardingWizard() {
               </button>
             ))}
           </div>
+        </div>
+      )}
+
+      {step === 2 && (
+        <div className="mt-7">
+          <p className="mb-4 text-xs text-body">{t("providers.routesHelp")}</p>
+          <ModelRoutesPanel
+            mode="onboarding"
+            language={studyLanguages[0] ?? "pt-BR"}
+            onValue={handleRoutes}
+          />
         </div>
       )}
 

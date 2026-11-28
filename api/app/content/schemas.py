@@ -32,6 +32,11 @@ class ExerciseOut(BaseModel):
     answer: str
     options: list[str] | None = None
     order_index: int
+    # Exercício de imagem: caminho exibido (endpoint de geração ou pacote
+    # estático de reserva).
+    image_url: str | None = None
+    # `false` quando não há imagem possível — o exercício é omitido.
+    image_available: bool = False
 
 
 class LessonOut(BaseModel):
@@ -46,6 +51,8 @@ class LessonOut(BaseModel):
 
 
 class LessonDetailOut(LessonOut):
+    # Idioma estudado da unidade: é o que a voz do player deve falar.
+    target_language: str
     items: list[ItemOut]
     exercises: list[ExerciseOut]
 

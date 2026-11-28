@@ -1,49 +1,44 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import {
   ApiError,
   apiFetch,
   jsonBody,
-  type ProviderCatalogItem,
-  type ProviderCredential,
   type ProviderList,
   type ProviderTestResult,
+  type User,
 } from "@/lib/api";
 import type { TranslationKey } from "@/lib/i18n";
 
 import { useI18n } from "./LocaleProvider";
+import ModelRoutesPanel, { type ModelRoutesValue } from "./ModelRoutesPanel";
 
-function errorKey(err: unknown): TranslationKey {
-  if (err instanceof ApiError) {
-    if (err.status === 409) return "providers.errors.duplicate";
-    if (err.status === 404) return "providers.errors.notFound";
-    if (err.status === 422) return "providers.errors.invalid";
-  }
-  return "providers.errors.generic";
-}
+const EMPTY_ROUTES = {
+  provider_keys: [],
+  model_routes: { routes: { text: [], stt: [], tts: [], image: [] } },
+};
 
 export default function ProvidersPanel() {
   const { t, locale } = useI18n();
   const [data, setData] = useState<ProviderList | null>(null);
-  const [selected, setSelected] = useState("");
-  const [apiKey, setApiKey] = useState("");
-  const [model, setModel] = useState("");
-  const [baseUrl, setBaseUrl] = useState("");
+  const [language, setLanguage] = useState("pt-BR");
+  const [value, setValue] = useState<ModelRoutesValue>(EMPTY_ROUTES);
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState("");
-  const [error, setError] = useState<TranslationKey | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, ProviderTestResult>>({});
 
-  const available = useMemo<ProviderCatalogItem[]>(
-    () =>
-      data?.catalog.filter(
-        (item) => !data.items.some((row) => row.provider === item.slug),
-      ) ?? [],
-    [data],
-  );
-  const selectedSpec = available.find((item) => item.slug === selected) ?? null;
+  const handleValue = useCallback((next: ModelRoutesValue) => {
+    setValue(next);
+  }, []);
+
+  async function reload() {
+    const next = await apiFetch<ProviderList>("/me/providers");
+    setData(next);
+  }
 
   useEffect(() => {
     let active = true;
@@ -51,47 +46,46 @@ export default function ProvidersPanel() {
       .then((value) => {
         if (active) setData(value);
       })
-      .catch((err: unknown) => {
-        if (active) setError(errorKey(err));
+      .catch(() => {
+        if (active) setError(t("providers.errors.generic"));
       });
+    apiFetch<User>("/me")
+      .then((value) => {
+        if (active && value.target_language) setLanguage(value.target_language);
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
     };
-  }, []);
+  }, [t]);
 
-  useEffect(() => {
-    if (available.length === 0) {
-      setSelected("");
-    } else if (!available.some((item) => item.slug === selected)) {
-      setSelected(available[0].slug);
-    }
-  }, [available, selected]);
-
-  async function reload() {
-    setData(await apiFetch<ProviderList>("/me/providers"));
-  }
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!selectedSpec) return;
+  async function save() {
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
-      await apiFetch("/me/providers", {
-        method: "POST",
-        body: jsonBody({
-          provider: selectedSpec.slug,
-          api_key: apiKey || undefined,
-          model: model || undefined,
-          base_url: baseUrl || undefined,
-        }),
+      for (const key of value.provider_keys) {
+        const existing = data?.items.some((item) => item.provider === key.provider);
+        if (existing) {
+          await apiFetch(`/me/providers/${key.provider}`, {
+            method: "PATCH",
+            body: jsonBody({ api_key: key.api_key }),
+          });
+        } else {
+          await apiFetch("/me/providers", {
+            method: "POST",
+            body: jsonBody({ provider: key.provider, api_key: key.api_key }),
+          });
+        }
+      }
+      await apiFetch("/me/providers/routes", {
+        method: "PUT",
+        body: jsonBody(value.model_routes),
       });
-      setApiKey("");
-      setModel("");
-      setBaseUrl("");
       await reload();
+      setNotice(t("providers.routesSaved"));
     } catch (err) {
-      setError(errorKey(err));
+      setError(err instanceof ApiError ? err.message : t("providers.errors.generic"));
     } finally {
       setBusy(false);
     }
@@ -107,22 +101,22 @@ export default function ProvidersPanel() {
       );
       setResults((current) => ({ ...current, [provider]: result }));
     } catch (err) {
-      setError(errorKey(err));
+      setError(err instanceof ApiError ? err.message : t("providers.errors.generic"));
     } finally {
       setTesting("");
     }
   }
 
-  async function toggle(row: ProviderCredential) {
+  async function toggle(provider: string, isActive: boolean) {
     setError(null);
     try {
-      await apiFetch(`/me/providers/${row.provider}`, {
+      await apiFetch(`/me/providers/${provider}`, {
         method: "PATCH",
-        body: jsonBody({ is_active: !row.is_active }),
+        body: jsonBody({ is_active: !isActive }),
       });
       await reload();
     } catch (err) {
-      setError(errorKey(err));
+      setError(err instanceof ApiError ? err.message : t("providers.errors.generic"));
     }
   }
 
@@ -137,17 +131,10 @@ export default function ProvidersPanel() {
       });
       await reload();
     } catch (err) {
-      setError(errorKey(err));
+      setError(err instanceof ApiError ? err.message : t("providers.errors.generic"));
     }
   }
 
-  const fieldClass =
-    "mt-1 w-full rounded-xl border border-line bg-white px-4 py-2 text-sm text-ink " +
-    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine";
-  const buttonClass =
-    "rounded-pill bg-tangerine px-5 py-2 text-sm font-semibold text-white transition " +
-    "hover:bg-tangerine-dark focus-visible:outline-none focus-visible:ring-2 " +
-    "focus-visible:ring-tangerine focus-visible:ring-offset-2 disabled:opacity-60";
   const secondaryClass =
     "rounded-pill border border-line px-4 py-2 text-xs font-medium text-body transition " +
     "hover:border-tangerine focus-visible:outline-none focus-visible:ring-2 " +
@@ -162,7 +149,15 @@ export default function ProvidersPanel() {
 
       {error && (
         <p role="alert" className="mt-5 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">
-          {t(error)}
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p
+          role="status"
+          className="mt-5 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-700"
+        >
+          {notice}
         </p>
       )}
 
@@ -176,102 +171,33 @@ export default function ProvidersPanel() {
             </p>
           )}
 
-          <section className="card mt-8 p-6 sm:p-8">
-            <h2 className="text-lg font-semibold text-ink">{t("providers.catalogTitle")}</h2>
-            {available.length === 0 ? (
-              <p className="mt-4 text-sm text-body">{t("providers.allConfigured")}</p>
-            ) : (
-              <form onSubmit={(event) => void submit(event)} className="mt-5 grid gap-4">
-                <div>
-                  <label htmlFor="provider-slug" className="text-xs font-medium text-body">
-                    {t("providers.selectProvider")}
-                  </label>
-                  <select
-                    id="provider-slug"
-                    value={selected}
-                    onChange={(event) => setSelected(event.target.value)}
-                    className={fieldClass}
-                  >
-                    {available.map((item) => (
-                      <option key={item.slug} value={item.slug}>
-                        {item.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {selectedSpec?.needs_key && (
-                  <div>
-                    <label htmlFor="provider-key" className="text-xs font-medium text-body">
-                      {t("providers.key")}
-                    </label>
-                    <input
-                      id="provider-key"
-                      type="password"
-                      autoComplete="off"
-                      required
-                      maxLength={512}
-                      value={apiKey}
-                      onChange={(event) => setApiKey(event.target.value)}
-                      className={fieldClass}
-                    />
-                    <p className="mt-1 text-xs text-body">{t("providers.keyHelp")}</p>
-                    {selectedSpec.key_url && (
-                      <a
-                        href={selectedSpec.key_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="mt-1 inline-block text-xs font-medium text-tangerine-dark underline"
-                      >
-                        {t("providers.getKey")}
-                      </a>
-                    )}
-                  </div>
-                )}
-
-                {selectedSpec && !selectedSpec.needs_key && (
-                  <p className="text-xs text-body">{t("providers.localHint")}</p>
-                )}
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <label htmlFor="provider-model" className="text-xs font-medium text-body">
-                      {t("providers.model")}
-                    </label>
-                    <input
-                      id="provider-model"
-                      maxLength={120}
-                      placeholder={selectedSpec?.default_model ?? ""}
-                      value={model}
-                      onChange={(event) => setModel(event.target.value)}
-                      className={fieldClass}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="provider-url" className="text-xs font-medium text-body">
-                      {t("providers.baseUrl")}
-                    </label>
-                    <input
-                      id="provider-url"
-                      placeholder={selectedSpec?.cloud ? undefined : "http://127.0.0.1:11434/v1"}
-                      value={baseUrl}
-                      onChange={(event) => setBaseUrl(event.target.value)}
-                      className={fieldClass}
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <button type="submit" disabled={busy || !selectedSpec} className={buttonClass}>
-                    {busy ? t("providers.saving") : t("providers.save")}
-                  </button>
-                </div>
-              </form>
-            )}
+          <section className="mt-8">
+            <h2 className="text-lg font-semibold text-ink">{t("providers.routesTitle")}</h2>
+            <p className="mt-1 text-sm text-body">{t("providers.routesHelp")}</p>
+            <div className="mt-5">
+              <ModelRoutesPanel
+                mode="manage"
+                language={language}
+                data={data}
+                onValue={handleValue}
+              />
+            </div>
+            <div className="mt-5">
+              <button
+                type="button"
+                onClick={() => void save()}
+                disabled={busy}
+                className="rounded-pill bg-tangerine px-5 py-2.5 text-sm font-semibold text-white shadow-cta transition hover:bg-tangerine-dark disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine focus-visible:ring-offset-2"
+              >
+                {busy ? t("providers.saving") : t("providers.saveRoutes")}
+              </button>
+            </div>
           </section>
 
-          <section className="mt-8">
-            <h2 className="text-lg font-semibold text-ink">{t("providers.configuredTitle")}</h2>
+          <section className="mt-10">
+            <h2 className="text-lg font-semibold text-ink">
+              {t("providers.configuredTitle")}
+            </h2>
             {data.items.length === 0 ? (
               <p className="mt-4 text-sm text-body">{t("providers.empty")}</p>
             ) : (
@@ -318,7 +244,7 @@ export default function ProvidersPanel() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => void toggle(row)}
+                            onClick={() => void toggle(row.provider, row.is_active)}
                             className={secondaryClass}
                           >
                             {t(row.is_active ? "providers.deactivate" : "providers.activate")}
@@ -345,20 +271,6 @@ export default function ProvidersPanel() {
                 })}
               </ul>
             )}
-          </section>
-
-          <section className="mt-8 rounded-2xl border border-line bg-white px-5 py-5">
-            <h2 className="text-sm font-semibold text-ink">{t("providers.fallbackTitle")}</h2>
-            <p className="mt-1 text-xs text-body">{t("providers.fallbackHelp")}</p>
-            <ol className="mt-3 flex flex-wrap gap-2 text-xs text-body">
-              {data.fallback_order
-                .filter((slug) => data.items.some((row) => row.provider === slug))
-                .map((slug, index) => (
-                  <li key={slug} className="rounded-pill bg-mist px-3 py-1">
-                    {index + 1}. {slug}
-                  </li>
-                ))}
-            </ol>
           </section>
         </>
       )}

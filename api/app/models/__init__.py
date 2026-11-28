@@ -20,7 +20,7 @@ from .gamification import (
     UserSRSItem,
     UserStreakDay,
 )
-from .provider import ProviderCredential
+from .provider import ProviderCredential, ProviderRoute
 from .user import AuthSession, Invite, User
 
 __all__ = [
@@ -35,6 +35,7 @@ __all__ = [
     "Lesson",
     "OutboxEventType",
     "ProviderCredential",
+    "ProviderRoute",
     "Unit",
     "User",
     "UserBadge",

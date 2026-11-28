@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Casa">
+  <rect width="512" height="512" fill="#FFF5EE"/>
+  <path d="M256 96L92 232h48v168h232V232h48z" fill="#FF5A0A"/>
+  <rect x="164" y="248" width="184" height="152" rx="12" fill="#FFF5EE"/>
+  <rect x="222" y="304" width="68" height="96" rx="8" fill="#111111"/>
+  <circle cx="278" cy="354" r="6" fill="#FFF5EE"/>
+  <rect x="188" y="272" width="52" height="46" rx="8" fill="#FFD9C2"/>
+  <rect x="272" y="272" width="52" height="46" rx="8" fill="#FFD9C2"/>
+  <rect x="140" y="400" width="232" height="18" rx="9" fill="#111111" opacity="0.08"/>
+</svg>

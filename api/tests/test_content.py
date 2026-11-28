@@ -6,9 +6,11 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.content.seed import seed_content
+from app.models import Exercise
 
 from .helpers import login, make_user
 
@@ -40,9 +42,39 @@ async def first_units(client: AsyncClient) -> list[dict[str, Any]]:
 
 async def test_seed_e_idempotente(session: AsyncSession) -> None:
     first = await seed_content(session, target_language="es")
-    assert first == {"units": 10, "lessons": 18, "items": 65, "exercises": 48, "decks": 2}
+    assert first == {"units": 10, "lessons": 18, "items": 65, "exercises": 50, "decks": 2}
     second = await seed_content(session, target_language="es")
     assert not any(second.values())
+
+
+async def test_seed_e_aditivo_completa_sem_duplicar(session: AsyncSession) -> None:
+    """Rodar o seed de novo acrescenta o que falta e não duplica."""
+    await seed_content(session, target_language="es")
+    # Simula uma versão antiga do conteúdo: o exercício de imagem some.
+    exercise = await session.scalar(
+        select(Exercise).where(Exercise.type == "image_naming").limit(1)
+    )
+    assert exercise is not None
+    await session.delete(exercise)
+    await session.commit()
+
+    counts = await seed_content(session, target_language="es")
+
+    assert counts == {"units": 0, "lessons": 0, "items": 0, "exercises": 1, "decks": 0}
+    total = await session.scalar(select(func.count()).select_from(Exercise))
+    assert total == 50
+
+
+async def test_seed_cobre_todos_os_idiomas_do_conteudo(session: AsyncSession) -> None:
+    """Todo idioma do seed entra sem erro (o seed era tolerante a órfãos)."""
+    from app.content.seed import CONTENT_BY_LANG
+
+    for lang in CONTENT_BY_LANG:
+        counts = await seed_content(session, target_language=lang)
+        assert counts["units"] > 0, lang
+        assert counts["exercises"] > 0, lang
+        again = await seed_content(session, target_language=lang)
+        assert not any(again.values()), lang
 
 
 async def test_idiomas_com_conteudo(client: AsyncClient, session: AsyncSession) -> None:

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Pão">
+  <rect width="512" height="512" fill="#FFF5EE"/>
+  <path d="M96 300c0-58 47-105 105-105h110c58 0 105 47 105 105v46c0 39-32 71-71 71H167c-39 0-71-32-71-71z" fill="#E8A44C"/>
+  <path d="M96 300c0-58 47-105 105-105h110c58 0 105 47 105 105v20H96z" fill="#F2C27B"/>
+  <g stroke="#C9822F" stroke-width="14" stroke-linecap="round">
+    <path d="M180 246l-34 46"/>
+    <path d="M256 232l-34 46"/>
+    <path d="M332 246l-34 46"/>
+  </g>
+  <rect x="128" y="368" width="256" height="18" rx="9" fill="#111111" opacity="0.08"/>
+</svg>

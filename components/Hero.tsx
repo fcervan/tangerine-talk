@@ -1,24 +1,52 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion, useMotionValue, useSpring, useTransform } from "framer-motion";
 import PillButton from "./PillButton";
 import { CheckIcon } from "./icons";
 import { EASE } from "@/lib/ease";
+import { gsap } from "@/lib/gsap";
 
 const LANGS = [
   { name: "Espanhol", hello: "¡Hola!", line: "Buenos días", gloss: "Bom dia" },
   { name: "Japonês", hello: "こんにちは", line: "ありがとう", gloss: "Obrigado" },
   { name: "Francês", hello: "Bonjour !", line: "Enchanté", gloss: "Prazer em conhecer" },
-  { name: "Alemão", hello: "Hallo!", line: "Wie geht's?", gloss: "Como vai?" },
+  { name: "Chinês", hello: "你好!", line: "谢谢", gloss: "Obrigado" },
   { name: "Italiano", hello: "Ciao!", line: "Piacere", gloss: "Prazer em conhecer" },
 ];
 
 const H1 = ["Domine", "qualquer", "idioma", "naturalmente."];
 
+/* Trajetória do blob do Hero. A morph é feita com GSAP (atributo `d`):
+   o framer-motion escreve `d="undefined"` no DOM ao animar paths SVG. */
+const BLOB_PATHS = [
+  "M431 60c72 38 130 112 136 200 6 92-52 176-130 224-80 49-186 60-268 14C86 456 30 370 36 280 42 188 104 110 188 68c76-38 166-46 243-8z",
+  "M420 48c78 30 142 118 146 208 4 96-60 186-140 232-84 48-190 52-270 2C78 440 26 356 40 270 54 182 118 98 200 62c72-32 150-40 220-14z",
+];
+
 export default function Hero() {
   const [lang, setLang] = useState(0);
   const L = LANGS[lang];
+  const blobRef = useRef<SVGPathElement>(null);
+
+  useEffect(() => {
+    const el = blobRef.current;
+    if (!el) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      el.setAttribute("d", BLOB_PATHS[0]);
+      return;
+    }
+    const tween = gsap.to(el, {
+      attr: { d: BLOB_PATHS[1] },
+      duration: 6,
+      ease: "sine.inOut",
+      yoyo: true,
+      repeat: -1,
+    });
+    return () => {
+      tween.kill();
+    };
+  }, []);
 
   const mx = useMotionValue(0);
   const my = useMotionValue(0);
@@ -100,17 +128,7 @@ export default function Hero() {
                 <stop offset="1" stopColor="#fff" stopOpacity="0" />
               </radialGradient>
             </defs>
-            <motion.path
-              fill="url(#blobG)"
-              animate={{
-                d: [
-                  "M431 60c72 38 130 112 136 200 6 92-52 176-130 224-80 49-186 60-268 14C86 456 30 370 36 280 42 188 104 110 188 68c76-38 166-46 243-8z",
-                  "M420 48c78 30 142 118 146 208 4 96-60 186-140 232-84 48-190 52-270 2C78 440 26 356 40 270 54 182 118 98 200 62c72-32 150-40 220-14z",
-                  "M431 60c72 38 130 112 136 200 6 92-52 176-130 224-80 49-186 60-268 14C86 456 30 370 36 280 42 188 104 110 188 68c76-38 166-46 243-8z",
-                ],
-              }}
-              transition={{ duration: 12, repeat: Infinity, ease: "easeInOut" }}
-            />
+            <path ref={blobRef} fill="url(#blobG)" d={BLOB_PATHS[0]} />
             <ellipse cx="220" cy="130" rx="190" ry="110" fill="url(#gloss)" transform="rotate(-18 220 130)" />
           </motion.svg>
 

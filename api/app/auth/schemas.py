@@ -16,7 +16,9 @@ from pydantic import (
     model_validator,
 )
 
-from ..i18n import normalize_locale
+from ..i18n import normalize_locale, validate_target_language
+from ..providers.catalog import ProviderSlug
+from ..providers.schemas import ModelRoutesIn
 
 Password = Annotated[str, Field(min_length=12, max_length=128)]
 Locale = Annotated[
@@ -24,12 +26,25 @@ Locale = Annotated[
     Field(min_length=2, max_length=35),
     AfterValidator(normalize_locale),
 ]
+TargetLocale = Annotated[
+    str,
+    Field(min_length=2, max_length=35),
+    AfterValidator(validate_target_language),
+]
 Level = Literal["A1", "A2", "B1", "B2", "C1", "C2"]
 LevelBand = Literal["A1_A2", "B1_B2", "C1_C2", "NONE"]
 ProgramSource = Literal["curriculum", "topics"]
 ExerciseMode = Literal["monolingual", "bilingual"]
 # Provedores que podem ser escolhidos no onboarding (a ordem de fallback é do catálogo).
-InferenceProvider = Literal["groq", "ollama_cloud", "openrouter"]
+InferenceProvider = Literal[
+    "anthropic",
+    "groq",
+    "nvidia",
+    "ollama_cloud",
+    "ollama",
+    "openai",
+    "openrouter",
+]
 
 
 class UserOut(BaseModel):
@@ -86,18 +101,77 @@ class MeUpdateIn(BaseModel):
     settings: dict[str, object] | None = None
 
 
+class InferenceCredentialIn(BaseModel):
+    """Modelo e token de um provedor de inferência informado no onboarding."""
+
+    provider: InferenceProvider
+    model: str | None = Field(default=None, max_length=120)
+    api_key: str | None = Field(default=None, max_length=512)
+
+    @field_validator("model")
+    @classmethod
+    def clean_model(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        return stripped or None
+
+    @field_validator("api_key")
+    @classmethod
+    def clean_api_key(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        return stripped or None
+
+    @model_validator(mode="after")
+    def check_fields(self) -> InferenceCredentialIn:
+        if not self.model and not self.api_key:
+            raise ValueError("Informe o modelo ou o token do provedor.")
+        return self
+
+
+class ProviderKeyIn(BaseModel):
+    """Chave (e URL opcional) de um provedor, enviada no onboarding."""
+
+    provider: ProviderSlug
+    api_key: str | None = Field(default=None, max_length=512)
+    base_url: str | None = Field(default=None, max_length=255)
+
+    @field_validator("api_key")
+    @classmethod
+    def clean_api_key(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        return stripped or None
+
+    @field_validator("base_url")
+    @classmethod
+    def clean_base_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip().rstrip("/")
+        return stripped or None
+
+
 class OnboardingIn(BaseModel):
     ui_language: Locale
-    study_languages: list[Locale] = Field(min_length=1)
+    study_languages: list[TargetLocale] = Field(min_length=1)
     level_band: LevelBand
     program_source: ProgramSource
     program_topics: list[str] = Field(default_factory=list)
     daily_goal_minutes: int = Field(default=15, ge=5, le=180)
-    # Servidor de inferência escolhido no onboarding + ordem de fallback.
-    inference_provider: InferenceProvider
+    # Provedores de inferência com modelo e token (a ordem do cadastro é a cadeia).
+    inference_credentials: list[InferenceCredentialIn] = Field(default_factory=list)
+    # Formato atual: chaves por provedor e rotas por papel.
+    provider_keys: list[ProviderKeyIn] = Field(default_factory=list)
+    model_routes: ModelRoutesIn | None = None
+    # Provedor principal e fallbacks. Opcional: derivados das credenciais acima.
+    inference_provider: InferenceProvider | None = None
     inference_fallbacks: list[InferenceProvider] = Field(default_factory=list)
-    # Nome do modelo no provedor escolhido. Livre por enquanto; vazio usa o padrão.
-    inference_model: str | None = Field(default=None, min_length=1, max_length=120)
+    # Nome do modelo no provedor principal. Livre por enquanto; vazio usa o padrão.
+    inference_model: str | None = Field(default=None, max_length=120)
 
     @field_validator("inference_model")
     @classmethod
@@ -121,9 +195,33 @@ class OnboardingIn(BaseModel):
 
     @model_validator(mode="after")
     def check_inference(self) -> OnboardingIn:
-        self.inference_fallbacks = [
-            item for item in self.inference_fallbacks if item != self.inference_provider
-        ]
+        if self.inference_provider is not None:
+            self.inference_fallbacks = [
+                item for item in self.inference_fallbacks if item != self.inference_provider
+            ]
+        # Um provedor aparece uma vez só: o primeiro cadastro vence.
+        seen: set[str] = set()
+        unique: list[InferenceCredentialIn] = []
+        for entry in self.inference_credentials:
+            if entry.provider in seen:
+                continue
+            seen.add(entry.provider)
+            unique.append(entry)
+        self.inference_credentials = unique
+
+        seen_keys: set[str] = set()
+        unique_keys: list[ProviderKeyIn] = []
+        for key_entry in self.provider_keys:
+            if key_entry.provider in seen_keys:
+                continue
+            seen_keys.add(key_entry.provider)
+            unique_keys.append(key_entry)
+        self.provider_keys = unique_keys
+
+        if self.model_routes is not None and not self.model_routes.routes.get("text"):
+            raise ValueError(
+                "Escolha ao menos um provedor para gerar e corrigir exercícios."
+            )
         return self
 
 

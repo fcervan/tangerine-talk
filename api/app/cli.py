@@ -6,6 +6,7 @@ com senha digitada ou gerada na hora.
     python -m app.cli create-owner --email voce@exemplo.com --name "Seu Nome"
     python -m app.cli invite --email pessoa@exemplo.com
     python -m app.cli seed-content
+    python -m app.cli download-kokoro
 """
 
 from __future__ import annotations
@@ -13,9 +14,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import getpass
+import hashlib
 import secrets
 import sys
 from datetime import timedelta
+from pathlib import Path
 
 from sqlalchemy import select
 
@@ -28,6 +31,19 @@ from .security.passwords import hash_password
 from .security.tokens import hash_token, new_refresh_token
 
 MIN_PASSWORD_LENGTH = 12
+
+# Motor de voz local: modelo e vozes instalados fora da imagem, num volume.
+KOKORO_RELEASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1"
+KOKORO_FILES: dict[str, tuple[str, str]] = {
+    "kokoro-v1.0.onnx": (
+        f"{KOKORO_RELEASE}/kokoro-v1.0.onnx",
+        "beb0d1848dee9a49da392cc3df26958d46cfa35d321edf434f52949153f0df3a",
+    ),
+    "voices-v1.0.bin": (
+        f"{KOKORO_RELEASE}/voices-v1.0.bin",
+        "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
+    ),
+}
 
 
 def _ask_password() -> str:
@@ -112,6 +128,62 @@ async def _seed_content() -> int:
     return 0
 
 
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _download_kokoro(force: bool) -> int:
+    """Baixa o modelo de voz local e confere o checksum de cada arquivo."""
+    import httpx
+
+    target_dir = Path(settings.kokoro_model_path).parent
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    for name, (url, expected) in KOKORO_FILES.items():
+        path = target_dir / name
+        if path.is_file() and not force:
+            if _sha256(path) == expected:
+                print(f"{name}: já instalado.")
+                continue
+            print(f"{name}: checksum divergente — baixando de novo.", file=sys.stderr)
+        print(f"Baixando {name}…")
+        temporary = path.with_suffix(".part")
+        try:
+            with httpx.stream("GET", url, follow_redirects=True, timeout=60.0) as response:
+                response.raise_for_status()
+                total = int(response.headers.get("content-length") or 0)
+                done = 0
+                with temporary.open("wb") as handle:
+                    for chunk in response.iter_bytes():
+                        handle.write(chunk)
+                        done += len(chunk)
+                        if total:
+                            percent = done * 100 // total
+                            print(f"  {percent}%", end="\r", file=sys.stderr)
+            print("  100%", file=sys.stderr)
+            digest = _sha256(temporary)
+            if digest != expected:
+                temporary.unlink(missing_ok=True)
+                print(
+                    f"{name}: checksum inválido ({digest}). Arquivo descartado.",
+                    file=sys.stderr,
+                )
+                return 1
+            temporary.replace(path)
+            print(f"{name}: instalado em {path}")
+        except httpx.HTTPError as exc:
+            temporary.unlink(missing_ok=True)
+            print(f"Falha ao baixar {name}: {exc}", file=sys.stderr)
+            return 1
+
+    print("Motor de voz local pronto.")
+    return 0
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -131,6 +203,15 @@ def main() -> None:
 
     sub.add_parser("seed-content", help="carrega o currículo oficial (idempotente)")
 
+    kokoro = sub.add_parser(
+        "download-kokoro", help="baixa o modelo do motor de voz local"
+    )
+    kokoro.add_argument(
+        "--force",
+        action="store_true",
+        help="baixa de novo mesmo que o arquivo já esteja no lugar",
+    )
+
     args = parser.parse_args()
 
     async def run() -> int:
@@ -145,6 +226,8 @@ def main() -> None:
                 return await _invite(args.email)
             if args.command == "seed-content":
                 return await _seed_content()
+            if args.command == "download-kokoro":
+                return _download_kokoro(args.force)
             return 2
         finally:
             await dispose_engine()

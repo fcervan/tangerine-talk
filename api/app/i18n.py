@@ -16,6 +16,18 @@ DEFAULT_LOCALE = "pt-BR"
 # lib/i18n/locales/ — nenhum código de domínio deve assumir só estes dois.
 AVAILABLE_UI_LOCALES: tuple[str, ...] = ("pt-BR", "en-US")
 
+# Idiomas estudados que o produto atende. Hoje o limite vem da cobertura do
+# TTS local (Kokoro v1.0). Alemão e coreano ficam fora até nova decisão.
+SUPPORTED_TARGET_LANGUAGES: tuple[str, ...] = (
+    "pt-BR",
+    "en-US",
+    "es-ES",
+    "fr-FR",
+    "it-IT",
+    "ja-JP",
+    "zh-CN",
+)
+
 # Aceita tanto a forma canônica quanto entradas como `en-us` e `zh-hans-cn`.
 _LOCALE_RE = re.compile(r"^[a-zA-Z]{2,3}(?:-[a-zA-Z]{4,8})?(?:-[a-zA-Z]{2}|-[0-9]{3})?$")
 
@@ -46,6 +58,25 @@ def base_language(locale: str) -> str:
     """Primeira subtag BCP-47, em minúsculas (``pt-BR`` → ``pt``)."""
 
     return locale.split("-", 1)[0].lower()
+
+
+SUPPORTED_TARGET_BASE_LANGUAGES: frozenset[str] = frozenset(
+    base_language(locale) for locale in SUPPORTED_TARGET_LANGUAGES
+)
+
+
+def validate_target_language(value: str) -> str:
+    """Normaliza e garante que o idioma estudado está na cobertura do produto.
+
+    Aceita variantes regionais da mesma base (``en-GB``, ``es-419``,
+    ``zh-Hans-CN``), mas rejeita idiomas fora da lista.
+    """
+
+    normalized = normalize_locale(value)
+    if base_language(normalized) not in SUPPORTED_TARGET_BASE_LANGUAGES:
+        supported = ", ".join(SUPPORTED_TARGET_LANGUAGES)
+        raise ValueError(f"Idioma ainda não disponível. Opções: {supported}.")
+    return normalized
 
 
 def exercise_mode(ui_language: str, target_language: str) -> Literal["monolingual", "bilingual"]:

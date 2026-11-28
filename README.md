@@ -6,12 +6,17 @@ Você usa seus próprios tokens — de provedores gratuitos ou pagos — ou roda
 **100% offline com Ollama**. Cada pessoa da casa tem sua própria conta, seu
 próprio progresso e sua própria chave.
 
-> **Estado atual:** landing concluída e **Fases 1, 2 e 3 concluídas**: identidade,
+> **Estado atual:** landing concluída e **Fases 1–6 e 8 concluídas**: identidade,
 > convites, papéis `owner`/`member`, onboarding, BYOK (chave por usuário,
-> criptografada, com teste de conexão e fallback) e **conteúdo versionado**
+> criptografada, com teste de conexão e fallback), **conteúdo versionado**
 > (trilha com pré-requisitos, lições, exercícios, glossas por idioma da interface
-> e baralhos oficiais). Há telas de login, convite, onboarding, área inicial,
-> `/curriculum` e `/providers`; o player de lições com IA entra na Fase 4.
+> e baralhos oficiais), **tutor de IA** (chat, correção, TTS/STT), **gamificação**
+> (XP, streak, SRS, selos, ligas e missões), **Qdrant** e acessibilidade AA.
+> Há telas de login, convite, onboarding, área inicial, `/curriculum`,
+> `/providers` e o player de lição `/lesson/{id}` com 4 habilidades.
+>
+> **Configuração de modelos:** credencial (chave por provedor) é diferente de rota
+> (provedor + modelo + voz por papel). Papéis: `text`, `stt`, `tts` e `image`.
 
 ## Por que existe
 
@@ -66,6 +71,40 @@ docker compose exec api python -m app.cli invite --email pessoa@exemplo.com
 Sem SMTP configurado, o link aparece no terminal para você enviar manualmente.
 Com SMTP, o owner também pode gerar convites por `POST /invites`.
 
+### Motor de voz local (Kokoro)
+
+A voz das lições pode ser gerada **no seu próprio servidor**, sem chave de API
+e sem custo por requisição. O motor (Kokoro v1.0) roda dentro do processo da
+API, em ONNX, e cobre os 7 idiomas do produto.
+
+O modelo **não entra na imagem** — ele fica num volume local:
+
+```bash
+# baixa o modelo e as vozes (≈350 MB) para ./models/kokoro
+docker compose exec api python -m app.cli download-kokoro
+
+# confere a instalação
+docker compose exec api python -c "from app.providers import kokoro; print(kokoro.is_available())"
+```
+
+Depois é só escolher **Kokoro (local)** no papel “Texto → fala” em `/providers`
+(ou no onboarding). O selo “Grátis · roda no servidor” aparece na tela; o
+modelo é carregado sob demanda e o áudio é cacheado em disco por hash da
+frase, então repetir a mesma lição não paga inferência de novo.
+
+| Variável | Padrão | Para quê |
+|---|---|---|
+| `KOKORO_ENABLED` | `1` | `0` desliga o motor local |
+| `KOKORO_MODEL_PATH` | `/models/kokoro/kokoro-v1.0.onnx` | arquivo do modelo |
+| `KOKORO_VOICES_PATH` | `/models/kokoro/voices-v1.0.bin` | vozes do modelo |
+| `KOKORO_CACHE_DIR` | `/app/data/storage/kokoro` | cache de áudio |
+| `KOKORO_SPEED` | `1.0` | velocidade da fala |
+| `KOKORO_MAX_CONCURRENCY` | `2` | sínteses simultâneas |
+
+Fora do Docker, aponte `KOKORO_MODEL_PATH` e `KOKORO_VOICES_PATH` para os
+arquivos em `./models/kokoro`. Sem o modelo instalado, o motor aparece
+desabilitado na tela com o aviso “motor não instalado” — nada quebra.
+
 ### Banco: local x produção
 
 O schema é criado **somente pelas migrações Alembic**. A aplicação nunca cria
@@ -103,10 +142,18 @@ upload. O seed é idempotente: rodar de novo não duplica nada.
 docker compose exec api python -m app.cli seed-content
 ```
 
-O primeiro conteúdo é espanhol A1: 2 unidades, 3 lições, 10 itens, 8 exercícios
-e 1 deck oficial. Unidades e lições são publicadas por `is_published`; uma
+O primeiro conteúdo é espanhol A1: 10 unidades, 18 lições, 65 itens, 50 exercícios
+e 2 decks oficiais. Unidades e lições são publicadas por `is_published`; uma
 unidade só abre quando **todas** as lições da anterior foram concluídas. O XP da
 lição é creditado uma vez (reconcluir não duplica) e o progresso é por usuário.
+O seed é tolerante: conteúdo órfão (item sem lição) é ignorado em vez de
+derrubar o carregamento.
+
+O seed ativo cobre espanhol, inglês, francês, japonês e chinês. Alemão e coreano
+permanecem no arquivo apenas como histórico — o produto não os atende enquanto o
+TTS local não cobrir esses idiomas. Português e italiano já são aceitos pelo
+produto, mas ainda não têm trilha no seed (a tela mostra "sem conteúdo" até
+existir).
 
 As frases ficam sempre no **idioma estudado**. As glossas são resolvidas pelo
 `ui_language` na ordem: locale exato → mesma base BCP-47 → `pt-BR` → primeiro
@@ -120,6 +167,7 @@ a frase avaliada.
 | `GET /curriculum/units/{id}` | detalhe da unidade (403 se bloqueada) |
 | `GET /curriculum/lessons/{id}` | itens com glosa + exercícios (403 se bloqueada) |
 | `POST /curriculum/lessons/{id}/complete` | registra conclusão e XP |
+| `GET /exercises/{id}/image` | imagem do exercício de imagem (gera sob demanda e cacheia) |
 | `GET /decks?target_language=es` | baralhos oficiais do idioma |
 | `GET /decks/{id}` | cartões com glosas no idioma da interface |
 
@@ -130,20 +178,41 @@ player completo (fala, escuta, escrita e testes com IA) é a Fase 4.
 ### Onboarding (6 passos)
 
 Na primeira entrada, o usuário passa por: (1) idioma da interface — `pt-BR` ou
-`en-US`; (2) **servidor de inferência** — provedor principal (`groq`,
-`ollama_cloud` ou `openrouter`), modelo e ordem de fallback; (3) idiomas que
-quer estudar — seleção livre entre inglês, chinês, espanhol, italiano,
-francês, alemão, coreano, japonês e português brasileiro; (4) origem do programa
-— 10 temas padrão (viagem, casa com família, trabalho, saúde, compras, comida,
-escola, tecnologia, lazer, emergências) ou importação de currículo (em breve);
-(5) faixa de nível — `A1/A2`, `B1/B2`, `C1/C2` ou "não sei nada!"; (6) meta
-diária e resumo. Tudo é gravado no MySQL e devolvido em `GET /me/export`.
+`en-US`; (2) **idiomas que quer estudar** — inglês, chinês, espanhol, italiano,
+francês, japonês e português brasileiro; (3) **provedores e modelos** — para cada
+papel (`texto`, `fala → texto`, `texto → fala`, `imagem`) o usuário escolhe o
+provedor principal, o modelo, a chave (quando o provedor exige) e, se quiser,
+fallbacks; (4) origem do programa — 10 temas padrão (viagem, casa com família, trabalho,
+saúde, compras, comida, escola, tecnologia, lazer, emergências) ou importação de
+currículo (em breve); (5) faixa de nível — `A1/A2`, `B1/B2`, `C1/C2` ou "não sei
+nada!"; (6) meta diária e resumo. Tudo é gravado no MySQL e devolvido em
+`GET /me/export`.
 
-A escolha do provedor define a **ordem da cadeia de fallback** usada pelo
-tutor (`resolve_chain`): o provedor principal vem primeiro, depois os
-fallbacks na ordem escolhida e, por último, a ordem padrão do catálogo
-(`groq → ollama_cloud → openrouter → ollama`). Provedor sem credencial
-cadastrada simplesmente não entra na cadeia.
+O passo 3 grava duas coisas diferentes:
+
+- **chaves** (`provider_keys`) — uma por provedor, cifrada com Fernet; nunca
+  volta para o navegador;
+- **rotas** (`model_routes`) — por papel, na ordem escolhida: a primeira é o
+  principal e as seguintes são os fallbacks.
+
+Payload:
+
+```json
+{
+  "provider_keys": [{ "provider": "openai", "api_key": "sk-..." }],
+  "model_routes": {
+    "routes": {
+      "text": [{ "provider": "openai", "model": "gpt-4.1-mini" }],
+      "stt":  [{ "provider": "groq", "model": "whisper-large-v3" }],
+      "tts":  [{ "provider": "openai", "model": "gpt-4o-mini-tts", "voice": "nova" }],
+      "image": []
+    }
+  }
+}
+```
+
+O formato antigo (`inference_credentials`) ainda é aceito e convertido em rotas
+de texto.
 
 ### Identidade e multiusuário
 
@@ -151,8 +220,8 @@ cadastrada simplesmente não entra na cadeia.
 - `POST /auth/register-public` — cadastro aberto (nome, e-mail e senha)
 - `GET /me`, `PATCH /me`, `POST /me/password`, `GET /me/export`, `DELETE /me`
 - `POST /me/onboarding` — idioma da interface, idiomas estudados, faixa de nível,
-  origem do programa (currículo ou temas), meta diária e escolha do provedor
-  de inferência (principal, modelo e fallbacks)
+  origem do programa (currículo ou temas), meta diária, chaves dos provedores
+  (`provider_keys`) e rotas por papel (`model_routes`)
 - `GET /members`, `POST /invites`, `GET /invites`, `DELETE /invites/{id}` (só owner)
 
 AccessToken JWT curto (15 min) e refresh opaco (30 dias), ambos em cookies
@@ -173,19 +242,19 @@ A aplicação tem **dois eixos independentes**:
 - `ui_language` — idioma da interface (textos, instruções, glossas, feedback).
   Nasce em `pt-BR`, oferece `en-US` e aceita qualquer código BCP-47 adicionado
   depois. Fallback técnico: sempre `pt-BR`.
-- `target_language` — idioma estudado, escolhido no onboarding. Qualquer um:
-  japonês, alemão, coreano etc. A frase avaliada permanece nesse idioma.
+- `target_language` — idioma estudado, escolhido no onboarding. Hoje o produto
+  atende **sete idiomas**: português brasileiro, inglês, chinês, espanhol,
+  francês, italiano e japonês. A frase avaliada permanece nesse idioma.
 - `study_languages` — lista de idiomas que o usuário quer estudar (multi-seleção
-  no onboarding: inglês, chinês, espanhol, italiano, francês, alemão, coreano,
-  japonês e português brasileiro). `target_language` guarda o primeiro da lista
-  e continua sendo o idioma usado nas trilhas.
+  no onboarding com os mesmos sete idiomas). `target_language` guarda o primeiro
+  da lista e continua sendo o idioma usado nas trilhas.
 - `level_band` — faixa de nível escolhida: `A1_A2`, `B1_B2`, `C1_C2` ou `NONE`
   ("não sei nada!").
 - `program_source` / `program_topics` — como o programa foi montado: `topics`
   (temas padrão selecionados) ou `curriculum` (currículo importado).
-- `inference_provider` / `inference_fallbacks` — provedor principal e ordem de
-  fallback escolhidos no onboarding (`groq`, `ollama_cloud`, `openrouter`).
-  O modelo escolhido fica em `settings.inference_model`.
+- `inference_provider` / `inference_fallbacks` — legado: refletem as rotas de
+  texto (principal + fallbacks). A fonte da verdade agora é a tabela
+  `provider_routes`; os tokens continuam cifrados em `provider_credentials`.
 
 Se as bases forem iguais (ex.: interface `en-US` estudando `en-GB`), o exercício
 é **monolingual** — sem tradução, foco em leitura, gramática e pronúncia.
@@ -207,8 +276,15 @@ docker compose --profile web up -d --build   # http://localhost:3110
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (57 testes)
+cd api && uv run pytest -q            # backend (116 testes)
 cd api && uv run ruff check . && uv run mypy app
+```
+
+Validação manual com a API rodando (`:8010`) e o front em `:3000`:
+
+```bash
+cd api && PYTHONPATH=. uv run python scripts/e2e_imagem.py   # fluxo HTTP do papel imagem
+node scripts/validar-fase-c.js                              # browser: papéis, imagem e overflow 390/1440
 ```
 
 ## Estrutura
@@ -220,64 +296,122 @@ app/
   (app)/          onboarding, /app, /curriculum e /providers
   layout.tsx      locale vindo do cookie + LocaleProvider
 middleware.ts     portão de UX para /app, /onboarding, /curriculum e /providers
-components/       landing, formulários, LocaleSwitcher, wizard, Provider/CurriculumPanel
+components/       landing, formulários, LocaleSwitcher, wizard, Provider/CurriculumPanel,
+                  ProviderSelect (combobox), ModelRoutesPanel (papéis) e ícones
 lib/i18n/         dicionários pt-BR/en-US e resolução com fallback
 lib/api.ts        fetch same-origin com refresh automático
 api/
   app/auth/       login, refresh, logout, convites, cookies e dependências
   app/users/      perfil, onboarding, membros, convites, export e exclusão
-  app/i18n.py     normalização BCP-47 e modo monolingual/bilingual
-  app/providers/  catálogo, criptografia de chave, fallback e rotas BYOK
+  app/i18n.py     normalização BCP-47, cobertura de idiomas e modo monolingual/bilingual
+  app/providers/  catálogo, rotas por papel, criptografia de chave, fallback BYOK
+                  e motor de voz local (kokoro.py)
   app/content/    seed versionado, esquemas e rotas de trilha/decks
+  app/media/      cache de imagens em disco e rota pública /media/images
   app/tutor/      chat, correção, TTS/STT com cadeia BYOK e fallback
-  app/models/     usuário, sessão, convite, credencial, conteúdo (UUIDv7 em BINARY(16))
+  app/models/     usuário, sessão, convite, credencial, rota, conteúdo (UUIDv7 em BINARY(16))
   app/security/   Argon2id, JWT/refresh, limite de tentativas e Fernet
   alembic/        0001 identidade · 0002 idiomas · 0003 BYOK · 0004 conteúdo ·
                   0005 gamificação · 0006 decks/outbox · 0007 onboarding v2 ·
-                  0008 escolha de provedor de inferência
-  tests/          57 testes, incluindo isolamento entre usuários
+                  0008 escolha de provedor de inferência · 0009 rotas por papel ·
+                  0010 imagens nos exercícios
+  tests/          116 testes, incluindo isolamento entre usuários
+  scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
-public/           mascote
+public/           mascote e pacote estático de imagens dos exercícios
+scripts/          validação no browser (papéis, exercício de imagem, overflow)
 docker-compose.yml
 web.Dockerfile
+models/kokoro/    modelo de voz local (baixado, fora do Git)
 ```
 
 ## Provedores de IA (BYOK)
 
-Cada membro cadastra **a própria** chave em `/providers`. Ela é cifrada em repouso
-com Fernet (chave derivada de `APP_SECRET_KEY`) e descriptografada só no momento
-da chamada, no servidor. A API devolve apenas `key_hint` (`sk-…a1b2`) e metadados:
-nem a chave, nem o cifrado aparecem em resposta, log, exportação ou mensagem de erro.
+Cada membro cadastra **a própria** chave em `/providers` (e no onboarding). Ela é
+cifrada em repouso com Fernet (chave derivada de `APP_SECRET_KEY`) e
+descriptografada só no momento da chamada, no servidor. A API devolve apenas
+`key_hint` (`sk-…a1b2`) e metadados: nem a chave, nem o cifrado aparecem em
+resposta, log, exportação ou mensagem de erro.
 
-Provedores disponíveis agora (todos com transporte OpenAI-compatible):
+### Credencial ≠ rota
 
-| Slug | Chave | Uso |
+| Conceito | Onde vive | Exemplo |
 |---|---|---|
-| `groq` | sim | chat/stream, correção estruturada e STT — primeiro da cadeia |
-| `ollama_cloud` | sim | chat/stream/correção, TTS, STT — segundo da cadeia |
-| `openrouter` | sim | chat/stream/correção, embeddings, TTS, STT — terceiro da cadeia |
-| `ollama` | não | local, sem nuvem; última opção da cadeia |
+| **Credencial** | `provider_credentials` (uma por provedor) | chave cifrada, URL, `key_hint` |
+| **Rota** | `provider_routes` (por papel) | `texto: [OpenAI/gpt-4.1-mini, Groq/llama-3.3-70b]` |
+
+Papéis: `text` (gerar e corrigir), `stt` (fala → texto), `tts` (texto → fala) e
+`image` (geração de imagem). Em cada papel a primeira rota é o principal e as
+seguintes são os fallbacks; o mesmo provedor pode usar modelos diferentes em
+papéis diferentes (texto e TTS, por exemplo).
+
+Provedores disponíveis:
+
+| Slug | Chave | Transporte | Uso |
+|---|---|---|---|
+| `anthropic` | sim | API própria (`/v1/messages`) | chat/stream |
+| `groq` | sim | OpenAI-compatible | chat/stream/correção, STT |
+| `kokoro` | não | motor local (ONNX) | TTS — voz das lições |
+| `nvidia` | sim | OpenAI-compatible (NIM) | chat/stream/correção, visão, embeddings |
+| `ollama_cloud` | sim | OpenAI-compatible | chat/stream/correção |
+| `ollama` (Ollama Local) | não | OpenAI-compatible local | chat/stream/correção, embeddings |
+| `openai` | sim | OpenAI-compatible | chat/stream/correção, visão, embeddings, TTS, STT, **imagem** |
+| `openrouter` | sim | OpenAI-compatible | chat/stream/correção, visão |
+
+O seletor da tela mostra os provedores **em ordem alfabética**, com o ícone à
+esquerda do nome. Provedores sem a capacidade do papel aparecem desabilitados com
+o motivo.
 
 Endpoints (todos exigem sessão e filtram por `user_id`):
 
 | Rota | O que faz |
 |---|---|
-| `GET /me/providers` | credenciais + catálogo + ordem de fallback |
+| `GET /me/providers` | credenciais + catálogo + rotas por papel + `local_tts_available` |
+| `PUT /me/providers/routes` | substitui todas as rotas (`{ "routes": { "text": [...] } }`) |
 | `POST /me/providers` | cadastra (uma credencial por provedor) |
 | `PATCH /me/providers/{provider}` | troca chave/modelo/URL ou ativa/desativa |
-| `DELETE /me/providers/{provider}` | remove |
-| `POST /me/providers/{provider}/test` | chamada mínima de chat; status `ok`, `invalid_key`, `quota`, `provider_error` ou `network` |
-| `GET /me/providers/route?task=chat` | mostra a cadeia planejada para a tarefa, sem chaves |
+| `DELETE /me/providers/{provider}` | remove a credencial e as rotas que a usavam |
+| `POST /me/providers/{provider}/test?task=text\|stt\|tts\|image` | testa o papel pedido; no `tts` devolve o áudio (`audio_base64`) e no `image` a imagem (`image_base64`) |
+| `GET /me/providers/route?task=text&language=ja-JP` | mostra a cadeia planejada para a tarefa, sem chaves |
 
-A rota por tarefa (`chat`, `feedback`, `correction`, `embedding`, `tts`, `stt`) filtra
-por capacidade. `OFFLINE_MODE=1` remove os provedores em nuvem da cadeia e deixa
-somente o Ollama local; `OLLAMA_BASE_URL` define o endpoint dele (o sufixo `/v1` é
-acrescentado se faltar). A ordem `Groq → Ollama Cloud → OpenRouter → Ollama` é fixa
-no catálogo, não vem do cliente.
+A resolução (`resolve_chain`) filtra por papel, por capacidade, por idioma
+coberto (no TTS/STT) e pelo modo offline: `OFFLINE_MODE=1` remove os provedores em
+nuvem e deixa somente os locais; `OLLAMA_BASE_URL` define o endpoint do Ollama
+local (o sufixo `/v1` é acrescentado se faltar). Sem rota configurada, o sistema
+usa a escolha antiga do usuário (compatibilidade com contas criadas antes da
+migration `0009`).
 
 > Em **dev sem `.env`**, `APP_SECRET_KEY` é efêmera: ao reiniciar a API, as chaves
 > salvas ficam ilegíveis e precisam ser cadastradas de novo. Em produção a chave é
 > obrigatória e estável. Trocar a chave mestra também invalida as credenciais.
+
+### Papel `image` — imagens dos exercícios
+
+O quarto papel gera as figuras dos exercícios de vocabulário (tipo
+`image_naming`). Hoje **só o OpenAI** tem a capacidade (`gpt-image-1`): o modelo
+sugerido vem do catálogo (`role_models`) e pode ser trocado na tela.
+
+- O prompt é o do conteúdo oficial (`exercise.image_prompt`) e sempre recebe o
+  sufixo de estilo do produto — objeto único, fundo branco, **sem pessoas, sem
+  texto e sem logo**. Nenhum dado do usuário entra na imagem.
+- O resultado é guardado em disco: `data/storage/media/images/<hash>.<ext>`,
+  onde o hash é `sha256(prompt|size|model)` — o mesmo prompt pede a imagem uma
+  vez só, para todo mundo. O cache tem limite de tamanho (`IMAGE_CACHE_MAX_MB`)
+  e as imagens mais antigas são apagadas quando passa.
+- `GET /exercises/{id}/image` gera sob demanda e devolve os bytes;
+  `GET /media/images/{hash}` serve o arquivo do cache (público e imutável).
+- Sem provedor de imagem, o exercício usa o **pacote estático** de reserva
+  (`public/images/exercises/`) e, se nem isso existir, o exercício é omitido da
+  lição — a lição nunca fica quebrada.
+
+| Variável | Padrão | Para quê |
+|---|---|---|
+| `MEDIA_DIR` | `data/storage/media` | pasta do cache de mídia (`/app/data/storage/media` no Docker) |
+| `IMAGE_SIZE` | `1024x1024` | tamanho pedido ao gerador |
+| `IMAGE_CACHE_MAX_MB` | `512` | limite do cache de imagens |
+
+> **Custo:** gerar imagem custa dinheiro no provedor. A tela `/providers`
+> avisa isso no papel "Imagem" e o botão *Testar* mostra a amostra gerada.
 
 ### Tutor de IA (Fase 4)
 

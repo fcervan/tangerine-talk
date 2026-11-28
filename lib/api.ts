@@ -37,6 +37,13 @@ export interface InvitePreview {
 }
 
 /** Nenhum destes tipos contém a chave cadastrada — só `key_hint`. */
+export interface ProviderVoice {
+  id: string;
+  label: string;
+  language: string;
+  gender: "female" | "male" | "neutral";
+}
+
 export interface ProviderCatalogItem {
   slug: string;
   label: string;
@@ -45,6 +52,37 @@ export interface ProviderCatalogItem {
   cloud: boolean;
   default_model: string;
   key_url: string;
+  kind: "http" | "local_tts";
+  api_style: "openai" | "anthropic";
+  tts_languages: string[] | null;
+  stt_languages: string[] | null;
+  /** Modelo sugerido por papel (ex.: `image` → `gpt-image-1`). */
+  role_models: Record<string, string>;
+  voices: ProviderVoice[];
+}
+
+export type ProviderRole = "text" | "stt" | "tts" | "image";
+
+export interface ProviderRoute {
+  provider: string;
+  label: string;
+  model: string;
+  voice: string | null;
+}
+
+export interface ModelRouteInput {
+  provider: string;
+  model: string;
+  voice?: string | null;
+}
+
+export interface ModelRoutesPayload {
+  routes: Record<string, ModelRouteInput[]>;
+}
+
+export interface ProviderKeyInput {
+  provider: string;
+  api_key?: string;
 }
 
 export interface ProviderCredential {
@@ -67,6 +105,9 @@ export interface ProviderList {
   catalog: ProviderCatalogItem[];
   fallback_order: string[];
   offline_mode: boolean;
+  routes: Record<string, ProviderRoute[]>;
+  /** O motor de voz local só funciona se o modelo estiver instalado no servidor. */
+  local_tts_available: boolean;
 }
 
 export interface ProviderTestResult {
@@ -75,6 +116,12 @@ export interface ProviderTestResult {
   status: "ok" | "invalid_key" | "quota" | "provider_error" | "network";
   message: string;
   latency_ms: number | null;
+  /** Áudio do teste de voz (base64), quando o papel é `tts`. */
+  audio_base64?: string | null;
+  content_type?: string | null;
+  /** Imagem do teste de imagem (base64), quando o papel é `image`. */
+  image_base64?: string | null;
+  image_content_type?: string | null;
 }
 
 export type LessonStatus = "locked" | "available" | "completed";
@@ -95,6 +142,10 @@ export interface CurriculumExercise {
   answer: string;
   options: string[] | null;
   order_index: number;
+  /** Caminho da imagem do exercício de imagem (estática ou gerada). */
+  image_url?: string | null;
+  /** `false` quando não há imagem possível — o exercício é omitido. */
+  image_available?: boolean;
 }
 
 export interface CurriculumLesson {
@@ -109,6 +160,8 @@ export interface CurriculumLesson {
 }
 
 export interface CurriculumLessonDetail extends CurriculumLesson {
+  /** Idioma estudado da unidade (o que a voz do player fala). */
+  target_language: string;
   items: CurriculumItem[];
   exercises: CurriculumExercise[];
 }
@@ -169,6 +222,27 @@ export interface TutorCorrectionResult {
   ok: boolean;
   correct: boolean;
   feedback: string;
+  provider: string | null;
+  model: string | null;
+  status: string;
+  message: string;
+  tried: string[];
+}
+
+export interface TutorTtsResult {
+  ok: boolean;
+  audio_base64: string | null;
+  content_type: string | null;
+  provider: string | null;
+  model: string | null;
+  status: string;
+  message: string;
+  tried: string[];
+}
+
+export interface TutorSttResult {
+  ok: boolean;
+  text: string;
   provider: string | null;
   model: string | null;
   status: string;

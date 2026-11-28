@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Maçã">
+  <rect width="512" height="512" fill="#FFF5EE"/>
+  <path d="M256 148c-24-30-62-42-98-30-52 18-82 76-70 136 12 62 62 168 118 168 20 0 36-10 50-10s30 10 50 10c56 0 106-106 118-168 12-60-18-118-70-136-36-12-74 0-98 30z" fill="#E23B3B"/>
+  <path d="M256 148c-24-30-62-42-98-30-24 8-44 26-58 50 26-16 58-20 86-8 26 12 46 34 70 34z" fill="#F47070"/>
+  <path d="M256 150c0-34 16-64 46-78" stroke="#7A4A21" stroke-width="14" stroke-linecap="round" fill="none"/>
+  <path d="M296 82c30-22 72-18 96 6-26 22-70 22-96-6z" fill="#4CAF50"/>
+  <rect x="128" y="404" width="256" height="18" rx="9" fill="#111111" opacity="0.08"/>
+</svg>

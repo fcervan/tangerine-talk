@@ -11,12 +11,15 @@ from collections import defaultdict
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth.deps import CurrentUser, SessionDep
+from ..config import settings
 from ..gamification import service as gamification_service
 from ..i18n import DEFAULT_LOCALE, base_language, normalize_locale
+from ..media import cache as media_cache
 from ..models import (
     Deck,
     DeckItem,
@@ -29,6 +32,7 @@ from ..models import (
     UserLessonProgress,
 )
 from ..models.base import utcnow
+from ..providers.client import image_with_fallback, resolve_chain
 from .schemas import (
     CompleteIn,
     CompleteOut,
@@ -117,7 +121,10 @@ def _item_out(item: Item, translations: dict[str, dict[str, str]], locale: str) 
 
 
 def _exercise_out(
-    exercise: Exercise, translations: dict[str, dict[str, str]], locale: str
+    exercise: Exercise,
+    translations: dict[str, dict[str, str]],
+    locale: str,
+    image_available: bool = False,
 ) -> ExerciseOut:
     prompt, answer = exercise.prompt, exercise.answer
     if exercise.item_id is not None and exercise.type in {"flashcard", "translation"}:
@@ -125,7 +132,20 @@ def _exercise_out(
         if exercise.type == "flashcard":
             answer = gloss
         else:
+            # A frase avaliada fica no idioma alvo; a instrução vai no idioma
+            # da interface.
             prompt = gloss
+    image_url: str | None = None
+    if exercise.type == "image_naming":
+        # A instrução do exercício de imagem é fixa na interface: a glossa
+        # daria a resposta. A resposta avaliada é a palavra no idioma alvo.
+        prompt = ""
+        if image_available:
+            # Rota de imagem: o arquivo é gerado sob demanda e fica em cache.
+            image_url = f"/api/exercises/{exercise.id}/image"
+        elif exercise.image_static:
+            # Pacote estático de reserva (usuário sem provedor de imagem).
+            image_url = f"/images/exercises/{exercise.image_static}"
     return ExerciseOut(
         id=exercise.id,
         type=exercise.type,
@@ -133,6 +153,8 @@ def _exercise_out(
         answer=answer,
         options=exercise.options,
         order_index=exercise.order_index,
+        image_url=image_url,
+        image_available=image_url is not None,
     )
 
 
@@ -280,7 +302,7 @@ async def curriculum(
 
 async def _load_lesson(
     session: AsyncSession, lesson_id: uuid.UUID, user_id: uuid.UUID
-) -> tuple[Lesson, LessonStatus]:
+) -> tuple[Lesson, Unit, LessonStatus]:
     lesson = await session.scalar(
         select(Lesson).where(Lesson.id == lesson_id, Lesson.is_published.is_(True))
     )
@@ -307,7 +329,7 @@ async def _load_lesson(
     statuses = _unit_statuses(
         units, by_unit, await _completed_ids(session, user_id, [row.id for row in all_lessons])
     )
-    return lesson, statuses[unit.id]
+    return lesson, unit, statuses[unit.id]
 
 
 @router.get("/curriculum/units/{unit_id}", response_model=UnitDetailOut)
@@ -374,7 +396,7 @@ async def unit_detail(unit_id: uuid.UUID, user: CurrentUser, session: SessionDep
 async def lesson_detail(
     lesson_id: uuid.UUID, user: CurrentUser, session: SessionDep
 ) -> LessonDetailOut:
-    lesson, unit_status = await _load_lesson(session, lesson_id, user.id)
+    lesson, unit, unit_status = await _load_lesson(session, lesson_id, user.id)
     if unit_status == "locked":
         raise HTTPException(
             status_code=403, detail="Conclua a unidade anterior para abrir esta lição."
@@ -396,10 +418,80 @@ async def lesson_detail(
     locale = _locale(user)
     translations = await _translations(session, item_ids)
     counts = await _exercise_counts(session, [lesson.id])
+    # Imagens: só há exercício de imagem quando existe o pacote estático ou
+    # uma rota de imagem configurada pelo usuário.
+    has_image_route = bool(await resolve_chain(session, user.id, "image"))
     return LessonDetailOut(
         **_lesson_out(lesson, unit_status, completed, counts.get(lesson.id, 0)).model_dump(),
+        target_language=unit.target_language,
         items=[_item_out(item, translations, locale) for item in item_list],
-        exercises=[_exercise_out(row, translations, locale) for row in exercises],
+        exercises=[
+            _exercise_out(row, translations, locale, image_available=has_image_route)
+            for row in exercises
+        ],
+    )
+
+
+@router.get("/exercises/{exercise_id}/image")
+async def exercise_image(
+    exercise_id: uuid.UUID, user: CurrentUser, session: SessionDep
+) -> Response:
+    """Imagem do exercício de imagem.
+
+    Gera com a rota `image` do usuário e guarda em disco (o hash cobre
+    prompt, tamanho e modelo). O prompt vem do conteúdo oficial — nenhum
+    dado do usuário entra na imagem. Sem provedor de imagem, o front usa
+    o pacote estático de reserva.
+    """
+    exercise = await session.get(Exercise, exercise_id)
+    if exercise is None or exercise.type != "image_naming":
+        raise HTTPException(status_code=404, detail="Exercício de imagem não encontrado.")
+    if not exercise.image_prompt:
+        raise HTTPException(status_code=404, detail="Exercício sem imagem.")
+    lesson = await session.get(Lesson, exercise.lesson_id)
+    if lesson is None or not lesson.is_published:
+        raise HTTPException(status_code=404, detail="Exercício de imagem não encontrado.")
+
+    chain = await resolve_chain(session, user.id, "image")
+    if not chain:
+        raise HTTPException(
+            status_code=404,
+            detail="Nenhum provedor de imagem configurado.",
+        )
+
+    target = chain[0]
+    image_hash = media_cache.image_hash(
+        exercise.image_prompt, settings.image_size, target.model
+    )
+    cached = media_cache.read(image_hash)
+    if cached is not None:
+        return Response(
+            content=cached.path.read_bytes(),
+            media_type=cached.content_type,
+            headers={
+                "Cache-Control": "public, max-age=86400",
+                "ETag": f'"{image_hash}"',
+                "X-Media-Hash": image_hash,
+            },
+        )
+
+    result, _tried = await image_with_fallback(
+        session, user.id, exercise.image_prompt, size=settings.image_size
+    )
+    if not result.ok or result.image_bytes is None:
+        raise HTTPException(status_code=502, detail=result.message)
+    stored = media_cache.write(
+        image_hash, result.image_bytes, result.content_type or "image/png"
+    )
+    media_cache.prune()
+    return Response(
+        content=stored.path.read_bytes(),
+        media_type=stored.content_type,
+        headers={
+            "Cache-Control": "public, max-age=86400",
+            "ETag": f'"{image_hash}"',
+            "X-Media-Hash": image_hash,
+        },
     )
 
 
@@ -410,7 +502,7 @@ async def complete_lesson(
     user: CurrentUser,
     session: SessionDep,
 ) -> CompleteOut:
-    lesson, unit_status = await _load_lesson(session, lesson_id, user.id)
+    lesson, _unit, unit_status = await _load_lesson(session, lesson_id, user.id)
     if unit_status == "locked":
         raise HTTPException(
             status_code=403, detail="Conclua a unidade anterior para abrir esta lição."

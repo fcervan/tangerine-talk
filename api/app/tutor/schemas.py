@@ -48,8 +48,11 @@ class CorrectionOut(BaseModel):
 
 class TtsIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
-    voice: str = Field(default="alloy", max_length=50)
-    response_format: Literal["mp3", "opus", "aac", "flac"] = "mp3"
+    # Vazio = usa a voz da rota configurada pelo usuário.
+    voice: str | None = Field(default=None, max_length=50)
+    # Idioma do texto falado: usado para escolher quem cobre o idioma.
+    language: str | None = Field(default=None, max_length=35)
+    response_format: Literal["mp3", "opus", "aac", "flac", "wav"] = "mp3"
 
 
 class TtsOut(BaseModel):

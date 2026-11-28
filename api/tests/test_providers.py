@@ -38,14 +38,29 @@ async def test_criar_e_listar_sem_expor_chave(client: AsyncClient, session: Asyn
     assert listed.status_code == 200
     body = listed.json()
     assert [item["provider"] for item in body["items"]] == ["groq"]
-    assert body["fallback_order"] == ["groq", "ollama_cloud", "openrouter", "ollama"]
-    assert body["offline_mode"] is False
-    assert {item["slug"] for item in body["catalog"]} == {
+    assert body["fallback_order"] == [
         "groq",
         "ollama_cloud",
         "openrouter",
+        "openai",
+        "anthropic",
+        "nvidia",
         "ollama",
+    ]
+    assert body["offline_mode"] is False
+    assert {item["slug"] for item in body["catalog"]} == {
+        "anthropic",
+        "groq",
+        "kokoro",
+        "nvidia",
+        "ollama_cloud",
+        "ollama",
+        "openai",
+        "openrouter",
     }
+    # O catálogo vai em ordem alfabética, independente da ordem de fallback.
+    labels = [item["label"] for item in body["catalog"]]
+    assert labels == sorted(labels, key=str.casefold)
     assert SECRET not in listed.text
 
 
@@ -170,24 +185,33 @@ async def test_fallback_e_modo_offline(
         "ollama",
     ]
     embedding = (await client.get("/me/providers/route?task=embedding")).json()
-    assert [item["provider"] for item in embedding["chain"]] == ["openrouter", "ollama"]
+    assert [item["provider"] for item in embedding["chain"]] == ["ollama"]
     stt = (await client.get("/me/providers/route?task=stt")).json()
-    assert [item["provider"] for item in stt["chain"]] == [
-        "groq",
-        "ollama_cloud",
-        "openrouter",
-    ]
+    assert [item["provider"] for item in stt["chain"]] == ["groq"]
     tts = (await client.get("/me/providers/route?task=tts")).json()
-    assert [item["provider"] for item in tts["chain"]] == [
-        "ollama_cloud",
-        "openrouter",
-    ]
+    assert [item["provider"] for item in tts["chain"]] == []
 
     monkeypatch.setattr(settings, "offline_mode", True)
     offline = (await client.get("/me/providers/route?task=chat")).json()
     assert [item["provider"] for item in offline["chain"]] == ["ollama"]
     assert offline["offline_mode"] is True
     assert (await client.get("/me/providers")).json()["offline_mode"] is True
+
+
+async def test_imagem_nao_herda_a_escolha_antiga(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    """Conta sem rotas não ganha o papel de imagem (gera custo no provedor)."""
+    await make_user(session, "legado@example.com")
+    await login(client, "legado@example.com")
+    created = await client.post(
+        "/me/providers", json={"provider": "openai", "api_key": "sk-legado-1234567890"}
+    )
+    assert created.status_code == 201, created.text
+
+    chain = (await client.get("/me/providers/route?task=image")).json()["chain"]
+
+    assert chain == []
 
 
 async def test_cadeia_respeita_o_provedor_escolhido_no_onboarding(

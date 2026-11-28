@@ -49,6 +49,19 @@ class Settings(BaseSettings):
     ollama_base_url: str = ""
     provider_timeout_seconds: float = 8.0
 
+    # Motor de voz local (Kokoro). O modelo fica num volume, fora da imagem.
+    kokoro_enabled: bool = True
+    kokoro_model_path: str = "models/kokoro/kokoro-v1.0.onnx"
+    kokoro_voices_path: str = "models/kokoro/voices-v1.0.bin"
+    kokoro_cache_dir: str = "data/storage/kokoro"
+    kokoro_speed: float = 1.0
+    kokoro_max_concurrency: int = 2
+
+    # Imagens dos exercícios: geração no provedor + cache em disco.
+    media_dir: str = "data/storage/media"
+    image_size: str = "1024x1024"
+    image_cache_max_mb: int = 512
+
     # Qdrant (vetorial)
     qdrant_url: str = "http://127.0.0.1:6333"
     qdrant_api_key: str = ""

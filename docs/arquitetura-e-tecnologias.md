@@ -176,14 +176,16 @@ camada de provedores é **configuração**, não código.
 
 | Peça | Decisão | Estado |
 |---|---|---|
-| Transporte | **OpenAI-compatible** (Groq, Ollama Cloud, OpenRouter, Ollama); adaptador Anthropic planejado | parcial |
+| Transporte | **OpenAI-compatible** (Groq, Ollama Cloud, OpenRouter, Ollama, Nvidia, OpenAI) + adaptador Anthropic (`/v1/messages`) | feito |
 | Escopo da chave | **por usuário** (cada membro usa a própria); o owner não vê a chave de ninguém | feito |
 | Armazenamento | Fernet/`cryptography`, chave derivada de `APP_SECRET_KEY`, `provider_credentials` (migração `0003`) | feito |
 | Exposição | a API **nunca** devolve a chave nem o cifrado; só `sk-…a1b2` e metadados | feito |
-| Capacidades | catálogo estático: `chat`, `stream`, `structured`, `embeddings`, `tts`, `stt` (`vision` reservado) | feito |
-| Roteamento | `GET /me/providers/route?task=…` filtra por capacidade; tarefas `chat`, `feedback`, `correction`, `embedding`, `tts`, `stt` | feito |
-| Fallback | cadeia fixa Groq → Ollama Cloud → OpenRouter → Ollama; **consumir** a cadeia com retry e aviso de quota é trabalho do motor de lição (Fase 4) | cadeia pronta |
-| Teste | `POST /me/providers/{provider}/test` faz uma chamada mínima e devolve status estável; corpo do erro do provedor nunca vaza | feito |
+| Capacidades | catálogo estático: `chat`, `stream`, `structured`, `embeddings`, `tts`, `stt`, `vision`, `image` | feito |
+| Credencial ≠ rota | `provider_credentials` (chave por provedor) e `provider_routes` (papel, ordem, modelo, voz) — migração `0009` | feito |
+| Papéis | `text` (gerar e corrigir), `stt` (fala→texto), `tts` (texto→fala), `image` (geração de imagem) | feito |
+| Roteamento | `GET /me/providers/route?task=…` filtra por capacidade; tarefas `chat`, `feedback`, `correction`, `embedding`, `tts`, `stt`, `image` | feito |
+| Fallback | cadeia escolhida pelo usuário por papel (principal + fallbacks); a escolha antiga só vale para texto/áudio | feito |
+| Teste | `POST /me/providers/{provider}/test?task=…` faz uma chamada mínima e devolve status estável; corpo do erro do provedor nunca vaza | feito |
 | Offline | `OFFLINE_MODE=1` remove nuvens da cadeia; `OLLAMA_BASE_URL` define o endpoint local | feito |
 
 A chave mestra é estável em produção e obrigatória. Se `APP_SECRET_KEY` mudar, as
@@ -191,19 +193,23 @@ credenciais cadastradas ficam ilegíveis e o usuário as cadastra novamente — 
 erro é explícito e não contém segredo. Em dev sem `.env`, a chave é efêmera e o
 mesmo comportamento acontece a cada reinício da API.
 
-### Matriz de capacidades (referência)
+### Matriz de capacidades (catálogo implementado)
 
-| Provedor | chat | embeddings | tts | stt | pronúncia |
-|---|---|---|---|---|---|
-| OpenAI | ✓ | ✓ | ✓ | ✓ | — |
-| Anthropic | ✓ | — | — | — | — |
-| DeepSeek | ✓ | — | — | — | — |
-| GLM (Zhipu) | ✓ | ✓ | ✓ | ✓ | — |
-| Qwen (DashScope) | ✓ | ✓ | ✓ | ✓ | — |
-| Groq | ✓ | — | — | ✓ | — |
-| OpenRouter | ✓ (agrega) | ✓ | — | — | — |
-| Ollama | ✓ | ✓ | parcial | parcial | — |
-| Azure Speech | — | — | ✓ | ✓ | **✓** |
+| Provedor | chat | embeddings | tts | stt | image | chave |
+|---|---|---|---|---|---|---|
+| Anthropic | ✓ | — | — | — | — | sim |
+| Groq | ✓ | — | — | ✓ | — | sim |
+| Kokoro (local) | — | — | ✓ | — | — | **não** |
+| Nvidia | ✓ | ✓ | — | — | — | sim |
+| Ollama Cloud | ✓ | — | — | — | — | sim |
+| Ollama Local | ✓ | ✓ | — | — | — | não |
+| OpenAI | ✓ | ✓ | ✓ | ✓ | ✓ | sim |
+| OpenRouter | ✓ | — | — | — | — | sim |
+
+A matriz é a fonte da verdade do código (`api/app/providers/catalog.py`). O
+papel `image` é novo e, por enquanto, só o OpenAI o atende. Azure Speech e
+DeepSeek continuam fora do produto: o primeiro está na mesa para a pronúncia
+avançada (Fase 12) e o segundo não está no catálogo.
 
 ### Áudio
 
@@ -317,3 +323,15 @@ Tudo que entra no Git é público. Regras:
    Coleção: `content_v1_bge_m3`. Payload indexado: `target_language`, `level`,
    `item_type`, `item_id`, `deck_id`, `user_id`. Endpoints: busca híbrida
    (`POST /search`), reindexação admin.
+11. ~~Provedores e papéis~~ **Fechado e implementado:** **credencial ≠ rota** —
+    uma chave por provedor (`provider_credentials`) e uma ordem por papel
+    (`provider_routes`: `text`, `stt`, `tts`, `image`) com modelo e voz.
+    Catálogo de 8 provedores (Anthropic, Groq, Kokoro local, Nvidia, Ollama
+    Cloud, Ollama local, OpenAI, OpenRouter) em ordem alfabética; o papel
+    `image` só tem o OpenAI (`gpt-image-1`), com cache em disco por hash e
+    pacote estático de reserva. Motor de voz local (Kokoro/ONNX) no papel
+    `tts`, sem chave. O papel `image` nunca herda a escolha antiga de contas
+    criadas antes das rotas — ninguém paga por imagem sem pedir.
+12. ~~Seed de conteúdo~~ **Fechado:** seed **aditivo** (casa por chave natural:
+    unidade por slug, lição por slug, item por texto, exercício por ordem) —
+    rodar de novo completa o conteúdo sem duplicar e sem apagar progresso.

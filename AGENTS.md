@@ -11,7 +11,7 @@
 Tutor de idiomas com IA **gratuito, open source (MIT) e auto-hospedável**. A landing
 está pronta (copy hardcoded em **pt-BR**) e o backend já tem identidade e multiusuário.
 
-**Fase atual:** Fases 1, 2, 3, 4, 5 e 6 concluídas — FastAPI, MySQL, migração, login por cookie
+**Fase atual:** Fases 1, 2, 3, 4, 5, 6 e 8 concluídas — FastAPI, MySQL, migração, login por cookie
 `httpOnly`, refresh rotacionado, convites, papéis `owner`/`member`, perfil, exportação
 e exclusão de conta; **BYOK** com chave por usuário cifrada (Fernet), teste de conexão,
 cadeia de fallback e modo offline; **conteúdo versionado** com trilha, lições,
@@ -19,9 +19,12 @@ exercícios, glossas por `ui_language`, decks oficiais e progresso por usuário;
 **tutor de IA** com chat, correção, TTS/STT, player de lição com 4 habilidades e
 fallback automático entre provedores; **gamificação** com XP, streak, SRS (SM-2),
 selos, ligas semanais e missões diárias; **Qdrant** índice vetorial derivado (BGE-M3,
-híbrido denso+esparso, outbox sync, grounding no tutor).
-57 testes passam (incluindo isolamento entre usuários).
-**Próximas fases:** conteúdo expandido (mais idiomas/níveis, decks próprios), qualidade. Ver seção 10.
+híbrido denso+esparso, outbox sync, grounding no tutor); **rota por papel**
+(`provider_routes`: texto/STT/TTS/imagem) e **motor de voz local** (Kokoro/ONNX,
+sem chave, modelo em volume).
+116 testes passam (incluindo isolamento entre usuários).
+**Próximas fases:** conteúdo expandido (mais idiomas/níveis — falta seed de
+pt-BR e it-IT —, decks próprios), performance e qualidade. Ver seção 10.
 
 ---
 
@@ -58,7 +61,7 @@ npx tsc --noEmit                              # front
 
 cd api
 uv sync                                        # instala o backend
-uv run pytest -q                               # 57 testes
+uv run pytest -q                               # 116 testes
 uv run ruff check . && uv run mypy app
 uv run alembic upgrade head                    # aplica migrações no MySQL
 uv run python -m app.cli create-owner --help   # bootstrap do owner
@@ -137,18 +140,27 @@ lib/
 public/
   mascot.png            # mascote (usado no Hero e no Logo)
   logo-full.jpg         # NÃO usado atualmente
+  images/exercises/     # pacote estático de reserva dos exercícios de imagem (SVG)
 api/
   app/auth/             # login, refresh, logout, cookies, deps e convites
   app/users/            # perfil, onboarding, membros, convites, export e exclusão
-  app/i18n.py           # BCP-47, base do idioma, modo monolingual/bilingual
-  app/models/           # User, AuthSession, Invite, ProviderCredential, conteúdo — UUIDv7 em BINARY(16)
-  app/providers/        # catálogo, cadeia de fallback, teste de conexão e rotas BYOK
+  app/i18n.py           # BCP-47, base do idioma, cobertura de idiomas, modo monolingual/bilingual
+  app/models/           # User, AuthSession, Invite, ProviderCredential, ProviderRoute, conteúdo — UUIDv7 em BINARY(16)
+  app/providers/        # catálogo, rotas por papel (routes.py), fallback, teste de conexão,
+                       # BYOK, motor de voz local (kokoro.py) e geração de imagem
   app/content/          # seed versionado, esquemas e rotas de currículo/decks
+  app/media/            # cache de imagens em disco (hash prompt|size|model) e rota /media/images
   app/tutor/            # chat, correção, TTS/STT, player de lição com 4 habilidades
   app/security/         # Argon2id, JWT/refresh, limite de login, Fernet
-  alembic/versions/     # 0001 identidade · 0002 idiomas · 0003 BYOK · 0004 conteúdo
+  alembic/versions/     # 0001 identidade · 0002 idiomas · 0003 BYOK · 0004 conteúdo ·
+                         # 0005 gamificação · 0006 decks/outbox · 0007 onboarding v2 ·
+                         # 0008 provedor de inferência · 0009 rotas por papel ·
+                         # 0010 imagens nos exercícios
   tests/                # SQLite em memória + httpx assíncrono
+  scripts/              # e2e_imagem.py (fluxo HTTP do papel `image`)
+scripts/                # validação no browser (papéis, exercício de imagem, overflow)
 docker-compose.yml      # mysql :3310, api :8010, web (profile) :3110
+models/kokoro/          # modelo do motor de voz local (fora do Git)
 next.config.mjs         # rewrite /api/* → FastAPI
 ```
 
@@ -223,6 +235,23 @@ Regras que continuam valendo:
 - Os pares "espanhol → português" e "português → inglês" dos mockups da landing são **exemplos de marketing**, não regra do motor de lição.
 - **Números/datas:** `Intl` com o locale ativo; pt-BR como padrão (2.615, 4,9).
 
+**Idiomas estudados (decisão de 2026-11-28):** o produto atende apenas **pt-BR,
+en-US, es-ES, fr-FR, it-IT, ja-JP e zh-CN** — a lista nasce da cobertura do TTS
+local (Kokoro v1.0). Alemão e coreano saem da home, do onboarding e do seed
+(`SUPPORTED_TARGET_LANGUAGES` em `api/app/i18n.py` é a fonte). A **home nunca cita
+a engine de TTS**: mostra só os idiomas.
+
+**Motor de voz local (Kokoro v1.0):** engine ONNX dentro da API, **sem chave**.
+O modelo fica em `./models/kokoro` (volume `./models/kokoro:/models/kokoro:ro`),
+instalado por `python -m app.cli download-kokoro` (checksum fixado no código).
+`api/app/providers/kokoro.py` carrega o modelo sob demanda, sintetiza em
+threadpool com semáforo (`KOKORO_MAX_CONCURRENCY`), cacheia o WAV por hash em
+`KOKORO_CACHE_DIR` e devolve `audio/wav`. Vozes por idioma em
+`catalog.py` (`_KOKORO_VOICES`); o fonema vem do espeak-ng embarcado no
+`espeakng-loader`. Sem o modelo instalado, o motor aparece desabilitado na UI
+("motor não instalado") e as rotas de TTS só falham com mensagem clara.
+A home **nunca** cita o motor — só os idiomas.
+
 ---
 
 ## 8. Mapa das seções
@@ -274,22 +303,35 @@ Roadmap **sugerido** — o que ainda não está fechado:
 
 1. ✅ **Higiene do repositório** — licença MIT, SECURITY/CONTRIBUTING/CODE_OF_CONDUCT, `.gitignore`, gitleaks no CI
 2. ✅ **Fundação do app** — i18n em `lib/i18n` (pt-BR padrão, en-US, extensível), `lib/api.ts` com refresh automático, middleware protegendo `/app`, `/onboarding`, `/curriculum` e `/providers`
-3. ✅ **Auth e multiusuário** — backend + telas de login, convite e onboarding (idioma da interface, idioma alvo, nível, meta diária)
+3. ✅ **Auth e multiusuário** — backend + telas de login, cadastro público, convite e onboarding em 6 passos (idioma da interface, idiomas a estudar, provedores e modelos por papel, base do programa, nível, meta diária)
    - pendente: migrar a copy da landing para os dicionários (visual inalterado)
 4. ✅ **Núcleo de aprendizado — Fase 4 entregue**
    - player de lição com as 4 habilidades (fala, escuta, escrita, testes), consumindo o conteúdo da Fase 3
    - tutor de IA (chat, correção, TTS/STT, server-side, chave nunca no cliente), com retry e aviso de quota na cadeia BYOK
-   - pronúncia via Web Speech API (base; provedor TTS/STT pendente)
+   - pronúncia: TTS/STT do provedor configurado com fallback para a Web Speech API
 5. ✅ **Gamificação — Fase 5 entregue**
    - XP, streak (com selos 7/30/100), SRS (SM-2), ligas semanais (Bronze→Diamond), missões diárias
    - endpoints: `/gamification`, `/streak`, `/badges`, `/srs/due`, `/srs/review`, `/missions`, `/league/*`, `/leaderboard`
    - selos: first_lesson, first_deck, streak_7/30/100, conversations_1/25/50, week_league_win
 6. ✅ **Conteúdo e trilha** — Fase 3 entregue
-   - seed idempotente multi-idioma (ES, EN, FR, DE, JA, KO, ZH A1-B2)
+   - seed idempotente multi-idioma (ES, EN, FR, JA, ZH A1-B2; DE e KO fora do seed;
+     pt-BR e it-IT ainda sem trilha no seed)
+   - seed tolerante: item órfão (sem lição) é ignorado em vez de derrubar o seed
    - pré-requisito entre unidades, glossas resolvidas pelo `ui_language`, progresso por usuário em export/exclusão
    - tela `/curriculum` com prévia da lição e baralhos; pendente: painel para criar decks próprios e importação
 7. ✅ **Provedores de IA e multiusuário** — Fase 2 entregue
-   - BYOK por usuário (Fernet), teste de conexão, cadeia `Groq → Ollama Cloud → OpenRouter → Ollama` e modo offline
+   - BYOK por usuário (Fernet), teste de conexão, modo offline
+   - **credencial ≠ rota**: chave por provedor (`provider_credentials`) e rota por
+     papel (`provider_routes`: `text`, `stt`, `tts`, `image`) com principal +
+     fallbacks escolhidos pelo usuário
+   - catálogo: Anthropic, Groq, Kokoro (local), Nvidia, Ollama Cloud, Ollama
+     Local, OpenAI, OpenRouter (ordem alfabética na UI; Anthropic usa API própria)
+   - **motor de voz local** (Kokoro/ONNX) no papel `tts`: sem chave, modelo em
+     volume, cache em disco, vozes por idioma
+   - **papel `image`** (só OpenAI, `gpt-image-1`): cache em disco por hash
+     `sha256(prompt|size|model)` em `app/media/`, rota pública `/media/images/{hash}`,
+     exercício novo `image_naming` (migration `0010`) e pacote estático de
+     reserva em `public/images/exercises/`
    - convites por e-mail e isolamento entre membros
    - motor de lição consome a cadeia com retry e aviso de quota (Fase 4)
 8. ✅ **Acessibilidade AA** — Fase 8 entregue

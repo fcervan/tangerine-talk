@@ -13,6 +13,7 @@ const WORDS = [
   { w: "estás?", s: 99 },
 ];
 const AVG = Math.round(WORDS.reduce((a, b) => a + b.s, 0) / WORDS.length);
+const RING_CIRCUMFERENCE = 2 * Math.PI * 20;
 type Phase = "idle" | "listening" | "feedback";
 
 export default function Speaking() {
@@ -76,7 +77,22 @@ export default function Speaking() {
                 <div className="relative h-14 w-14 shrink-0">
                   <svg viewBox="0 0 48 48" className="-rotate-90">
                     <circle cx="24" cy="24" r="20" fill="none" stroke="#FFE9DC" strokeWidth="5" />
-                    <motion.circle cx="24" cy="24" r="20" fill="none" stroke="#FF5A0A" strokeWidth="5" strokeLinecap="round" initial={{ pathLength: 0 }} animate={{ pathLength: AVG / 100 }} transition={{ duration: 1, ease: EASE }} />
+                    {/* Anel de progresso por CSS: `pathLength` em <circle> faz o
+                        framer-motion escrever `r="undefined"` no DOM. */}
+                    <circle
+                      cx="24"
+                      cy="24"
+                      r="20"
+                      fill="none"
+                      stroke="#FF5A0A"
+                      strokeWidth="5"
+                      strokeLinecap="round"
+                      strokeDasharray={RING_CIRCUMFERENCE}
+                      style={{
+                        strokeDashoffset: RING_CIRCUMFERENCE * (1 - AVG / 100),
+                        transition: "stroke-dashoffset 1s cubic-bezier(0.22,1,0.36,1)",
+                      }}
+                    />
                   </svg>
                   <span className="absolute inset-0 flex items-center justify-center text-[14px] font-bold text-ink">{AVG}%</span>
                 </div>

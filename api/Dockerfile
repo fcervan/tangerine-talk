@@ -16,6 +16,7 @@ COPY alembic ./alembic
 COPY alembic.ini ./alembic.ini
 
 RUN useradd --create-home --uid 10001 appuser \
+    && mkdir -p /app/data/storage \
     && chown -R appuser:appuser /app
 USER appuser
 

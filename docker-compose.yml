@@ -34,10 +34,16 @@ services:
         required: false
     environment:
       DATABASE_URL: ${DATABASE_URL:-mysql+asyncmy://tangerine:troque-me@mysql:3306/tangerine}
+      # Motor de voz local: o modelo fica no volume, fora da imagem.
+      KOKORO_ENABLED: ${KOKORO_ENABLED:-1}
+      KOKORO_MODEL_PATH: /models/kokoro/kokoro-v1.0.onnx
+      KOKORO_VOICES_PATH: /models/kokoro/voices-v1.0.bin
+      KOKORO_CACHE_DIR: /app/data/storage/kokoro
     ports:
       - "8010:8000"
     volumes:
       - api_storage:/app/data/storage
+      - ./models/kokoro:/models/kokoro:ro
     depends_on:
       mysql:
         condition: service_healthy
