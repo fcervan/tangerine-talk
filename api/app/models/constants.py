@@ -37,6 +37,28 @@ EXERCISE_TYPES: tuple[str, ...] = (
     "translation",
 )
 
+# Subdivisão usada pelo gerador e pelo validador: cada habilidade só aceita
+# os subtipos que o player sabe renderizar.
+SKILL_EXERCISE_TYPES: dict[str, tuple[str, ...]] = {
+    "speaking": ("read_aloud", "repeat_after", "answer_spoken"),
+    "listening": ("listen_choose", "listen_type", "dictation"),
+    "writing": ("sentence_tiles", "translate_write", "fill_blank", "order_words"),
+    "testing": (
+        "flashcard",
+        "multiple_choice",
+        "matching",
+        "image_naming",
+        "quiz",
+        "translation",
+    ),
+}
+
+EXERCISE_TYPE_TO_SKILL: dict[str, str] = {
+    exercise_type: skill
+    for skill, types in SKILL_EXERCISE_TYPES.items()
+    for exercise_type in types
+}
+
 PROGRAM_MODES: tuple[str, ...] = ("standard", "curriculum")
 
 PROGRAM_STATUSES: tuple[str, ...] = (

@@ -177,6 +177,33 @@ O progresso de lição entra em `GET /me/export` e é apagado em `DELETE /me`.
 A tela `/curriculum` mostra a trilha, uma prévia da lição e os baralhos; o
 player completo (fala, escuta, escrita e testes com IA) é a Fase 4.
 
+### Geração de conteúdo personalizado (em construção)
+
+A migração `0011` preparou o banco; `api/app/generation/` traz a camada pura
+(sem banco) que o worker vai consumir. O pacote ainda não está ligado ao
+onboarding nem à API.
+
+| Arquivo | Conteúdo |
+|---|---|
+| `blueprints.py` | plano fixo por nível: 5 unidades, 20 lições e 240 exercícios por nível |
+| `schemas.py` | contratos Pydantic do plano, do outline, da lição e da resposta do judge |
+| `prompts.py` | prompts de plano, lição, outline do currículo e validação |
+| `validator.py` | validação determinística antes do LLM-as-judge |
+
+Os sete níveis (`ZERO`, A1–C2) têm o mesmo volume: 20 lições × 12 exercícios,
+sempre com Fala, Escuta, Escrita e Testes na proporção do nível. O `ZERO`
+("Não sei nada!") cobre alfabeto e sons, números de 0 a 9999 (unidade, dezena,
+centena, milhar), palavras isoladas e frases curtas como "Bom dia" e "Qual é o
+seu nome?". De A1 a C2, o blueprint define a progressão e o modelo preenche os
+exercícios.
+
+O validador barra: contagem errada por habilidade, tipo incompatível com a
+habilidade, alternativas sem a resposta correta, falta de `audio_text` em
+Escuta/Fala, payload incompleto de `sentence_tiles`, `matching`, `dictation` e
+`read_aloud`, enunciados repetidos, resposta acima do limite de palavras do
+nível e, no modo currículo, exercício sem `source_ref`.
+
+
 ### Onboarding (6 passos)
 
 Na primeira entrada, o usuário passa por: (1) idioma da interface — `pt-BR` ou
@@ -289,7 +316,7 @@ docker compose --profile web up -d --build   # http://localhost:3110
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (116 testes)
+cd api && uv run pytest -q            # backend (131 testes)
 cd api && uv run ruff check . && uv run mypy app
 ```
 
@@ -320,6 +347,7 @@ api/
   app/providers/  catálogo, rotas por papel, criptografia de chave, fallback BYOK
                   e motor de voz local (kokoro.py)
   app/content/    seed versionado, esquemas e rotas de trilha/decks
+  app/generation/ blueprints por nível, prompts, schemas e validador (sem banco)
   app/media/      cache de imagens em disco e rota pública /media/images
   app/tutor/      chat, correção, TTS/STT com cadeia BYOK e fallback
   app/models/     usuário, sessão, convite, credencial, rota, conteúdo,
@@ -330,7 +358,7 @@ api/
                   0008 escolha de provedor de inferência · 0009 rotas por papel ·
                   0010 imagens nos exercícios · 0011 programa personalizado
                   (nível unitário, currículo, jobs e tentativas)
-  tests/          116 testes, incluindo isolamento entre usuários
+  tests/          131 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote e pacote estático de imagens dos exercícios

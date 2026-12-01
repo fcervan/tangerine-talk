@@ -23,7 +23,7 @@ híbrido (BGE-M3, denso+esparso) e sync por outbox — **grounding no tutor,
 worker contínuo e testes ainda pendentes** (Fase 11); **rota por papel**
 (`provider_routes`: texto/STT/TTS/imagem) e **motor de voz local** (Kokoro/ONNX,
 sem chave, modelo em volume).
-116 testes passam (incluindo isolamento entre usuários).
+131 testes passam (incluindo isolamento entre usuários).
 **Próximas fases:** conteúdo expandido (mais idiomas/níveis — falta seed de
 pt-BR e it-IT —, decks próprios), performance e qualidade. Ver seção 10.
 
@@ -62,7 +62,7 @@ npx tsc --noEmit                              # front
 
 cd api
 uv sync                                        # instala o backend
-uv run pytest -q                               # 116 testes
+uv run pytest -q                               # 131 testes
 uv run ruff check . && uv run mypy app
 uv run alembic upgrade head                    # aplica migrações no MySQL
 uv run python -m app.cli create-owner --help   # bootstrap do owner
@@ -150,6 +150,7 @@ api/
   app/providers/        # catálogo, rotas por papel (routes.py), fallback, teste de conexão,
                        # BYOK, motor de voz local (kokoro.py) e geração de imagem
   app/content/          # seed versionado, esquemas e rotas de currículo/decks
+  app/generation/       # blueprints por nível, prompts, schemas e validador (sem banco)
   app/media/            # cache de imagens em disco (hash prompt|size|model) e rota /media/images
   app/tutor/            # chat, correção, TTS/STT, player de lição com 4 habilidades
   app/gamification/     # XP, streak, selos, SRS (SM-2), ligas, missões
