@@ -11,7 +11,9 @@ próprio progresso e sua própria chave.
 > criptografada, com teste de conexão e fallback), **conteúdo versionado**
 > (trilha com pré-requisitos, lições, exercícios, glossas por idioma da interface
 > e baralhos oficiais), **tutor de IA** (chat, correção, TTS/STT), **gamificação**
-> (XP, streak, SRS, selos, ligas e missões), **Qdrant** e acessibilidade AA.
+> (XP, streak, SRS, selos, ligas e missões), **Qdrant** (índice derivado com
+> embedding híbrido e sync por outbox — grounding no tutor ainda pendente)
+> e acessibilidade AA.
 > Há telas de login, convite, onboarding, área inicial, `/curriculum`,
 > `/providers` e o player de lição `/lesson/{id}` com 4 habilidades.
 >
@@ -452,18 +454,23 @@ Endpoints (exigem sessão):
 Selos: `first_lesson`, `first_deck`, `streak_7/30/100`, `conversations_1/25/50`, `week_league_win`.
 SRS usa algoritmo SM-2 simplificado. Liga semanal: Bronze → Silver → Gold → Diamond, com promoção/rebaixamento automático.
 
-### Qdrant — Índice Vetorial (Fase 6)
+### Qdrant — Índice Vetorial (Fase 6, integração incompleta)
 
-MySQL é a fonte da verdade; Qdrant é índice derivado e reconstruível via outbox.
+MySQL é a fonte da verdade; Qdrant é índice derivado e reconstruível.
 
-| Rota | O que faz |
-|---|---|
-| `POST /search` | busca híbrida (denso + esparso) com filtros por idioma/nível |
-| `POST /search/reindex` | reindexação completa (blue/green) — admin |
+**Pronto hoje** (`api/app/qdrant/`):
+- `embed.py` — embeddings **híbridos** (BGE-M3, 1024 dims) com busca densa + esparsa;
+- `sync.py` — `sync_outbox`, `upsert_item`, `upsert_deck`, `delete_item`, `delete_deck` e `reindex_all`;
+- `client.py` — cliente assíncrono (`AsyncQdrantClient`).
 
 Coleção: `content_v1_bge_m3` (BGE-M3, 1024 dims, cosine). Payload indexado: `target_language`, `level`, `item_type`, `item_id`, `deck_id`, `user_id`.
-Sincronização: tabela `content_outbox` no MySQL + worker assíncrono → upsert idempotente no Qdrant.
-Uso no tutor: grounding de lições (busca itens/regras da lição atual antes de chamar LLM).
+Sincronização pela tabela `content_outbox` do MySQL.
+
+**Ainda não existe** (Fase 11 — ver “Próximos passos”):
+- rotas `POST /search` e `POST /search/reindex` — não há router de Qdrant;
+- worker contínuo: só existe a função `sync_outbox`, nada a chama em laço;
+- grounding no tutor: o `api/app/tutor/` ainda não consulta o Qdrant;
+- testes do sync e da busca.
 
 ## Documentos
 
@@ -494,15 +501,17 @@ verificação de segredos no CI.
 | 9 | **Testes unitários** lógica SRS/XP/streak/gamificação | ⬜ TODO | P1 |
 | 9 | **Migração copy landing → i18n** (pt-BR/en-US) | ⬜ TODO | P1 |
 | 10 | **Conteúdo expandido** | ⬜ TODO | P1 |
-| 10 | Mais idiomas/níveis no seed (FR, DE, JA, KO, ZH A1-B2) | ⬜ TODO | P1 |
+| 10 | Mais idiomas/níveis no seed (ES, EN, FR, JA, ZH A1-B2; faltam pt-BR e it-IT) | ⬜ TODO | P1 |
 | 10 | Painel admin de conteúdo (owner) | ⬜ TODO | P1 |
 | 10 | Importação de decks (CSV/JSON/Anki) | ⬜ TODO | P2 |
 | 10 | Decks próprios do usuário (CRUD) | ⬜ TODO | P1 |
 | 11 | **Qdrant** (integração completa) | ⬜ TODO | P1 |
 | 11 | Worker outbox sync MySQL → Qdrant | ⬜ TODO | P1 |
+| 11 | Rotas `POST /search` e `POST /search/reindex` | ⬜ TODO | P1 |
 | 11 | Grounding do tutor via Qdrant | ⬜ TODO | P1 |
 | 11 | Busca híbrida (denso + esparso/BM25) | ⬜ TODO | P1 |
 | 11 | Reindexação blue/green | ⬜ TODO | P1 |
+| 11 | Testes do sync e da busca do Qdrant | ⬜ TODO | P1 |
 | 12 | **TTS/STT dedicado** (Azure/Speechace) | ⬜ TODO | P2 |
 | 12 | Pronúncia avançada (sílaba/fonema, IPA) | ⬜ TODO | P2 |
 | 12 | Push-to-talk vs full-duplex | ⬜ TODO | P2 |

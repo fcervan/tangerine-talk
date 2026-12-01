@@ -18,8 +18,9 @@ cadeia de fallback e modo offline; **conteúdo versionado** com trilha, lições
 exercícios, glossas por `ui_language`, decks oficiais e progresso por usuário;
 **tutor de IA** com chat, correção, TTS/STT, player de lição com 4 habilidades e
 fallback automático entre provedores; **gamificação** com XP, streak, SRS (SM-2),
-selos, ligas semanais e missões diárias; **Qdrant** índice vetorial derivado (BGE-M3,
-híbrido denso+esparso, outbox sync, grounding no tutor); **rota por papel**
+selos, ligas semanais e missões diárias; **Qdrant** com cliente, embedding
+híbrido (BGE-M3, denso+esparso) e sync por outbox — **grounding no tutor,
+worker contínuo e testes ainda pendentes** (Fase 11); **rota por papel**
 (`provider_routes`: texto/STT/TTS/imagem) e **motor de voz local** (Kokoro/ONNX,
 sem chave, modelo em volume).
 116 testes passam (incluindo isolamento entre usuários).
@@ -151,6 +152,9 @@ api/
   app/content/          # seed versionado, esquemas e rotas de currículo/decks
   app/media/            # cache de imagens em disco (hash prompt|size|model) e rota /media/images
   app/tutor/            # chat, correção, TTS/STT, player de lição com 4 habilidades
+  app/gamification/     # XP, streak, selos, SRS (SM-2), ligas, missões
+  app/qdrant/           # client, embed (BGE-M3 híbrido denso+esparso), sync por outbox
+                         # — grounding no tutor, worker contínuo e testes ainda pendentes
   app/security/         # Argon2id, JWT/refresh, limite de login, Fernet
   alembic/versions/     # 0001 identidade · 0002 idiomas · 0003 BYOK · 0004 conteúdo ·
                          # 0005 gamificação · 0006 decks/outbox · 0007 onboarding v2 ·
@@ -347,16 +351,20 @@ Roadmap **sugerido** — o que ainda não está fechado:
    - Migração copy landing → i18n (pt-BR/en-US)
 
 10. ⬜ **Conteúdo expandido** (Fase 10)
-    - Mais idiomas/níveis no seed (FR, DE, JA, KO, ZH A1-B2 já existem; expandir para B1-C2)
+    - Mais idiomas/níveis no seed (ES, EN, FR, JA, ZH A1-B2 já existem;
+      **faltam pt-BR e it-IT**; expandir para B1-C2)
     - Painel admin de conteúdo (owner)
     - Importação de decks (CSV/JSON/Anki)
     - Decks próprios do usuário (CRUD)
 
 11. ⬜ **Qdrant integração completa** (Fase 11)
-    - Worker outbox sync MySQL → Qdrant
+    - Já existe: `app/qdrant/` com `embed_hybrid` (BGE-M3 denso+esparso),
+      `sync_outbox`, `upsert_item/deck`, `delete_*` e `reindex_all`
+    - Worker contínuo outbox sync MySQL → Qdrant (hoje só a função existe)
     - Grounding do tutor via Qdrant (busca itens/regras da lição atual)
-    - Busca híbrida (denso + esparso/BM25)
+    - Busca híbrida (denso + esparso/BM25) no caminho de consulta
     - Reindexação blue/green
+    - Testes do sync e da busca (hoje não há nenhum)
 
 12. ⬜ **TTS/STT dedicado & Pronúncia avançada** (Fase 12)
     - Provedor Azure/Speechace

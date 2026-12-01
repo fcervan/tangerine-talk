@@ -145,6 +145,13 @@ continua sendo o FastAPI, que valida JWT e papéis em cada rota.
 
 ## 5. Qdrant — papel e regras
 
+> **Estado da implementação (2026-11-30):** existe `api/app/qdrant/` com o
+> cliente (`client.py`), o embedding híbrido (`embed.py`, BGE-M3 denso+esparso)
+> e as funções de sync (`sync.py`: `sync_outbox`, `upsert_item`, `upsert_deck`,
+> `delete_item`, `delete_deck`, `reindex_all`). **Ainda não existe:** o worker
+> contínuo, as rotas HTTP `POST /search` e `POST /search/reindex`, o grounding
+> no tutor e os testes. As regras abaixo são o desenho da Fase 11.
+
 **Usos no produto**
 1. **Grounding do tutor**: recuperar itens/regras do currículo da lição atual para o tutor não inventar.
 2. **RAG de conteúdo**: explicar gramática, dar exemplos coerentes com o nível.
@@ -297,9 +304,9 @@ Tudo que entra no Git é público. Regras:
 4. **Offline na Fala**: aceitar sem score (recomendado) ou investir em alinhamento local?
 5. **Landing**: trocar "Preços/upgrade" por "gratuito e open source" antes de publicar?
 6. ~~BYOK~~ **Fechado e implementado na Fase 2:** chave por usuário cifrada com
-   Fernet, catálogo com quatro provedores, cadeia fixa de fallback, teste de
-   conexão e modo offline. Motor de lição consome a cadeia com retry e aviso
-   de quota (Fase 4).
+   Fernet, teste de conexão e modo offline. Motor de lição consome a cadeia com
+   retry e aviso de quota (Fase 4). A cadeia fixa de fallback foi substituída
+   pelas rotas por papel do item 11 (hoje são 8 provedores).
 7. ~~Conteúdo~~ **Fechado e implementado na Fase 3:** MySQL é a fonte da verdade;
    seed versionado e idempotente (nunca em runtime), unidade só abre após todas
    as lições anteriores, XP creditado uma vez, glossas por `ui_language` com
@@ -316,13 +323,13 @@ Tudo que entra no Git é público. Regras:
    `/gamification`, `/streak`, `/badges`, `/srs/due`, `/srs/review`, `/missions`,
    `/league/current`, `/league/history`, `/leaderboard`. Selos: first_lesson,
    first_deck, streak_7/30/100, conversations_1/25/50, week_league_win.
-10. ~~Qdrant / Busca Vetorial~~ **Fechado e implementado na Fase 6:** índice
-   derivado do MySQL (BGE-M3, 1024 dims, cosine), híbrido denso+esparso,
-   sincronização via `content_outbox` + worker assíncrono, reindexação blue/green.
-   Uso no tutor: grounding de lições (busca itens/regras antes de chamar LLM).
-   Coleção: `content_v1_bge_m3`. Payload indexado: `target_language`, `level`,
-   `item_type`, `item_id`, `deck_id`, `user_id`. Endpoints: busca híbrida
-   (`POST /search`), reindexação admin.
+10. ~~Qdrant / Busca Vetorial~~ **Parcialmente implementado (Fase 6):** índice
+   derivado do MySQL (BGE-M3, 1024 dims, cosine), embedding híbrido
+   denso+esparso e funções de sync (`sync_outbox`, `upsert_*`, `delete_*`,
+   `reindex_all`) em `api/app/qdrant/`. Coleção: `content_v1_bge_m3`. Payload
+   indexado: `target_language`, `level`, `item_type`, `item_id`, `deck_id`,
+   `user_id`. **Pendente (Fase 11):** worker contínuo, endpoints de busca
+   (`POST /search`) e reindexação admin, grounding do tutor e testes.
 11. ~~Provedores e papéis~~ **Fechado e implementado:** **credencial ≠ rota** —
     uma chave por provedor (`provider_credentials`) e uma ordem por papel
     (`provider_routes`: `text`, `stt`, `tts`, `image`) com modelo e voz.
