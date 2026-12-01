@@ -177,12 +177,11 @@ O progresso de lição entra em `GET /me/export` e é apagado em `DELETE /me`.
 A tela `/curriculum` mostra a trilha, uma prévia da lição e os baralhos; o
 player completo (fala, escuta, escrita e testes com IA) é a Fase 4.
 
-### Geração de conteúdo personalizado (em construção)
+### Geração de conteúdo personalizado
 
-A migração `0011` preparou o banco; `api/app/generation/` tem a camada pura
-(blueprints, prompts, schemas e validador) e a importação de currículo já ligada
-ao onboarding. O worker que gera os exercícios em background ainda é a próxima
-etapa — hoje o onboarding apenas cria o programa e o job (`queued`).
+A migração `0011` preparou o banco. O onboarding cria o programa e o job
+(`queued`); um **worker** roda dentro da API (`generation_worker_enabled`),
+consome a fila e grava as unidades, lições, itens e exercícios no MySQL.
 
 | Arquivo | Conteúdo |
 |---|---|
@@ -194,6 +193,7 @@ etapa — hoje o onboarding apenas cria o programa e o job (`queued`).
 | `service.py` | criação do `LearningProgram`, fila de `GenerationJob` e payload da UI |
 | `router.py` | rotas `/me/curriculum/*` e `/me/programs/*` (listar, detalhe, retry, cancelar) |
 | `api_schemas.py` | contratos HTTP da importação e dos programas |
+| `worker.py` | fila, plano, geração por lição, validação, persistência, heartbeat e retomada |
 
 A importação aceita arquivo (PDF, DOCX, TXT, MD; até 5 MB), texto colado ou URL
 pública. A URL é buscada no servidor com proteção contra SSRF (só http/https,
@@ -208,6 +208,21 @@ No onboarding, cada idioma estudado ganha um programa. O primeiro usa o
 currículo importado; os demais entram na fila com o blueprint do nível (o
 material é de um idioma só). Ao trocar de programa, o anterior é desativado e
 seus jobs pendentes são cancelados.
+
+O worker processa um job por vez, em etapas: `planning` (cria as 5 unidades),
+`generating` (uma lição por chamada, com 12 exercícios) e `ready`. Cada lição
+passa pelo validador determinístico antes de ser gravada; se o modelo devolver
+algo fora do contrato ou da distribuição de habilidades, há uma segunda
+tentativa com a lista de erros no contexto. No modo currículo, exercícios e
+itens sem `source_ref` herdam a seção aprovada no outline, e o worker envia ao
+modelo o trecho do material em torno daquela seção. Se o material rendeu menos
+de cinco unidades, completa com "Prática e revisão".
+
+O job é retomável: lições já gravadas são puladas, e jobs sem heartbeat por 15
+minutos voltam para a fila (processo caiu no meio). Sem provedor de texto, o
+job falha com mensagem clara e o painel oferece "Tentar de novo". As variáveis
+`GENERATION_WORKER_ENABLED`, `GENERATION_WORKER_POLL_SECONDS`,
+`GENERATION_LESSON_ATTEMPTS` e `GENERATION_STALE_MINUTES` controlam o worker.
 
 Os sete níveis (`ZERO`, A1–C2) têm o mesmo volume: 20 lições × 12 exercícios,
 sempre com Fala, Escuta, Escrita e Testes na proporção do nível. O `ZERO`
@@ -345,7 +360,7 @@ docker compose --profile web up -d --build   # http://localhost:3110
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (140 testes)
+cd api && uv run pytest -q            # backend (147 testes)
 cd api && uv run ruff check . && uv run mypy app
 ```
 
@@ -377,7 +392,7 @@ api/
                   e motor de voz local (kokoro.py)
   app/content/    seed versionado, esquemas e rotas de trilha/decks
   app/generation/ blueprints por nível, prompts, validador, importação de
-                  currículo, programas e rotas da geração
+                  currículo, programas, rotas e worker de geração
   app/media/      cache de imagens em disco e rota pública /media/images
   app/tutor/      chat, correção, TTS/STT com cadeia BYOK e fallback
   app/models/     usuário, sessão, convite, credencial, rota, conteúdo,
@@ -388,7 +403,7 @@ api/
                   0008 escolha de provedor de inferência · 0009 rotas por papel ·
                   0010 imagens nos exercícios · 0011 programa personalizado
                   (nível unitário, currículo, jobs e tentativas)
-  tests/          140 testes, incluindo isolamento entre usuários
+  tests/          147 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote e pacote estático de imagens dos exercícios

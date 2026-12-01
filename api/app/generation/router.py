@@ -356,8 +356,11 @@ async def retry_program(
     job.attempts += 1
     job.finished_at = None
     job.heartbeat_at = None
+    job.started_at = None
     program.status = "queued"
     program.error = None
+    # Retomar um programa cancelado também o reativa no painel.
+    program.is_active = True
     await session.commit()
     await session.refresh(job)
     return ProgramOut.model_validate(program_payload(program, job))

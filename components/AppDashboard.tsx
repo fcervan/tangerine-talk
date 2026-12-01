@@ -7,6 +7,7 @@ import { apiFetch, type User } from "@/lib/api";
 import { baseLanguage, type TranslationKey } from "@/lib/i18n";
 
 import { useI18n } from "./LocaleProvider";
+import ProgramProgress from "./ProgramProgress";
 
 export default function AppDashboard() {
   const { t, locale, setLocale } = useI18n();
@@ -119,7 +120,9 @@ export default function AppDashboard() {
         </dl>
       </section>
 
-      <p className="mt-8 rounded-2xl border border-dashed border-line px-5 py-6 text-center text-sm text-body">
+      <ProgramProgress />
+
+      <p className="mt-6 rounded-2xl border border-dashed border-line px-5 py-6 text-center text-sm text-body">
         {t("app.comingSoon")}
       </p>
 

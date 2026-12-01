@@ -212,9 +212,14 @@ export interface CurriculumItem {
 export interface CurriculumExercise {
   id: string;
   type: string;
+  skill?: string | null;
   prompt: string;
   answer: string;
   options: string[] | null;
+  payload?: Record<string, unknown> | null;
+  audio_text?: string | null;
+  explanation?: string | null;
+  source_ref?: string | null;
   order_index: number;
   /** Caminho da imagem do exercício de imagem (estática ou gerada). */
   image_url?: string | null;

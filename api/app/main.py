@@ -24,6 +24,7 @@ from .content.router import router as content_router
 from .db import dispose_engine
 from .gamification.router import router as gamification_router
 from .generation.router import router as generation_router
+from .generation.worker import start_worker, stop_worker
 from .media.router import router as media_router
 from .providers.router import router as providers_router
 from .tutor.router import router as tutor_router
@@ -31,10 +32,16 @@ from .users.router import router as users_router
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings.ensure_secret_key()
-    yield
-    await dispose_engine()
+    # O worker roda junto com a API; sem ele os programas ficam na fila.
+    worker = start_worker()
+    app.state.generation_worker = worker
+    try:
+        yield
+    finally:
+        await stop_worker(worker)
+        await dispose_engine()
 
 
 app = FastAPI(

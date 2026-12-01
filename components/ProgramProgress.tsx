@@ -1,0 +1,179 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+import { apiFetch, type LearningProgram } from "@/lib/api";
+import type { TranslationKey } from "@/lib/i18n";
+
+import { useI18n } from "./LocaleProvider";
+
+const PENDING = new Set(["queued", "planning", "generating", "validating"]);
+const POLL_MS = 4000;
+
+function statusKey(status: string): TranslationKey {
+  switch (status) {
+    case "planning":
+      return "app.generationPlanning";
+    case "generating":
+      return "app.generationGenerating";
+    case "validating":
+      return "app.generationValidating";
+    case "ready":
+      return "app.generationReady";
+    case "partial":
+      return "app.generationPartial";
+    case "failed":
+      return "app.generationFailed";
+    case "cancelled":
+      return "app.generationCancelled";
+    default:
+      return "app.generationQueued";
+  }
+}
+
+export default function ProgramProgress() {
+  const { t } = useI18n();
+  const [programs, setPrograms] = useState<LearningProgram[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    let timer: number | undefined;
+
+    async function load() {
+      try {
+        const data = await apiFetch<LearningProgram[]>("/me/programs");
+        if (!active) return;
+        setPrograms(data);
+        if (data.some((program) => PENDING.has(program.status))) {
+          timer = window.setTimeout(() => void load(), POLL_MS);
+        }
+      } catch {
+        if (active) setPrograms([]);
+      }
+    }
+
+    void load();
+    return () => {
+      active = false;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [tick]);
+
+  async function act(program: LearningProgram, action: "retry" | "cancel") {
+    setBusy(true);
+    try {
+      await apiFetch<LearningProgram>(`/me/programs/${program.id}/${action}`, {
+        method: "POST",
+      });
+      setTick((value) => value + 1);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!programs || programs.length === 0) return null;
+
+  return (
+    <section className="card mt-6 p-6 sm:p-8">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-lg font-semibold text-ink">{t("app.generationTitle")}</h2>
+        <p className="text-xs text-body">{t("app.generationHelp")}</p>
+      </div>
+
+      <ul className="mt-5 space-y-5">
+        {programs
+          .filter((program) => program.is_active || PENDING.has(program.status))
+          .map((program) => {
+            const pending = PENDING.has(program.status);
+            const label =
+              pending && program.job?.current_label
+                ? program.job.current_label
+                : t(statusKey(program.status));
+            return (
+              <li key={program.id}>
+                <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+                  <span className="font-semibold text-ink">
+                    {t(`language.${program.target_language}` as TranslationKey)}
+                    <span className="ml-2 font-normal text-body">
+                      {t(`onboarding.levels.${program.level}` as TranslationKey)}
+                    </span>
+                  </span>
+                  <span className={pending ? "text-tangerine-dark" : "text-body"}>
+                    {label}
+                  </span>
+                </div>
+
+                <div
+                  className="mt-2 h-2 w-full overflow-hidden rounded-full bg-mist"
+                  role="progressbar"
+                  aria-valuenow={program.percent}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label={t("app.generationTitle")}
+                >
+                  <div
+                    className={`h-full rounded-full transition-all ${
+                      program.status === "failed" ? "bg-red-400" : "bg-tangerine"
+                    }`}
+                    style={{ width: `${program.percent}%` }}
+                  />
+                </div>
+
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-body">
+                  <span>
+                    {t("app.generationLessons", {
+                      done: program.generated.lessons,
+                      total: program.totals.lessons,
+                    })}
+                    {" · "}
+                    {t("app.generationExercises", {
+                      done: program.generated.exercises,
+                      total: program.totals.exercises,
+                    })}
+                  </span>
+                  <span className="flex gap-2">
+                    {pending ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void act(program, "cancel")}
+                        className="rounded-pill border border-line px-3 py-1 font-medium text-body transition hover:border-tangerine disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+                      >
+                        {t("app.generationCancel")}
+                      </button>
+                    ) : null}
+                    {program.status === "failed" || program.status === "cancelled" ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void act(program, "retry")}
+                        className="rounded-pill bg-tangerine px-3 py-1 font-semibold text-white transition hover:bg-tangerine-dark disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+                      >
+                        {t("app.generationRetry")}
+                      </button>
+                    ) : null}
+                    {program.status === "ready" || program.status === "partial" ? (
+                      <a
+                        href="/curriculum"
+                        className="rounded-pill border border-line px-3 py-1 font-medium text-body transition hover:border-tangerine focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+                      >
+                        {t("app.generationOpen")}
+                      </a>
+                    ) : null}
+                  </span>
+                </div>
+
+                {program.error ? (
+                  <p role="alert" className="mt-2 text-xs text-red-700">
+                    {program.error}
+                  </p>
+                ) : null}
+              </li>
+            );
+          })}
+      </ul>
+    </section>
+  );
+}

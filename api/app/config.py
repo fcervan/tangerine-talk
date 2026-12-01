@@ -62,6 +62,14 @@ class Settings(BaseSettings):
     image_size: str = "1024x1024"
     image_cache_max_mb: int = 512
 
+    # Geração de programas em background. O worker roda dentro da API; em
+    # desenvolvimento pode ser desligado para testar a fila manualmente.
+    generation_worker_enabled: bool = True
+    generation_worker_poll_seconds: float = 5.0
+    generation_lesson_attempts: int = 2
+    # Job sem heartbeat por este tempo volta para a fila (processo caiu).
+    generation_stale_minutes: int = 15
+
     # Qdrant (vetorial)
     qdrant_url: str = "http://127.0.0.1:6333"
     qdrant_api_key: str = ""

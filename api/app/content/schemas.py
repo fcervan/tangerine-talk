@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -28,9 +28,15 @@ class ItemOut(BaseModel):
 class ExerciseOut(BaseModel):
     id: uuid.UUID
     type: str
+    # Habilidade e material específico do player (áudio, tiles, pares etc.).
+    skill: str | None = None
     prompt: str
     answer: str
     options: list[str] | None = None
+    payload: dict[str, Any] | None = None
+    audio_text: str | None = None
+    explanation: str | None = None
+    source_ref: str | None = None
     order_index: int
     # Exercício de imagem: caminho exibido (endpoint de geração ou pacote
     # estático de reserva).

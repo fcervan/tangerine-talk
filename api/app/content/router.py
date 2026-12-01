@@ -12,7 +12,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth.deps import CurrentUser, SessionDep
@@ -149,25 +149,36 @@ def _exercise_out(
     return ExerciseOut(
         id=exercise.id,
         type=exercise.type,
+        skill=exercise.skill,
         prompt=prompt,
         answer=answer,
         options=exercise.options,
+        payload=exercise.payload,
+        audio_text=exercise.audio_text,
+        explanation=exercise.explanation,
+        source_ref=exercise.source_ref,
         order_index=exercise.order_index,
         image_url=image_url,
         image_available=image_url is not None,
     )
 
 
-async def _published_units(session: AsyncSession, target: str) -> list[Unit]:
-    # Por enquanto a trilha pública mostra apenas o conteúdo oficial. Os
-    # programas gerados entram na Fase do onboarding v3, filtrados por dono.
+async def _published_units(
+    session: AsyncSession, target: str, user_id: uuid.UUID
+) -> list[Unit]:
+    """Conteúdo oficial + unidades geradas pelo próprio usuário.
+
+    Programas de outros membros nunca entram: o filtro por dono é a fronteira
+    de isolamento da trilha.
+    """
+
     return list(
         await session.scalars(
             select(Unit)
             .where(
                 Unit.target_language == target,
                 Unit.is_published.is_(True),
-                Unit.owner_user_id.is_(None),
+                or_(Unit.owner_user_id.is_(None), Unit.owner_user_id == user_id),
             )
             .order_by(Unit.order_index)
         )
@@ -248,7 +259,10 @@ async def curriculum_languages(user: CurrentUser, session: SessionDep) -> Curric
     """Idiomas que têm conteúdo publicado — a lista cresce com o seed."""
     rows = await session.scalars(
         select(Unit.target_language)
-        .where(Unit.is_published.is_(True), Unit.owner_user_id.is_(None))
+        .where(
+            Unit.is_published.is_(True),
+            or_(Unit.owner_user_id.is_(None), Unit.owner_user_id == user.id),
+        )
         .distinct()
         .order_by(Unit.target_language)
     )
@@ -262,7 +276,7 @@ async def curriculum(
     target_language: Annotated[str | None, Query()] = None,
 ) -> CurriculumOut:
     target = _target_language(user, target_language)
-    units = await _published_units(session, target)
+    units = await _published_units(session, target, user.id)
     unit_ids = [unit.id for unit in units]
     lessons = (
         list(
@@ -315,10 +329,14 @@ async def _load_lesson(
     if lesson is None:
         raise HTTPException(status_code=404, detail="Lição não encontrada.")
     unit = await session.get(Unit, lesson.unit_id)
-    if unit is None or not unit.is_published:
+    if (
+        unit is None
+        or not unit.is_published
+        or (unit.owner_user_id is not None and unit.owner_user_id != user_id)
+    ):
         raise HTTPException(status_code=404, detail="Unidade não encontrada.")
 
-    units = await _published_units(session, unit.target_language)
+    units = await _published_units(session, unit.target_language, user_id)
     unit_ids = [row.id for row in units]
     all_lessons = (
         list(
@@ -344,7 +362,7 @@ async def unit_detail(unit_id: uuid.UUID, user: CurrentUser, session: SessionDep
         select(Unit).where(
             Unit.id == unit_id,
             Unit.is_published.is_(True),
-            Unit.owner_user_id.is_(None),
+            or_(Unit.owner_user_id.is_(None), Unit.owner_user_id == user.id),
         )
     )
     if unit is None:
@@ -357,7 +375,7 @@ async def unit_detail(unit_id: uuid.UUID, user: CurrentUser, session: SessionDep
             .order_by(Lesson.order_index)
         )
     )
-    all_units = await _published_units(session, unit.target_language)
+    all_units = await _published_units(session, unit.target_language, user.id)
     all_ids = [row.id for row in all_units]
     all_lessons = (
         list(
