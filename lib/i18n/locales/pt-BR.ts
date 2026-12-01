@@ -268,8 +268,12 @@ const ptBR = {
     urlHelp:
       "Funciona com páginas públicas. Sites que exigem login (como o LinkedIn) podem bloquear a leitura: nesse caso, cole o texto ou envie o arquivo.",
     urlInvalid: "Use uma URL que comece com http:// ou https://.",
-    extract: "Ler material",
+    extract: "Extrair e revisar",
     extracting: "Lendo material…",
+    extractHelp:
+      "Lemos o material e montamos uma prévia editável do programa. Nada é gerado ainda — você revisa e clica em Continuar.",
+    ready:
+      "Material lido. Revise os títulos e objetivos e clique em Continuar para gerar o programa.",
     required: "Envie, cole ou informe o currículo antes de continuar.",
     extracted: "{count} caracteres extraídos",
     sourceLlm: "outline organizado pela IA",

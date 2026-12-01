@@ -215,7 +215,11 @@ export default function CurriculumImport({
             <span role="status" className="text-xs font-medium text-green-700">
               {t("curriculum.saved")}
             </span>
-          ) : null}
+          ) : (
+            <span role="status" className="text-xs font-medium text-green-700">
+              {t("curriculum.ready")}
+            </span>
+          )}
         </div>
       </div>
     );
@@ -295,14 +299,17 @@ export default function CurriculumImport({
         </p>
       ) : null}
 
-      <button
-        type="button"
-        onClick={() => void extract()}
-        disabled={busy}
-        className="rounded-pill bg-tangerine px-6 py-2.5 text-sm font-semibold text-white shadow-cta transition hover:bg-tangerine-dark disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine focus-visible:ring-offset-2"
-      >
-        {busy ? t("curriculum.extracting") : t("curriculum.extract")}
-      </button>
+      <div className="space-y-2">
+        <button
+          type="button"
+          onClick={() => void extract()}
+          disabled={busy}
+          className="rounded-pill bg-tangerine px-6 py-2.5 text-sm font-semibold text-white shadow-cta transition hover:bg-tangerine-dark disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine focus-visible:ring-offset-2"
+        >
+          {busy ? t("curriculum.extracting") : t("curriculum.extract")}
+        </button>
+        <p className="text-xs text-body">{t("curriculum.extractHelp")}</p>
+      </div>
     </div>
   );
 }

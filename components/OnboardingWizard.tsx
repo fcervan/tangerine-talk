@@ -349,8 +349,14 @@ export default function OnboardingWizard() {
             level={level}
             uiLanguage={uiLanguage}
             value={curriculum}
-            onChange={setCurriculum}
+            onChange={(next) => {
+              setCurriculum(next);
+              setError(null);
+            }}
           />
+          {!curriculum ? (
+            <p className="text-xs text-body">{t("curriculum.required")}</p>
+          ) : null}
         </div>
       )}
 
@@ -406,7 +412,8 @@ export default function OnboardingWizard() {
           <button
             type="button"
             onClick={advance}
-            className="rounded-pill bg-tangerine px-6 py-2.5 text-sm font-semibold text-white shadow-cta transition hover:bg-tangerine-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine focus-visible:ring-offset-2"
+            disabled={step === 5 && !curriculum}
+            className="rounded-pill bg-tangerine px-6 py-2.5 text-sm font-semibold text-white shadow-cta transition hover:bg-tangerine-dark disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine focus-visible:ring-offset-2"
           >
             {t("common.next")}
           </button>

@@ -271,8 +271,12 @@ const enUS: Dictionary = {
     urlHelp:
       "Works with public pages. Sites that require login (such as LinkedIn) may block reading: in that case, paste the text or upload the file.",
     urlInvalid: "Use a URL starting with http:// or https://.",
-    extract: "Read material",
+    extract: "Extract and review",
     extracting: "Reading material…",
+    extractHelp:
+      "We read the material and build an editable preview of the program. Nothing is generated yet — review it and press Continue.",
+    ready:
+      "Material read. Review the titles and goals and press Continue to generate the program.",
     required: "Upload, paste or provide the curriculum before continuing.",
     extracted: "{count} characters extracted",
     sourceLlm: "AI-organised outline",

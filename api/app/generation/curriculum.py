@@ -378,6 +378,18 @@ def _slug(index: int) -> str:
     return f"curriculum-{index + 1}"
 
 
+def _title_from_filename(filename: str) -> str:
+    """Nome de arquivo vira título legível: sem extensão nem separadores."""
+
+    stem = filename.rsplit("/", 1)[-1]
+    stem = re.sub(r"\.[A-Za-z0-9]{1,5}$", "", stem)
+    words = [word for word in re.split(r"[-_.\s]+", stem) if word]
+    if not words:
+        return ""
+    titled = " ".join(word[:1].upper() + word[1:] for word in words)
+    return titled[:120]
+
+
 def heuristic_outline(
     document: ExtractedDocument,
     *,
@@ -431,7 +443,13 @@ def heuristic_outline(
             "O material não tem títulos claros; dividimos o conteúdo em cinco partes."
         )
 
-    title = document.title or filename or f"Currículo de {target_language}"
+    if document.title and document.title != filename:
+        title = document.title
+    elif filename:
+        title = _title_from_filename(filename)
+    else:
+        title = ""
+    title = title or f"Currículo de {target_language}"
     return CurriculumOutline(
         title=title[:255],
         language=target_language,
