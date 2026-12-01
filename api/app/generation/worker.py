@@ -318,12 +318,13 @@ async def _generate_draft(
     lesson: PlannedLesson,
     document: CurriculumDocument | None,
     chat: ChatFn,
+    ui_language: str,
 ) -> LessonDraft:
     prompt = lesson_generation_prompt(
         blueprint,
         _lesson_blueprint(lesson),
         target_language=program.target_language,
-        ui_language=user.ui_language,
+        ui_language=ui_language,
         script=script_profile(program.target_language),
         curriculum_excerpt=curriculum_excerpt(document, lesson.source_ref),
     )
@@ -340,7 +341,7 @@ async def _generate_draft(
             max_tokens=4000,
         )
         if not result.ok:
-            raise GenerationError(result.message or _label(user.ui_language, "no_provider"))
+            raise GenerationError(result.message or _label(ui_language, "no_provider"))
 
         try:
             draft = parse_lesson(result.content)
@@ -677,6 +678,7 @@ async def execute_job(
                     lesson_plan,
                     document,
                     chat,
+                    ui_language,
                 )
                 await _persist_lesson(
                     session,
@@ -684,7 +686,7 @@ async def execute_job(
                     unit=unit,
                     lesson_plan=lesson_plan,
                     draft=draft,
-                    ui_language=user.ui_language,
+                    ui_language=ui_language,
                     order_index=lesson_index,
                 )
                 done += 1
