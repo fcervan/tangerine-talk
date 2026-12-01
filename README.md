@@ -179,9 +179,10 @@ player completo (fala, escuta, escrita e testes com IA) é a Fase 4.
 
 ### Geração de conteúdo personalizado (em construção)
 
-A migração `0011` preparou o banco; `api/app/generation/` traz a camada pura
-(sem banco) que o worker vai consumir. O pacote ainda não está ligado ao
-onboarding nem à API.
+A migração `0011` preparou o banco; `api/app/generation/` tem a camada pura
+(blueprints, prompts, schemas e validador) e a importação de currículo já ligada
+ao onboarding. O worker que gera os exercícios em background ainda é a próxima
+etapa — hoje o onboarding apenas cria o programa e o job (`queued`).
 
 | Arquivo | Conteúdo |
 |---|---|
@@ -189,6 +190,24 @@ onboarding nem à API.
 | `schemas.py` | contratos Pydantic do plano, do outline, da lição e da resposta do judge |
 | `prompts.py` | prompts de plano, lição, outline do currículo e validação |
 | `validator.py` | validação determinística antes do LLM-as-judge |
+| `curriculum.py` | extração de PDF/DOCX/TXT/MD, texto colado e URL; outline por LLM com reserva heurística |
+| `service.py` | criação do `LearningProgram`, fila de `GenerationJob` e payload da UI |
+| `router.py` | rotas `/me/curriculum/*` e `/me/programs/*` (listar, detalhe, retry, cancelar) |
+| `api_schemas.py` | contratos HTTP da importação e dos programas |
+
+A importação aceita arquivo (PDF, DOCX, TXT, MD; até 5 MB), texto colado ou URL
+pública. A URL é buscada no servidor com proteção contra SSRF (só http/https,
+DNS conferido, IP privado/loopback/link-local/metadata bloqueado, até 3
+redirecionamentos, 10 s e 5 MB, sem cookies ou JavaScript). Sites que exigem
+login — como o LinkedIn — podem bloquear a leitura; nesse caso a UI orienta a
+colar o texto ou enviar o arquivo. O outline sai de um LLM quando há rota de
+texto configurada e, se não houver, de uma divisão automática em cinco unidades;
+em ambos os casos o usuário edita a prévia antes de confirmar.
+
+No onboarding, cada idioma estudado ganha um programa. O primeiro usa o
+currículo importado; os demais entram na fila com o blueprint do nível (o
+material é de um idioma só). Ao trocar de programa, o anterior é desativado e
+seus jobs pendentes são cancelados.
 
 Os sete níveis (`ZERO`, A1–C2) têm o mesmo volume: 20 lições × 12 exercícios,
 sempre com Fala, Escuta, Escrita e Testes na proporção do nível. O `ZERO`
@@ -204,18 +223,20 @@ Escuta/Fala, payload incompleto de `sentence_tiles`, `matching`, `dictation` e
 nível e, no modo currículo, exercício sem `source_ref`.
 
 
-### Onboarding (6 passos)
+### Onboarding (6 ou 7 passos)
 
 Na primeira entrada, o usuário passa por: (1) idioma da interface — `pt-BR` ou
 `en-US`; (2) **idiomas que quer estudar** — inglês, chinês, espanhol, italiano,
 francês, japonês e português brasileiro; (3) **provedores e modelos** — para cada
 papel (`texto`, `fala → texto`, `texto → fala`, `imagem`) o usuário escolhe o
 provedor principal, o modelo, a chave (quando o provedor exige) e, se quiser,
-fallbacks; (4) origem do programa — 10 temas padrão (viagem, casa com família, trabalho,
-saúde, compras, comida, escola, tecnologia, lazer, emergências) ou importação de
-currículo (em breve); (5) faixa de nível — `A1/A2`, `B1/B2`, `C1/C2` ou "não sei
-nada!"; (6) meta diária e resumo. Tudo é gravado no MySQL e devolvido em
-`GET /me/export`.
+fallbacks; (4) **nível unitário** — "não sei nada!" (`ZERO`), `A1`, `A2`, `B1`,
+`B2`, `C1` ou `C2`; (5) **origem do programa** — temas clássicos do idioma
+(blueprint do nível) ou currículo do usuário; (6) importação do currículo, que
+só aparece no segundo caso: arquivo, texto colado ou URL, com prévia editável do
+outline; (7) meta diária e resumo. Tudo é gravado no MySQL e devolvido em
+`GET /me/export`; os programas e o material importado também entram na
+exportação e são apagados com a conta.
 
 O passo 3 grava duas coisas diferentes:
 
@@ -248,9 +269,16 @@ de texto.
 - `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/register`
 - `POST /auth/register-public` — cadastro aberto (nome, e-mail e senha)
 - `GET /me`, `PATCH /me`, `POST /me/password`, `GET /me/export`, `DELETE /me`
-- `POST /me/onboarding` — idioma da interface, idiomas estudados, faixa de nível,
+- `POST /me/onboarding` — idioma da interface, idiomas estudados, nível unitário,
   origem do programa (currículo ou temas), meta diária, chaves dos provedores
-  (`provider_keys`) e rotas por papel (`model_routes`)
+  (`provider_keys`) e rotas por papel (`model_routes`). Devolve `program_ids` e
+  `active_program_id`; as faixas antigas (`level_band`) continuam aceitas
+- `POST /me/curriculum/file`, `/text` e `/url` — importam o material e devolvem
+  o outline extraído (com `warnings` e `outline_source`)
+- `GET /me/curriculum`, `GET/PATCH/DELETE /me/curriculum/{id}` — lista, lê,
+  edita a prévia e remove o material
+- `GET /me/programs`, `GET /me/programs/{id}`, `POST .../retry` e `POST
+  .../cancel` — acompanham e controlam a geração
 - `GET /members`, `POST /invites`, `GET /invites`, `DELETE /invites/{id}` (só owner)
 
 AccessToken JWT curto (15 min) e refresh opaco (30 dias), ambos em cookies
@@ -280,18 +308,19 @@ A aplicação tem **dois eixos independentes**:
 - `level` — nível unitário: `ZERO` ("não sei nada!"), `A1`, `A2`, `B1`, `B2`,
   `C1` ou `C2`. A migração `0011` faz o backfill das faixas antigas
   (`A1_A2 → A1`, `B1_B2 → B1`, `C1_C2 → C1`, `NONE → ZERO`). O campo
-  `level_band` continua no banco apenas como legado até o onboarding v3 trocar
-  a UI e os schemas.
+  `level_band` continua no banco apenas como legado e é derivado do nível.
 - `program_source` / `program_topics` — como o programa foi montado: `topics`
-  (temas padrão selecionados) ou `curriculum` (currículo importado). O
-  onboarding v3 vai padronizar os valores para `standard` e `curriculum`.
+  (temas padrão selecionados) ou `curriculum` (currículo importado). A API usa
+  `program_mode` (`standard` ou `curriculum`) e mantém os valores antigos por
+  compatibilidade. No modo currículo, os temas passam a ser os títulos das
+  unidades aprovadas no outline.
 - **Programa personalizado** — a migração `0011` cria `learning_programs`,
   `curriculum_documents`, `generation_jobs` e `user_exercise_attempts`.
   Unidades geradas apontam para o programa e para o dono
   (`units.program_id` / `units.owner_user_id`); exercícios ganharam
   `skill` (`speaking`, `listening`, `writing`, `testing`), `payload`,
-  `audio_text`, `explanation` e `source_ref`. A geração em background e o
-  onboarding v3 ainda não estão ligados à UI.
+  `audio_text`, `explanation` e `source_ref`. O onboarding já cria o programa e
+  o job; a geração em background é a próxima etapa.
 - `inference_provider` / `inference_fallbacks` — legado: refletem as rotas de
   texto (principal + fallbacks). A fonte da verdade agora é a tabela
   `provider_routes`; os tokens continuam cifrados em `provider_credentials`.
@@ -316,7 +345,7 @@ docker compose --profile web up -d --build   # http://localhost:3110
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (131 testes)
+cd api && uv run pytest -q            # backend (140 testes)
 cd api && uv run ruff check . && uv run mypy app
 ```
 
@@ -347,7 +376,8 @@ api/
   app/providers/  catálogo, rotas por papel, criptografia de chave, fallback BYOK
                   e motor de voz local (kokoro.py)
   app/content/    seed versionado, esquemas e rotas de trilha/decks
-  app/generation/ blueprints por nível, prompts, schemas e validador (sem banco)
+  app/generation/ blueprints por nível, prompts, validador, importação de
+                  currículo, programas e rotas da geração
   app/media/      cache de imagens em disco e rota pública /media/images
   app/tutor/      chat, correção, TTS/STT com cadeia BYOK e fallback
   app/models/     usuário, sessão, convite, credencial, rota, conteúdo,
@@ -358,7 +388,7 @@ api/
                   0008 escolha de provedor de inferência · 0009 rotas por papel ·
                   0010 imagens nos exercícios · 0011 programa personalizado
                   (nível unitário, currículo, jobs e tentativas)
-  tests/          131 testes, incluindo isolamento entre usuários
+  tests/          140 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote e pacote estático de imagens dos exercícios

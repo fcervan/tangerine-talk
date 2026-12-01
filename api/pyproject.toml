@@ -26,6 +26,9 @@ dependencies = [
   # Motor de voz local (Kokoro): TTS sem chave, dentro do processo da API.
   "kokoro-onnx>=0.6.1,<1",
   "soundfile>=0.13,<1",
+  # Importação de currículo do usuário (PDF e DOCX); texto/HTML usam stdlib.
+  "pypdf>=5.0,<7",
+  "python-docx>=1.1,<2",
 ]
 
 [dependency-groups]

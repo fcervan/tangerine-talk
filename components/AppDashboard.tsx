@@ -56,13 +56,10 @@ export default function AppDashboard() {
   const monolingual =
     user.target_language !== null &&
     baseLanguage(user.ui_language) === baseLanguage(user.target_language);
-  const levelBand = user.level_band ?? t("app.notSet");
   const level =
-    levelBand === "NONE"
-      ? t("onboarding.levelNone")
-      : levelBand === t("app.notSet")
-        ? levelBand
-        : levelBand.replace("_", "/");
+    user.level === null || user.level === undefined
+      ? t("app.notSet")
+      : t(`onboarding.levels.${user.level}` as TranslationKey);
   const goal = Number(user.settings.daily_goal_minutes ?? 0);
   const studyLanguages = user.study_languages ?? [];
 

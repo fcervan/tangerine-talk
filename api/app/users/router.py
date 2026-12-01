@@ -27,14 +27,20 @@ from ..auth.schemas import (
     UserOut,
 )
 from ..config import settings
+from ..generation.schemas import CurriculumOutline
+from ..generation.service import create_program
 from ..i18n import exercise_mode
 from ..mail import send_invite
 from ..models import (
     AuthSession,
+    CurriculumDocument,
+    GenerationJob,
     Invite,
+    LearningProgram,
     ProviderCredential,
     ProviderRoute,
     User,
+    UserExerciseAttempt,
     UserLessonProgress,
 )
 from ..models.base import utcnow
@@ -150,18 +156,59 @@ async def _save_provider_keys(
     await session.flush()
 
 
+_LEVEL_FROM_BAND = {"A1_A2": "A1", "B1_B2": "B1", "C1_C2": "C1", "NONE": "ZERO"}
+_BAND_FROM_LEVEL = {
+    "ZERO": "NONE",
+    "A1": "A1_A2",
+    "A2": "A1_A2",
+    "B1": "B1_B2",
+    "B2": "B1_B2",
+    "C1": "C1_C2",
+    "C2": "C1_C2",
+}
+
+
+def _topics_for_program(
+    topics: list[str], document: CurriculumDocument | None
+) -> list[str]:
+    """No modo currículo, os temas vêm do outline aprovado."""
+
+    if document is None or not document.outline:
+        return topics
+    try:
+        outline = CurriculumOutline.model_validate(document.outline)
+    except ValueError:
+        return topics
+    return [unit.title for unit in outline.units]
+
+
 @router.post("/me/onboarding", response_model=OnboardingOut)
 async def onboarding(
     payload: OnboardingIn, user: CurrentUser, session: SessionDep
 ) -> OnboardingOut:
     """Define os dois eixos de idioma, nível e meta. Pode ser refeito depois."""
 
+    level = payload.level or _LEVEL_FROM_BAND[payload.level_band or "NONE"]
+    mode = payload.program_mode or "standard"
+
+    curriculum_document: CurriculumDocument | None = None
+    if mode == "curriculum" and payload.curriculum_document_id is not None:
+        curriculum_document = await session.scalar(
+            select(CurriculumDocument).where(
+                CurriculumDocument.id == payload.curriculum_document_id,
+                CurriculumDocument.user_id == user.id,
+            )
+        )
+        if curriculum_document is None:
+            raise HTTPException(status_code=404, detail="Currículo não encontrado.")
+
     user.ui_language = payload.ui_language
     user.target_language = payload.study_languages[0]
     user.study_languages = payload.study_languages
-    user.level_band = payload.level_band
-    user.program_source = payload.program_source
-    user.program_topics = payload.program_topics
+    user.level = level
+    user.level_band = _BAND_FROM_LEVEL[level]
+    user.program_source = "curriculum" if mode == "curriculum" else "topics"
+    user.program_topics = _topics_for_program(payload.program_topics, curriculum_document)
 
     models: dict[str, str] = {}
     if payload.model_routes is not None:
@@ -198,16 +245,36 @@ async def onboarding(
 
     user.settings = {
         **user.settings,
-        "level_band": payload.level_band,
+        "level": level,
+        "level_band": _BAND_FROM_LEVEL[level],
+        "program_mode": mode,
         "daily_goal_minutes": payload.daily_goal_minutes,
         "inference_model": payload.inference_model or "",
         "inference_models": models,
     }
     user.onboarding_completed = True
+
+    # Um programa por idioma: o primeiro usa o currículo importado; os demais
+    # ficam na fila com o blueprint do nível (o currículo é de um idioma só).
+    programs = []
+    for index, language in enumerate(payload.study_languages):
+        program_mode = "curriculum" if index == 0 and mode == "curriculum" else "standard"
+        program, _job = await create_program(
+            session,
+            user_id=user.id,
+            target_language=language,
+            level=level,
+            mode=program_mode,
+            curriculum_document=curriculum_document if program_mode == "curriculum" else None,
+        )
+        programs.append(program)
+
     await session.commit()
 
     data = UserOut.model_validate(user).model_dump()
     data["exercise_mode"] = exercise_mode(payload.ui_language, payload.study_languages[0])
+    data["program_ids"] = [program.id for program in programs]
+    data["active_program_id"] = programs[0].id if programs else None
     return OnboardingOut.model_validate(data)
 
 
@@ -254,6 +321,20 @@ async def export_me(user: CurrentUser, session: SessionDep) -> JSONResponse:
         )
     )
     routes = await routes_by_role(session, user.id)
+    programs = list(
+        await session.scalars(
+            select(LearningProgram)
+            .where(LearningProgram.user_id == user.id)
+            .order_by(LearningProgram.created_at)
+        )
+    )
+    documents = list(
+        await session.scalars(
+            select(CurriculumDocument)
+            .where(CurriculumDocument.user_id == user.id)
+            .order_by(CurriculumDocument.created_at)
+        )
+    )
     payload = {
         "exported_at": utcnow().isoformat() + "Z",
         "profile": {
@@ -264,6 +345,7 @@ async def export_me(user: CurrentUser, session: SessionDep) -> JSONResponse:
             "ui_language": user.ui_language,
             "target_language": user.target_language,
             "study_languages": list(user.study_languages or []),
+            "level": user.level,
             "level_band": user.level_band,
             "program_source": user.program_source,
             "program_topics": list(user.program_topics or []),
@@ -313,6 +395,37 @@ async def export_me(user: CurrentUser, session: SessionDep) -> JSONResponse:
             }
             for row in progress
         ],
+        # Conteúdo personalizado: programas, material importado e outline.
+        "programs": [
+            {
+                "id": str(row.id),
+                "target_language": row.target_language,
+                "level": row.level,
+                "mode": row.mode,
+                "status": row.status,
+                "is_active": row.is_active,
+                "totals": {
+                    "units": row.total_units,
+                    "lessons": row.total_lessons,
+                    "exercises": row.total_exercises,
+                },
+                "created_at": row.created_at.isoformat(),
+            }
+            for row in programs
+        ],
+        "curriculum_documents": [
+            {
+                "id": str(row.id),
+                "source_type": row.source_type,
+                "source_url": row.source_url,
+                "filename": row.filename,
+                "content_hash": row.content_hash,
+                "outline": row.outline,
+                "extracted_text": row.extracted_text,
+                "created_at": row.created_at.isoformat(),
+            }
+            for row in documents
+        ],
     }
     return JSONResponse(
         payload,
@@ -336,6 +449,14 @@ async def delete_me(payload: DeleteMeIn, user: CurrentUser, session: SessionDep)
             )
 
     await session.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+    await session.execute(delete(GenerationJob).where(GenerationJob.user_id == user.id))
+    await session.execute(
+        delete(UserExerciseAttempt).where(UserExerciseAttempt.user_id == user.id)
+    )
+    await session.execute(delete(LearningProgram).where(LearningProgram.user_id == user.id))
+    await session.execute(
+        delete(CurriculumDocument).where(CurriculumDocument.user_id == user.id)
+    )
     await session.execute(delete(ProviderRoute).where(ProviderRoute.user_id == user.id))
     await session.execute(delete(ProviderCredential).where(ProviderCredential.user_id == user.id))
     await session.execute(delete(UserLessonProgress).where(UserLessonProgress.user_id == user.id))

@@ -18,6 +18,7 @@ export interface User {
   ui_language: string;
   target_language: string | null;
   study_languages: string[];
+  level: string | null;
   level_band: string | null;
   program_source: string | null;
   program_topics: string[];
@@ -28,6 +29,79 @@ export interface User {
 
 export interface OnboardingResult extends User {
   exercise_mode: "monolingual" | "bilingual";
+  program_ids: string[];
+  active_program_id: string | null;
+}
+
+export type ProgramMode = "standard" | "curriculum";
+
+export interface OutlineUnit {
+  slug: string;
+  title: string;
+  goal: string;
+  source_ref?: string | null;
+}
+
+export interface CurriculumOutline {
+  title: string;
+  language: string | null;
+  summary: string;
+  themes: string[];
+  units: OutlineUnit[];
+  warnings: string[];
+}
+
+export interface CurriculumImportResult {
+  document_id: string;
+  source_type: "file" | "text" | "url";
+  title: string | null;
+  filename: string | null;
+  source_url: string | null;
+  extracted_chars: number;
+  preview: string;
+  outline: CurriculumOutline;
+  outline_source: "llm" | "heuristic";
+  warnings: string[];
+  created_at: string;
+}
+
+export interface ProgramJob {
+  id: string;
+  status: string;
+  stage: string | null;
+  current_label: string | null;
+  done_lessons: number;
+  total_lessons: number;
+  done_exercises: number;
+  total_exercises: number;
+  attempts: number;
+  error: string | null;
+  heartbeat_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface ProgramTotals {
+  units: number;
+  lessons: number;
+  exercises: number;
+}
+
+export interface LearningProgram {
+  id: string;
+  target_language: string;
+  level: string;
+  mode: ProgramMode;
+  status: string;
+  is_active: boolean;
+  curriculum_document_id: string | null;
+  totals: ProgramTotals;
+  generated: ProgramTotals;
+  percent: number;
+  error: string | null;
+  job: ProgramJob | null;
+  created_at: string;
+  finished_at: string | null;
 }
 
 export interface InvitePreview {
@@ -255,7 +329,11 @@ export async function apiFetch<T>(
   allowRefresh = true,
 ): Promise<T> {
   const headers = new Headers(init.headers);
-  if (init.body !== undefined && !headers.has("Content-Type")) {
+  if (
+    init.body !== undefined &&
+    !(init.body instanceof FormData) &&
+    !headers.has("Content-Type")
+  ) {
     headers.set("Content-Type", "application/json");
   }
 

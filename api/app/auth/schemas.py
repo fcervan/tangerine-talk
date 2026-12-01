@@ -31,9 +31,10 @@ TargetLocale = Annotated[
     Field(min_length=2, max_length=35),
     AfterValidator(validate_target_language),
 ]
-Level = Literal["A1", "A2", "B1", "B2", "C1", "C2"]
+Level = Literal["ZERO", "A1", "A2", "B1", "B2", "C1", "C2"]
 LevelBand = Literal["A1_A2", "B1_B2", "C1_C2", "NONE"]
 ProgramSource = Literal["curriculum", "topics"]
+ProgramMode = Literal["standard", "curriculum"]
 ExerciseMode = Literal["monolingual", "bilingual"]
 # Provedores que podem ser escolhidos no onboarding (a ordem de fallback é do catálogo).
 InferenceProvider = Literal[
@@ -57,6 +58,7 @@ class UserOut(BaseModel):
     ui_language: str
     target_language: str | None = None
     study_languages: list[str] = Field(default_factory=list)
+    level: str | None = None
     level_band: str | None = None
     program_source: str | None = None
     program_topics: list[str] = Field(default_factory=list)
@@ -158,8 +160,13 @@ class ProviderKeyIn(BaseModel):
 class OnboardingIn(BaseModel):
     ui_language: Locale
     study_languages: list[TargetLocale] = Field(min_length=1)
-    level_band: LevelBand
-    program_source: ProgramSource
+    # Onboarding v3: nível unitário e origem do programa.
+    level: Level | None = None
+    program_mode: ProgramMode | None = None
+    curriculum_document_id: uuid.UUID | None = None
+    # Legado do onboarding v2 (aceito para não invalidar clientes antigos).
+    level_band: LevelBand | None = None
+    program_source: ProgramSource | None = None
     program_topics: list[str] = Field(default_factory=list)
     daily_goal_minutes: int = Field(default=15, ge=5, le=180)
     # Provedores de inferência com modelo e token (a ordem do cadastro é a cadeia).
@@ -192,6 +199,18 @@ class OnboardingIn(BaseModel):
                 seen.add(item)
                 ordered.append(item)
         return ordered
+
+    @model_validator(mode="after")
+    def check_program(self) -> OnboardingIn:
+        if self.level is None and self.level_band is None:
+            raise ValueError("Informe o nível: ZERO, A1, A2, B1, B2, C1 ou C2.")
+        if self.program_mode is None:
+            self.program_mode = (
+                "curriculum" if self.program_source == "curriculum" else "standard"
+            )
+        if self.program_mode == "curriculum" and self.curriculum_document_id is None:
+            raise ValueError("Envie ou cole um currículo antes de escolher essa opção.")
+        return self
 
     @model_validator(mode="after")
     def check_inference(self) -> OnboardingIn:
@@ -227,6 +246,9 @@ class OnboardingIn(BaseModel):
 
 class OnboardingOut(UserOut):
     exercise_mode: ExerciseMode
+    # Programas criados no onboarding (um por idioma estudado, primeiro ativo).
+    program_ids: list[uuid.UUID] = Field(default_factory=list)
+    active_program_id: uuid.UUID | None = None
 
 
 class PasswordChangeIn(BaseModel):

@@ -23,7 +23,7 @@ híbrido (BGE-M3, denso+esparso) e sync por outbox — **grounding no tutor,
 worker contínuo e testes ainda pendentes** (Fase 11); **rota por papel**
 (`provider_routes`: texto/STT/TTS/imagem) e **motor de voz local** (Kokoro/ONNX,
 sem chave, modelo em volume).
-131 testes passam (incluindo isolamento entre usuários).
+140 testes passam (incluindo isolamento entre usuários).
 **Próximas fases:** conteúdo expandido (mais idiomas/níveis — falta seed de
 pt-BR e it-IT —, decks próprios), performance e qualidade. Ver seção 10.
 
@@ -62,7 +62,7 @@ npx tsc --noEmit                              # front
 
 cd api
 uv sync                                        # instala o backend
-uv run pytest -q                               # 131 testes
+uv run pytest -q                               # 140 testes
 uv run ruff check . && uv run mypy app
 uv run alembic upgrade head                    # aplica migrações no MySQL
 uv run python -m app.cli create-owner --help   # bootstrap do owner
@@ -150,7 +150,8 @@ api/
   app/providers/        # catálogo, rotas por papel (routes.py), fallback, teste de conexão,
                        # BYOK, motor de voz local (kokoro.py) e geração de imagem
   app/content/          # seed versionado, esquemas e rotas de currículo/decks
-  app/generation/       # blueprints por nível, prompts, schemas e validador (sem banco)
+  app/generation/       # blueprints por nível, prompts, validador, importação de currículo
+                         # (PDF/DOCX/TXT/MD, texto e URL com proteção SSRF), programas e rotas
   app/media/            # cache de imagens em disco (hash prompt|size|model) e rota /media/images
   app/tutor/            # chat, correção, TTS/STT, player de lição com 4 habilidades
   app/gamification/     # XP, streak, selos, SRS (SM-2), ligas, missões
@@ -308,8 +309,10 @@ Roadmap **sugerido** — o que ainda não está fechado:
 
 1. ✅ **Higiene do repositório** — licença MIT, SECURITY/CONTRIBUTING/CODE_OF_CONDUCT, `.gitignore`, gitleaks no CI
 2. ✅ **Fundação do app** — i18n em `lib/i18n` (pt-BR padrão, en-US, extensível), `lib/api.ts` com refresh automático, middleware protegendo `/app`, `/onboarding`, `/curriculum` e `/providers`
-3. ✅ **Auth e multiusuário** — backend + telas de login, cadastro público, convite e onboarding em 6 passos (idioma da interface, idiomas a estudar, provedores e modelos por papel, base do programa, nível, meta diária)
+3. ✅ **Auth e multiusuário** — backend + telas de login, cadastro público, convite e onboarding v3 em 6 ou 7 passos (idioma da interface, idiomas a estudar, provedores e modelos por papel, nível unitário ZERO/A1–C2, origem do programa e importação de currículo com prévia editável, meta diária)
    - pendente: migrar a copy da landing para os dicionários (visual inalterado)
+   - onboarding v3: currículo por arquivo/texto/URL, outline revisável, programa e
+     job por idioma; o anterior é desativado e os jobs pendentes são cancelados
 4. ✅ **Núcleo de aprendizado — Fase 4 entregue**
    - player de lição com as 4 habilidades (fala, escuta, escrita, testes), consumindo o conteúdo da Fase 3
    - tutor de IA (chat, correção, TTS/STT, server-side, chave nunca no cliente), com retry e aviso de quota na cadeia BYOK
