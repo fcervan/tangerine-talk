@@ -16,6 +16,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     ForeignKey,
+    Index,
     Integer,
     String,
     UniqueConstraint,
@@ -27,9 +28,16 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from ..db import Base
 from .base import Timestamp, UUIDBinary, utcnow, uuid7
+from .constants import EXERCISE_SKILLS, EXERCISE_TYPES, LEVELS
 
-LEVELS = ("A1", "A2", "B1", "B2", "C1", "C2")
-EXERCISE_TYPES = ("flashcard", "multiple_choice", "translation", "image_naming")
+
+def _quoted(values: tuple[str, ...]) -> str:
+    return ",".join(f"'{value}'" for value in values)
+
+
+_LEVEL_CHECK = f"level IN ({_quoted(LEVELS)})"
+_EXERCISE_TYPE_CHECK = f"type IN ({_quoted(EXERCISE_TYPES)})"
+_EXERCISE_SKILL_CHECK = f"skill IS NULL OR skill IN ({_quoted(EXERCISE_SKILLS)})"
 
 
 class Unit(Base):
@@ -37,17 +45,35 @@ class Unit(Base):
 
     __tablename__ = "units"
     __table_args__ = (
-        CheckConstraint("level IN ('A1','A2','B1','B2','C1','C2')", name="ck_units_level"),
-        UniqueConstraint("target_language", "slug", name="uq_units_target_slug"),
+        CheckConstraint(_LEVEL_CHECK, name="ck_units_level"),
+        # `scope` separa o seed oficial (`official`) dos programas gerados
+        # (`program:<uuid>`), sem depender de NULL em constraint única.
+        UniqueConstraint(
+            "target_language", "slug", "scope", name="uq_units_target_slug_scope"
+        ),
+        Index("ix_units_program_id", "program_id"),
+        Index("ix_units_owner_user_id", "owner_user_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUIDBinary, primary_key=True, default=uuid7)
     target_language: Mapped[str] = mapped_column(String(35), index=True)
-    level: Mapped[str] = mapped_column(String(2))
+    level: Mapped[str] = mapped_column(String(8))
     slug: Mapped[str] = mapped_column(String(80))
     title: Mapped[str] = mapped_column(String(160))
     description: Mapped[str | None] = mapped_column(String(500), nullable=True)
     order_index: Mapped[int] = mapped_column(Integer, default=0)
+    # Unidade oficial (NULL) ou gerada para um programa do usuário.
+    program_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUIDBinary,
+        ForeignKey("learning_programs.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUIDBinary, ForeignKey("users.id", ondelete="CASCADE"), nullable=True
+    )
+    scope: Mapped[str] = mapped_column(String(40), default="official")
+    # Trecho do currículo que originou a unidade (quando houver).
+    source_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
     prerequisite_id: Mapped[uuid.UUID | None] = mapped_column(
         UUIDBinary, ForeignKey("units.id", ondelete="SET NULL"), nullable=True
     )
@@ -72,6 +98,8 @@ class Lesson(Base):
     order_index: Mapped[int] = mapped_column(Integer, default=0)
     kind: Mapped[str] = mapped_column(String(16), default="lesson")
     xp_reward: Mapped[int] = mapped_column(Integer, default=10)
+    # Trecho do currículo que originou a lição (quando houver).
+    source_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
     is_published: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow, onupdate=utcnow)
@@ -90,6 +118,8 @@ class Item(Base):
     kind: Mapped[str] = mapped_column(String(16), default="word")
     front_text: Mapped[str] = mapped_column(String(255))
     example: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Trecho do currículo que originou o item (quando houver).
+    source_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
     order_index: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
 
@@ -116,10 +146,10 @@ class Exercise(Base):
 
     __tablename__ = "exercises"
     __table_args__ = (
-        CheckConstraint(
-            "type IN ('flashcard','multiple_choice','translation','image_naming')",
-            name="ck_exercises_type",
-        ),
+        CheckConstraint(_EXERCISE_TYPE_CHECK, name="ck_exercises_type"),
+        CheckConstraint(_EXERCISE_SKILL_CHECK, name="ck_exercises_skill"),
+        Index("ix_exercises_lesson_skill", "lesson_id", "skill"),
+        Index("ix_exercises_skill", "skill"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUIDBinary, primary_key=True, default=uuid7)
@@ -130,11 +160,21 @@ class Exercise(Base):
         UUIDBinary, ForeignKey("items.id", ondelete="SET NULL"), nullable=True
     )
     type: Mapped[str] = mapped_column(String(24))
+    # Habilidade da home: speaking, listening, writing ou testing.
+    skill: Mapped[str | None] = mapped_column(String(16), nullable=True)
     prompt: Mapped[str] = mapped_column(String(500))
     answer: Mapped[str] = mapped_column(String(500))
     options: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    # Conteúdo específico do subtipo: tiles, pares, áudio, transcrição etc.
+    payload: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    # Texto que o TTS deve falar nos exercícios de escuta/fala.
+    audio_text: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    explanation: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Trecho do currículo que originou o exercício (quando houver).
+    source_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
     image_prompt: Mapped[str | None] = mapped_column(String(500), nullable=True)
     image_static: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    validated_at: Mapped[datetime | None] = mapped_column(Timestamp, nullable=True)
     order_index: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
 

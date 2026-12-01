@@ -5001,7 +5001,9 @@ async def seed_content(
         for unit_spec in UNITS:
             existing = await session.scalar(
                 select(Unit).where(
-                    Unit.target_language == lang, Unit.slug == unit_spec["slug"]
+                    Unit.target_language == lang,
+                    Unit.slug == unit_spec["slug"],
+                    Unit.owner_user_id.is_(None),
                 )
             )
             if existing is None:

@@ -250,10 +250,21 @@ A aplicação tem **dois eixos independentes**:
 - `study_languages` — lista de idiomas que o usuário quer estudar (multi-seleção
   no onboarding com os mesmos sete idiomas). `target_language` guarda o primeiro
   da lista e continua sendo o idioma usado nas trilhas.
-- `level_band` — faixa de nível escolhida: `A1_A2`, `B1_B2`, `C1_C2` ou `NONE`
-  ("não sei nada!").
+- `level` — nível unitário: `ZERO` ("não sei nada!"), `A1`, `A2`, `B1`, `B2`,
+  `C1` ou `C2`. A migração `0011` faz o backfill das faixas antigas
+  (`A1_A2 → A1`, `B1_B2 → B1`, `C1_C2 → C1`, `NONE → ZERO`). O campo
+  `level_band` continua no banco apenas como legado até o onboarding v3 trocar
+  a UI e os schemas.
 - `program_source` / `program_topics` — como o programa foi montado: `topics`
-  (temas padrão selecionados) ou `curriculum` (currículo importado).
+  (temas padrão selecionados) ou `curriculum` (currículo importado). O
+  onboarding v3 vai padronizar os valores para `standard` e `curriculum`.
+- **Programa personalizado** — a migração `0011` cria `learning_programs`,
+  `curriculum_documents`, `generation_jobs` e `user_exercise_attempts`.
+  Unidades geradas apontam para o programa e para o dono
+  (`units.program_id` / `units.owner_user_id`); exercícios ganharam
+  `skill` (`speaking`, `listening`, `writing`, `testing`), `payload`,
+  `audio_text`, `explanation` e `source_ref`. A geração em background e o
+  onboarding v3 ainda não estão ligados à UI.
 - `inference_provider` / `inference_fallbacks` — legado: refletem as rotas de
   texto (principal + fallbacks). A fonte da verdade agora é a tabela
   `provider_routes`; os tokens continuam cifrados em `provider_credentials`.
@@ -311,12 +322,14 @@ api/
   app/content/    seed versionado, esquemas e rotas de trilha/decks
   app/media/      cache de imagens em disco e rota pública /media/images
   app/tutor/      chat, correção, TTS/STT com cadeia BYOK e fallback
-  app/models/     usuário, sessão, convite, credencial, rota, conteúdo (UUIDv7 em BINARY(16))
+  app/models/     usuário, sessão, convite, credencial, rota, conteúdo,
+                  programa/currículo/jobs/tentativas (UUIDv7 em BINARY(16))
   app/security/   Argon2id, JWT/refresh, limite de tentativas e Fernet
   alembic/        0001 identidade · 0002 idiomas · 0003 BYOK · 0004 conteúdo ·
                   0005 gamificação · 0006 decks/outbox · 0007 onboarding v2 ·
                   0008 escolha de provedor de inferência · 0009 rotas por papel ·
-                  0010 imagens nos exercícios
+                  0010 imagens nos exercícios · 0011 programa personalizado
+                  (nível unitário, currículo, jobs e tentativas)
   tests/          116 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos

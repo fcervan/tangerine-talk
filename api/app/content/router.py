@@ -159,10 +159,16 @@ def _exercise_out(
 
 
 async def _published_units(session: AsyncSession, target: str) -> list[Unit]:
+    # Por enquanto a trilha pública mostra apenas o conteúdo oficial. Os
+    # programas gerados entram na Fase do onboarding v3, filtrados por dono.
     return list(
         await session.scalars(
             select(Unit)
-            .where(Unit.target_language == target, Unit.is_published.is_(True))
+            .where(
+                Unit.target_language == target,
+                Unit.is_published.is_(True),
+                Unit.owner_user_id.is_(None),
+            )
             .order_by(Unit.order_index)
         )
     )
@@ -242,7 +248,7 @@ async def curriculum_languages(user: CurrentUser, session: SessionDep) -> Curric
     """Idiomas que têm conteúdo publicado — a lista cresce com o seed."""
     rows = await session.scalars(
         select(Unit.target_language)
-        .where(Unit.is_published.is_(True))
+        .where(Unit.is_published.is_(True), Unit.owner_user_id.is_(None))
         .distinct()
         .order_by(Unit.target_language)
     )
@@ -334,7 +340,13 @@ async def _load_lesson(
 
 @router.get("/curriculum/units/{unit_id}", response_model=UnitDetailOut)
 async def unit_detail(unit_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> UnitDetailOut:
-    unit = await session.scalar(select(Unit).where(Unit.id == unit_id, Unit.is_published.is_(True)))
+    unit = await session.scalar(
+        select(Unit).where(
+            Unit.id == unit_id,
+            Unit.is_published.is_(True),
+            Unit.owner_user_id.is_(None),
+        )
+    )
     if unit is None:
         raise HTTPException(status_code=404, detail="Unidade não encontrada.")
 

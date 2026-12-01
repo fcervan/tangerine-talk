@@ -20,18 +20,27 @@ from .gamification import (
     UserSRSItem,
     UserStreakDay,
 )
+from .program import (
+    CurriculumDocument,
+    GenerationJob,
+    LearningProgram,
+    UserExerciseAttempt,
+)
 from .provider import ProviderCredential, ProviderRoute
 from .user import AuthSession, Invite, User
 
 __all__ = [
     "AuthSession",
     "ContentOutbox",
+    "CurriculumDocument",
     "Deck",
     "DeckItem",
     "Exercise",
+    "GenerationJob",
     "Invite",
     "Item",
     "ItemTranslation",
+    "LearningProgram",
     "Lesson",
     "OutboxEventType",
     "ProviderCredential",
@@ -39,6 +48,7 @@ __all__ = [
     "Unit",
     "User",
     "UserBadge",
+    "UserExerciseAttempt",
     "UserGamification",
     "UserLeagueWeek",
     "UserLessonProgress",
