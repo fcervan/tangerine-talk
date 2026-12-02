@@ -2,27 +2,49 @@
 
 Usa sentence-transformers (BGE-M3 recomendado) para embeddings denso + esparso.
 O modelo é carregado uma vez e reutilizado (singleton).
+
+`torch` e `sentence-transformers` são um **extra opcional** (`uv sync --extra
+qdrant`): pesam ~5 GB com as bibliotecas CUDA e a API não usa embeddings em
+runtime — o módulo Qdrant ainda não entra no `main.py` (Fase 11). O import é
+tardio para a API subir sem esse extra.
 """
 
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
-import torch
-from sentence_transformers import SentenceTransformer
+
+if TYPE_CHECKING:
+    from sentence_transformers import SentenceTransformer
 
 # Modelo recomendado: BGE-M3 (multilíngue, denso + esparso, 1024 dims)
 # Alternativa leve: BAAI/bge-small-en-v1.5 (384 dims)
 DEFAULT_MODEL = "BAAI/bge-m3"
 
+_INSTALL_HINT = (
+    "Os embeddings do Qdrant precisam do extra `qdrant` "
+    "(torch + sentence-transformers). Instale com: uv sync --extra qdrant"
+)
+
+
+def _dependencies() -> tuple[Any, type[SentenceTransformer]]:
+    """Importa as dependências pesadas só quando alguém usa o embedder."""
+    try:
+        import torch
+        from sentence_transformers import SentenceTransformer
+    except ImportError as exc:  # pragma: no cover - depende do ambiente
+        raise RuntimeError(_INSTALL_HINT) from exc
+    return torch, SentenceTransformer
+
 
 @lru_cache(maxsize=1)
 def _load_model(model_name: str = DEFAULT_MODEL) -> SentenceTransformer:
     """Carrega o modelo de embedding (com cache)."""
+    torch, sentence_transformers = _dependencies()
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    return SentenceTransformer(model_name, device=device)
+    return sentence_transformers(model_name, device=device)
 
 
 def get_embedder(model_name: str = DEFAULT_MODEL) -> SentenceTransformer:
@@ -40,7 +62,7 @@ def embed_texts(texts: list[str], model_name: str = DEFAULT_MODEL) -> np.ndarray
         convert_to_numpy=True,
         normalize_embeddings=True,  # cosine distance
     )
-    return embeddings.astype(np.float32)
+    return cast(np.ndarray, embeddings.astype(np.float32))
 
 
 def embed_sparse(texts: list[str], model_name: str = DEFAULT_MODEL) -> list[dict[str, Any]]:

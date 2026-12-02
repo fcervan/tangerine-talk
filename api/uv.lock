@@ -2646,11 +2646,15 @@ dependencies = [
     { name = "python-multipart" },
     { name = "qdrant-client" },
     { name = "redis" },
-    { name = "sentence-transformers" },
     { name = "soundfile" },
     { name = "sqlalchemy", extra = ["asyncio"] },
-    { name = "torch" },
     { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.optional-dependencies]
+qdrant = [
+    { name = "sentence-transformers" },
+    { name = "torch" },
 ]
 
 [package.dev-dependencies]
@@ -2659,11 +2663,7 @@ dev = [
     { name = "mypy" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
-    { name = "qdrant-client" },
-    { name = "redis" },
     { name = "ruff" },
-    { name = "sentence-transformers" },
-    { name = "torch" },
 ]
 
 [package.metadata]
@@ -2683,12 +2683,13 @@ requires-dist = [
     { name = "python-multipart", specifier = ">=0.0.34" },
     { name = "qdrant-client", specifier = ">=1.12,<2" },
     { name = "redis", specifier = ">=5.0,<6" },
-    { name = "sentence-transformers", specifier = ">=3.0,<4" },
+    { name = "sentence-transformers", marker = "extra == 'qdrant'", specifier = ">=3.0,<4" },
     { name = "soundfile", specifier = ">=0.13,<1" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0,<3" },
-    { name = "torch", specifier = ">=2.4,<3" },
+    { name = "torch", marker = "extra == 'qdrant'", specifier = ">=2.4,<3" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32,<1" },
 ]
+provides-extras = ["qdrant"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -2696,11 +2697,7 @@ dev = [
     { name = "mypy", specifier = ">=1.13,<2" },
     { name = "pytest", specifier = ">=8.3,<9" },
     { name = "pytest-asyncio", specifier = ">=0.24,<2" },
-    { name = "qdrant-client", specifier = ">=1.20.0" },
-    { name = "redis", specifier = ">=5.3.1" },
     { name = "ruff", specifier = ">=0.7,<1" },
-    { name = "sentence-transformers", specifier = ">=3.4.1" },
-    { name = "torch", specifier = ">=2.15.0" },
 ]
 
 [[package]]

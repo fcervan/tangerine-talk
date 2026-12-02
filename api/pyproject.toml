@@ -18,17 +18,27 @@ dependencies = [
   "pyjwt>=2.10,<3",
   "email-validator>=2.2,<3",
   "python-multipart>=0.0.34",
-  # Qdrant (vetorial) + Redis (cache/fila) + embeddings
+  # Qdrant (vetorial) + Redis (cache/fila)
   "qdrant-client>=1.12,<2",
   "redis>=5.0,<6",
-  "sentence-transformers>=3.0,<4",
-  "torch>=2.4,<3",
   # Motor de voz local (Kokoro): TTS sem chave, dentro do processo da API.
   "kokoro-onnx>=0.6.1,<1",
   "soundfile>=0.13,<1",
   # Importação de currículo do usuário (PDF e DOCX); texto/HTML usam stdlib.
   "pypdf>=5.0,<7",
   "python-docx>=1.1,<2",
+]
+
+[project.optional-dependencies]
+# Embeddings do Qdrant (Fase 11). Fica FORA do runtime de propósito: `torch`
+# arrasta ~5 GB (torch + CUDA + triton) e a API não usa embeddings — o módulo
+# `app/qdrant` ainda não entra no `main.py`. Sem este extra a imagem da API
+# fica com ~1,5 GB em vez de ~12 GB.
+#
+# Instale com: uv sync --extra qdrant
+qdrant = [
+  "sentence-transformers>=3.0,<4",
+  "torch>=2.4,<3",
 ]
 
 [dependency-groups]
@@ -38,10 +48,6 @@ dev = [
   "aiosqlite>=0.20,<1",
   "ruff>=0.7,<1",
   "mypy>=1.13,<2",
-  "qdrant-client>=1.20.0",
-  "redis>=5.3.1",
-  "sentence-transformers>=3.4.1",
-  "torch>=2.15.0",
 ]
 
 [tool.uv]
@@ -59,6 +65,12 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 python_version = "3.12"
 strict = true
 warn_unused_ignores = true
+
+# `torch` e `sentence-transformers` são extra opcional (`uv sync --extra
+# qdrant`): sem eles instalados, o mypy não acha os stubs.
+[[tool.mypy.overrides]]
+module = ["torch.*", "sentence_transformers.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
