@@ -164,6 +164,14 @@ As frases ficam sempre no **idioma estudado**. As glossas são resolvidas pelo
 disponível. Assim, a mesma lição atende interface em pt-BR ou en-US sem traduzir
 a frase avaliada.
 
+Cada exercício oficial é gravado com a **habilidade** (`skill`) derivada do tipo —
+`translation` (legado do seed) conta como Escrita — e com
+`payload.instruction_key` nos tipos cujo enunciado é montado no front
+(`flashcard`, `multiple_choice`, `translation`). O `prompt` do seed fica como
+texto literal em pt-BR; o player compõe a instrução no idioma ativo a partir da
+glosa do item e do nome do idioma-alvo. Re-rodar o seed atualiza `skill`/`payload`
+sem duplicar exercícios.
+
 | Rota | O que faz |
 |---|---|
 | `GET /curriculum/languages` | idiomas que têm conteúdo publicado |
@@ -189,7 +197,7 @@ interface traduzida no idioma ativo (pt-BR ou en-US):
 |---|---|---|
 | **Fala** | `read_aloud`, `repeat_after`, `answer_spoken` | grava → STT do provedor → nota palavra a palavra |
 | **Escuta** | `listen_choose`, `listen_type`, `dictation` | ouve o áudio → escolhe ou escreve o que ouviu |
-| **Escrita** | `sentence_tiles`, `order_words`, `fill_blank`, `translate_write` | monta a frase, completa a lacuna ou traduz |
+| **Escrita** | `sentence_tiles`, `order_words`, `fill_blank`, `translate_write`, `translation` | monta a frase, completa a lacuna ou traduz |
 | **Testes** | `multiple_choice`, `matching`, `flashcard`, `image_naming` | alternativa, pares, resposta curta ou imagem |
 
 Regras:
@@ -203,6 +211,12 @@ Regras:
   do navegador quando não há rota;
 - cada resposta confirmada vira uma linha em `user_exercise_attempts`, dá
   **2 XP** quando acerta e avança a missão diária da habilidade;
+- o enunciado de `flashcard`, `multiple_choice` e `translation` é montado no
+  idioma da interface (`lesson.whatIsTranslation`, `lesson.howDoYouSay`,
+  `lesson.translateTo`), usando a glosa do item; os demais tipos usam o `prompt`
+  pronto do conteúdo;
+- "mostrar a resposta" existe **só no flashcard** — nos outros tipos revelaria a
+  nota antes da tentativa;
 - a nota da lição (em `complete`) é a média das tentativas registradas.
 
 | Arquivo | Papel |
@@ -225,6 +239,10 @@ cd api && PYTHONPATH=. uv run python ../scripts/seed-player-teste.py
 # percorre a lição respondendo tudo e confere overflow em 390/1440
 E2E_LESSON_ID=<id> node scripts/validar-player.js
 E2E_LESSON_ID=<id> E2E_LOCALE=en-US E2E_WIDTHS=390 node scripts/validar-player.js
+
+# conteúdo oficial: confere o enunciado bilíngue e o "mostrar a resposta"
+node scripts/validar-seed-oficial.js
+E2E_LOCALE=en-US node scripts/validar-seed-oficial.js
 ```
 
 ### Geração de conteúdo personalizado
@@ -457,7 +475,7 @@ docker compose --profile web up -d --build   # http://localhost:3110
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (198 testes)
+cd api && uv run pytest -q            # backend (205 testes)
 cd api && uv run ruff check . && uv run mypy app
 ```
 

@@ -25,6 +25,12 @@ type Paths<T, Prefix extends string = ""> = T extends string
 
 export type TranslationKey = Paths<Dictionary>;
 
+/** Assinatura do `t()` — usada por quem monta textos (o player, por exemplo). */
+export type TranslateFn = (
+  key: TranslationKey,
+  params?: Record<string, string | number>,
+) => string;
+
 const LOCALE_RE = /^[a-zA-Z]{2,3}(?:-[a-zA-Z]{4,8})?(?:-[a-zA-Z]{2}|-[0-9]{3})?$/;
 
 export function isValidLocale(value: string): boolean {
@@ -60,6 +66,34 @@ export function resolveDictionaryLocale(locale: string): string {
   const base = baseLanguage(normalized);
   const sameBase = Object.keys(dictionaries).find((key) => baseLanguage(key) === base);
   return sameBase ?? DEFAULT_LOCALE;
+}
+
+/**
+ * Nome do idioma estudado no idioma da interface.
+ *
+ * O conteúdo oficial grava o código base (`es`) e o dicionário usa a forma
+ * completa (`es-ES`): a resolução tenta exato → mesma base → devolve o código.
+ */
+export function languageName(locale: string, code: string): string {
+  const dictionary = dictionaries[resolveDictionaryLocale(locale)] ?? ptBR;
+  const languages = dictionary.language as Record<string, string>;
+  const exact = languages[code];
+  if (exact) return exact;
+  const base = baseLanguage(code);
+  const match = Object.keys(languages).find((key) => baseLanguage(key) === base);
+  return match ? languages[match] : code;
+}
+
+/**
+ * Nome do idioma no meio de uma frase.
+ *
+ * Em pt-BR o nome de idioma é minúsculo no meio da frase ("em espanhol");
+ * em en-US ele continua maiúsculo ("in Spanish").
+ */
+export function languageNameInSentence(locale: string, code: string): string {
+  const name = languageName(locale, code);
+  if (resolveDictionaryLocale(locale) !== "pt-BR") return name;
+  return name.charAt(0).toLowerCase() + name.slice(1);
 }
 
 export function translate(

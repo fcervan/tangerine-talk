@@ -7,10 +7,11 @@ import {
   jsonBody,
   type AttemptResult,
   type CompleteResult,
+  type CurriculumExercise,
   type CurriculumLessonDetail,
   type TutorChatResult,
 } from "@/lib/api";
-import { skillOf, type ExerciseSkill } from "@/lib/lesson";
+import { instructionOf, skillOf, type ExerciseSkill } from "@/lib/lesson";
 import { useI18n } from "./LocaleProvider";
 import ListeningExercise from "./lesson/ListeningExercise";
 import SpeakingExercise from "./lesson/SpeakingExercise";
@@ -35,7 +36,7 @@ const SKILL_LABEL: Record<ExerciseSkill, "lesson.skillSpeaking" | "lesson.skillL
 };
 
 export default function LessonPlayer({ lessonId }: Props) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [lesson, setLesson] = useState<CurriculumLessonDetail | null>(null);
   const [index, setIndex] = useState(0);
   const [attempts, setAttempts] = useState<Record<string, Attempt>>({});
@@ -74,6 +75,19 @@ export default function LessonPlayer({ lessonId }: Props) {
   const skill = exercise ? skillOf(exercise) : null;
   const isImageExercise = exercise?.type === "image_naming";
   const checked = exercise ? Boolean(attempts[exercise.id]) : false;
+
+  /** Enunciado no idioma da interface (instrução composta ou `prompt` pronto). */
+  const promptOf = (item: CurriculumExercise) => {
+    if (item.type === "image_naming") return t("curriculum.imagePrompt");
+    const composed = instructionOf(
+      item,
+      lesson?.items ?? [],
+      lesson?.target_language ?? "",
+      locale,
+      t,
+    );
+    return composed ?? item.prompt;
+  };
 
   /* Imagem que falhou ao carregar (provedor fora do ar): o exercício segue,
      mas sem figura. */
@@ -127,9 +141,7 @@ export default function LessonPlayer({ lessonId }: Props) {
             },
             {
               role: "user",
-              content: `Exercício: ${
-                isImageExercise ? t("curriculum.imagePrompt") : exercise.prompt
-              }\nResposta esperada (não revele): ${exercise.answer}`,
+              content: `Exercício: ${promptOf(exercise)}\nResposta esperada (não revele): ${exercise.answer}`,
             },
           ],
         }),
@@ -225,7 +237,7 @@ export default function LessonPlayer({ lessonId }: Props) {
           )}
 
           <p className="mt-2 text-lg font-medium text-ink">
-            {isImageExercise ? t("curriculum.imagePrompt") : exercise.prompt}
+            {promptOf(exercise)}
           </p>
 
           {exercise.explanation && checked ? (

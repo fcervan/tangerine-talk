@@ -15,6 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import Deck, DeckItem, Exercise, Item, ItemTranslation, Lesson, Unit
 from ..models.base import uuid7
+from ..models.constants import EXERCISE_TYPE_TO_SKILL
+
+# Tipos com instrução localizada no front. O `prompt` do seed é literal em
+# pt-BR; quando o `payload` traz `instruction_key`, o front monta a
+# instrução no idioma ativo da interface.
+_LOCALIZED_INSTRUCTION_TYPES = frozenset({"flashcard", "multiple_choice", "translation"})
 
 
 class ItemSpec(TypedDict):
@@ -62,6 +68,19 @@ class DeckSpec(TypedDict):
     description: str
     level: str
     items: list[str]
+
+
+def _exercise_payload(exercise_spec: ExerciseSpec) -> dict[str, Any]:
+    """Payload do exercício oficial.
+
+    `instruction_key` diz ao front qual instrução montar no idioma da
+    interface — o `prompt` gravado aqui é literal em pt-BR. O `skill` não
+    entra no payload: é coluna própria, preenchida na gravação.
+    """
+    payload: dict[str, Any] = {}
+    if exercise_spec["type"] in _LOCALIZED_INSTRUCTION_TYPES:
+        payload["instruction_key"] = exercise_spec["type"]
+    return payload
 
 
 # =============================================================================
@@ -5134,6 +5153,11 @@ async def seed_content(
                             Exercise.order_index == exercise_spec["order"],
                         )
                     )
+                    # A habilidade vem do tipo: o seed oficial é a fonte da
+                    # verdade do `skill` (o gerador também grava, mas para o
+                    # conteúdo do próprio usuário).
+                    skill = EXERCISE_TYPE_TO_SKILL.get(exercise_spec["type"])
+                    payload = _exercise_payload(exercise_spec)
                     if existing is None:
                         session.add(
                             Exercise(
@@ -5141,9 +5165,11 @@ async def seed_content(
                                 lesson_id=lesson.id,
                                 item_id=exercise_item.id,
                                 type=exercise_spec["type"],
+                                skill=skill,
                                 prompt=exercise_spec["prompt"],
                                 answer=exercise_spec["answer"],
                                 options=exercise_spec["options"],
+                                payload=payload,
                                 image_prompt=exercise_spec.get("image_prompt"),
                                 image_static=exercise_spec.get("image_static"),
                                 order_index=exercise_spec["order"],
@@ -5153,9 +5179,11 @@ async def seed_content(
                     else:
                         existing.item_id = exercise_item.id
                         existing.type = exercise_spec["type"]
+                        existing.skill = skill
                         existing.prompt = exercise_spec["prompt"]
                         existing.answer = exercise_spec["answer"]
                         existing.options = exercise_spec["options"]
+                        existing.payload = payload
                         existing.image_prompt = exercise_spec.get("image_prompt")
                         existing.image_static = exercise_spec.get("image_static")
 

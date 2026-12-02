@@ -30,6 +30,9 @@ class ExerciseOut(BaseModel):
     type: str
     # Habilidade e material específico do player (áudio, tiles, pares etc.).
     skill: str | None = None
+    # Item de vocabulário do exercício (quando houver). O front cruza com
+    # `items` da lição para pegar a glosa no idioma da interface.
+    item_id: uuid.UUID | None = None
     prompt: str
     answer: str
     options: list[str] | None = None

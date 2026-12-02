@@ -1,6 +1,7 @@
 /** Helpers do player de lição: ler o `payload` do exercício por habilidade. */
 
-import type { CurriculumExercise } from "./api";
+import type { CurriculumExercise, CurriculumItem } from "./api";
+import { baseLanguage, languageNameInSentence, type TranslateFn } from "./i18n";
 
 export type ExerciseSkill = "speaking" | "listening" | "writing" | "testing";
 
@@ -28,8 +29,12 @@ const SKILL_BY_TYPE: Record<string, ExerciseSkill> = {
   quiz: "testing",
   matching: "testing",
   image_naming: "testing",
-  translation: "testing",
+  // `translation` é legado do seed: o aluno escreve a tradução (não é teste).
+  translation: "writing",
 };
+
+/** Tipos cujo enunciado é montado no front, no idioma da interface. */
+const INSTRUCTION_TYPES = new Set(["flashcard", "multiple_choice", "translation"]);
 
 export interface MatchingPair {
   left: string;
@@ -109,6 +114,47 @@ export function normalizedAnswer(exercise: CurriculumExercise): string | null {
 /** O áudio a ser tocado no exercício de escuta. */
 export function audioTextOf(exercise: CurriculumExercise): string {
   return exercise.audio_text?.trim() || exercise.answer;
+}
+
+/** Glosa do item do exercício no idioma da interface (quando houver). */
+export function glossFor(
+  exercise: CurriculumExercise,
+  items: CurriculumItem[],
+): string | null {
+  if (!exercise.item_id) return null;
+  const item = items.find((entry) => entry.id === exercise.item_id);
+  const gloss = item?.gloss?.trim();
+  return gloss || null;
+}
+
+/**
+ * Enunciado do exercício no idioma da interface.
+ *
+ * `flashcard`, `multiple_choice` e `translation` têm a instrução montada aqui
+ * (a mesma em qualquer idioma-alvo). Os demais tipos trazem o enunciado
+ * pronto — o `null` manda o player usar o `prompt` do exercício.
+ */
+export function instructionOf(
+  exercise: CurriculumExercise,
+  items: CurriculumItem[],
+  targetLanguage: string,
+  locale: string,
+  t: TranslateFn,
+): string | null {
+  const key = stringField(payloadOf(exercise), "instruction_key") ?? exercise.type;
+  if (!INSTRUCTION_TYPES.has(key)) return null;
+
+  const monolingual = baseLanguage(locale) === baseLanguage(targetLanguage);
+  const language = languageNameInSentence(locale, targetLanguage);
+  const term = glossFor(exercise, items) ?? exercise.prompt;
+
+  if (key === "flashcard" || (key === "multiple_choice" && monolingual)) {
+    return t("lesson.whatIsTranslation", { term: exercise.prompt });
+  }
+  if (key === "multiple_choice") {
+    return t("lesson.howDoYouSay", { term, language });
+  }
+  return t("lesson.translateTo", { term, language });
 }
 
 /** Embaralha sem repetir (Fisher–Yates). */

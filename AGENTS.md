@@ -25,8 +25,10 @@ worker contínuo e testes ainda pendentes** (Fase 11); **rota por papel**
 sem chave, modelo em volume); **geração de programas** com worker em background,
 reparo determinístico do conteúdo gerado e painel de progresso; **player por
 habilidade** (fala, escuta, escrita, testes) com pontuação determinística
-(sem LLM), progresso por tentativa e missões por habilidade.
-198 testes passam (incluindo isolamento entre usuários).
+(sem LLM), progresso por tentativa e missões por habilidade; **enunciado do
+player bilíngue** (instrução montada no front a partir da glosa, `translation`
+como Escrita e "mostrar a resposta" só no flashcard).
+205 testes passam (incluindo isolamento entre usuários).
 **Próximas fases:** conteúdo expandido (mais idiomas/níveis — falta seed de
 pt-BR e it-IT —, decks próprios), performance e qualidade. Ver seção 10.
 
@@ -65,7 +67,7 @@ npx tsc --noEmit                              # front
 
 cd api
 uv sync                                        # instala o backend
-uv run pytest -q                               # 198 testes
+uv run pytest -q                               # 205 testes
 uv run ruff check . && uv run mypy app
 uv run alembic upgrade head                    # aplica migrações no MySQL
 uv run python -m app.cli create-owner --help   # bootstrap do owner
@@ -172,7 +174,8 @@ api/
   tests/                # SQLite em memória + httpx assíncrono
   scripts/              # e2e_imagem.py (fluxo HTTP do papel `image`)
 scripts/                # validação no browser (papéis, exercício de imagem, overflow,
-                         # player por habilidade) + limpeza do Docker + seed de teste
+                         # player por habilidade, seed oficial bilíngue) + limpeza
+                         # do Docker + seed de teste
 docker-compose.yml      # mysql :3310, api :8010, web (profile) :3110
 models/kokoro/          # modelo do motor de voz local (fora do Git)
 next.config.mjs         # rewrite /api/* → FastAPI
@@ -302,6 +305,9 @@ A home **nunca** cita o motor — só os idiomas.
 12. **Disco do Docker:** cada `docker compose build api` deixa a imagem anterior sem tag (12 GB enquanto a API carregava torch/CUDA) e a BuildKit guarda as camadas no cache de build. Rode `./scripts/limpar-docker.sh` depois dos builds. A imagem tem 466 MB porque o `Dockerfile` cria o usuário **antes** dos `COPY` (nunca troque por `chown -R /app`, que duplica o venv numa camada) e porque `torch`/`sentence-transformers` são extra opcional (`uv sync --extra qdrant`), não dependência de runtime.
 13. **Idioma da interface:** o cookie de sessão (`tt_access`) é `httpOnly`, então o cliente **não** consegue detectá-lo em `document.cookie`. Para saber se há sessão, o servidor passa `hasSession` ao `LocaleProvider` — sem isso, o `localStorage` antigo sobrescrevia o idioma do servidor no primeiro render.
 14. **Player por habilidade:** a comparação de respostas é determinística (`api/app/tutor/scoring.py`), sem LLM. Não troque por chamada de modelo: quebraria o offline e custaria uma chamada por exercício. O `skill` do exercício manda: se o `payload` não trouxer `skill`, `lib/lesson.ts` deduz pelo `type`.
+15. **Gerador ≠ player:** `SKILL_EXERCISE_TYPES` (em `api/app/models/constants.py`) é o contrato do **gerador** (quais tipos o LLM pode emitir); `EXERCISE_TYPE_TO_SKILL` é o mapa canônico **tipo → habilidade do player**, com os legados do seed. Os dois não são a mesma lista: `translation` é legado do seed e conta como **Escrita**, mas o gerador usa `translate_write`. Mexer em um sem revisar o outro quebra a validação da lição gerada (`ExerciseDraft`).
+16. **Enunciado do player:** `payload.instruction_key` marca os tipos cujo texto é montado no front (`flashcard`, `multiple_choice`, `translation`) — o `prompt` gravado no seed é literal em pt-BR e serve de fallback. O front cruza `item_id` (devolvido pela API) com `items[].gloss` e o nome do idioma-alvo (`language.*`) para compor a instrução no idioma da interface. Conteúdo gerado (sem `instruction_key`) mantém o `prompt` intacto. "Mostrar a resposta" só existe no `flashcard`.
+17. **Seed oficial e legado:** o seed é aditivo e nunca apaga. Re-rodar `seed-content` atualiza `skill`/`payload`/tipos dos exercícios casados por ordem, mas unidades/lições de versões antigas continuam no banco (hoje: `es/saudacoes→apresentacoes` e `es/numeros`, 5 exercícios). O fallback por tipo cobre esses exercícios; não os apague sem confirmar que ninguém tem progresso.
 
 ---
 

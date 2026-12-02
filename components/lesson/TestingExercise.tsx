@@ -27,6 +27,8 @@ export default function TestingExercise({
   const pairs = useMemo(() => pairsOf(exercise), [exercise]);
   const isMatching = exercise.type === "matching" && pairs.length >= 2;
   const hasOptions = !isMatching && Boolean(exercise.options && exercise.options.length > 0);
+  // Só o flashcard revela a resposta: nos outros tipos isso entregaria a nota.
+  const canReveal = exercise.type === "flashcard";
 
   /* ---------------------------------------------------------------- matching */
   const lefts = useMemo(() => shuffle(pairs.map((pair) => pair.left)), [pairs]);
@@ -185,7 +187,7 @@ export default function TestingExercise({
             placeholder={t("lesson.typeYourAnswer")}
             disabled={checked || revealed}
           />
-          {!revealed ? (
+          {canReveal && !revealed ? (
             <button
               type="button"
               onClick={() => setRevealed(true)}
@@ -194,7 +196,7 @@ export default function TestingExercise({
               {t("lesson.showAnswer")}
             </button>
           ) : null}
-          {revealed ? (
+          {canReveal && revealed ? (
             <p className="mt-3 rounded-xl bg-mist px-4 py-3 text-sm text-body">
               <span className="font-semibold uppercase tracking-wide text-tangerine-dark">
                 {t("lesson.answer")}

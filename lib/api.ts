@@ -213,6 +213,8 @@ export interface CurriculumExercise {
   id: string;
   type: string;
   skill?: string | null;
+  /** Item de vocabulário do exercício (quando houver). */
+  item_id?: string | null;
   prompt: string;
   answer: string;
   options: string[] | null;

@@ -34,6 +34,7 @@ from ..models import (
     UserLessonProgress,
 )
 from ..models.base import utcnow
+from ..models.constants import EXERCISE_TYPE_TO_SKILL
 from ..providers.client import image_with_fallback, resolve_chain
 from .schemas import (
     AttemptIn,
@@ -172,6 +173,7 @@ def _exercise_out(
         id=exercise.id,
         type=exercise.type,
         skill=exercise.skill,
+        item_id=exercise.item_id,
         prompt=prompt,
         answer=answer,
         options=exercise.options,
@@ -575,7 +577,9 @@ async def record_exercise_attempt(
     ):
         raise HTTPException(status_code=404, detail="Exercício não encontrado.")
 
-    skill = payload.skill or exercise.skill
+    # A habilidade vem do exercício (gravada no seed ou pelo gerador). Se o
+    # conteúdo antigo ainda não tem `skill`, o tipo decide.
+    skill = payload.skill or exercise.skill or EXERCISE_TYPE_TO_SKILL.get(exercise.type)
     attempt = UserExerciseAttempt(
         user_id=user.id,
         lesson_id=lesson.id,
