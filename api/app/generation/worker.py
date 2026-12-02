@@ -23,6 +23,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import random
 import re
 import uuid
 from collections.abc import Awaitable, Callable
@@ -58,6 +59,7 @@ from .blueprints import (
 )
 from .curriculum import program_totals
 from .prompts import lesson_generation_prompt
+from .repair import repair_lesson_draft
 from .schemas import CurriculumOutline, ExerciseDraft, LessonBatch, LessonDraft
 from .validator import normalize_text, validate_lesson_draft
 
@@ -71,11 +73,25 @@ LESSON_ATTEMPTS = 2
 
 # Trechos do currículo enviados por lição: o material inteiro se for pequeno,
 # ou uma janela ao redor da seção citada pelo outline.
-CURRICULUM_WINDOW = 6_000
+CURRICULUM_WINDOW = 4_000
+
+# Erros que valem uma nova tentativa: a rede falhou, a cota estourou ou o
+# provedor caiu. Chave inválida e erro de requisição (400/404) não valem:
+# só o usuário resolve.
+_RETRYABLE_STATUSES = frozenset({"network", "quota"})
 
 
 class GenerationError(Exception):
-    """Falha definitiva de um job, com mensagem pronta para a UI."""
+    """Falha definitiva de um job, com mensagem pronta para a UI.
+
+    `kind` separa o que é problema do provedor (a chave, a cota, a rede — o
+    job não adianta) do que é problema de conteúdo (a lição é refeita ou
+    pulada, o resto do programa continua).
+    """
+
+    def __init__(self, message: str, *, kind: str = "content") -> None:
+        super().__init__(message)
+        self.kind = kind
 
 
 @dataclass(frozen=True)
@@ -309,11 +325,86 @@ def _fill_curriculum_refs(draft: LessonDraft, fallback: str | None) -> None:
         exercise.source_ref = exercise.source_ref or fallback
 
 
+def _is_retryable(result: ChatResult) -> bool:
+    """O erro vale uma nova tentativa?"""
+    if result.ok:
+        return False
+    if result.status in _RETRYABLE_STATUSES:
+        return True
+    return result.status == "provider_error" and (result.status_code or 0) >= 500
+
+
+def _retry_delay(attempt: int, retry_after: float | None) -> float:
+    """Espera antes de repetir: usa a sugestão do provedor ou backoff."""
+    limit = float(settings.generation_retry_max_seconds)
+    if retry_after is not None:
+        return min(max(retry_after, 0.25), limit)
+    base = max(0.1, float(settings.generation_retry_base_seconds)) * (2**attempt)
+    jittered: float = base * random.uniform(0.8, 1.2)
+    return min(jittered, limit)
+
+
+async def _chat_with_retries(
+    session: AsyncSession,
+    job: GenerationJob,
+    messages: list[dict[str, str]],
+    chat: ChatFn,
+    *,
+    max_tokens: int,
+) -> ChatResult:
+    """Chama o provedor repetindo erro transitório (429, timeout, 5xx).
+
+    O free tier do Groq estourou a cota de tokens por minuto com frequência;
+    sem esta espera o programa inteiro morria na terceira lição.
+    """
+    attempts = max(1, settings.generation_request_retries)
+    result: ChatResult | None = None
+    for attempt in range(attempts):
+        result, _tried = await chat(
+            session,
+            job.user_id,
+            "text",
+            messages,
+            temperature=0.5,
+            max_tokens=max_tokens,
+            timeout=settings.generation_timeout_seconds,
+        )
+        if result.ok or not _is_retryable(result) or attempt + 1 >= attempts:
+            return result
+        delay = _retry_delay(attempt, result.retry_after)
+        logger.warning(
+            "Provedor %s respondeu %s (%s). Nova tentativa em %.1fs (%d/%d).",
+            result.provider or "?",
+            result.status,
+            result.message,
+            delay,
+            attempt + 1,
+            attempts,
+        )
+        await asyncio.sleep(delay)
+    assert result is not None
+    return result
+
+
+def _provider_detail(result: ChatResult) -> str:
+    """Descrição curta do provedor para a mensagem de erro."""
+    if result.provider and result.model:
+        return f"{result.provider} ({result.model})"
+    return result.provider or ""
+
+
+def _failure_summary(failed: list[str], cause: str | None = None) -> str:
+    names = ", ".join(failed[:5])
+    summary = f"{len(failed)} lição(ões) não puderam ser geradas: {names}."
+    if cause:
+        summary += f" Último erro: {cause}"
+    return summary
+
+
 async def _generate_draft(
     session: AsyncSession,
     job: GenerationJob,
     program: LearningProgram,
-    user: User,
     blueprint: LevelBlueprint,
     lesson: PlannedLesson,
     document: CurriculumDocument | None,
@@ -330,34 +421,51 @@ async def _generate_draft(
     )
     messages = prompt.as_messages()
     last_errors: list[str] = []
+    budget = settings.generation_lesson_max_tokens or 6000
 
     for _attempt in range(settings.generation_lesson_attempts or LESSON_ATTEMPTS):
-        result, _ = await chat(
+        result = await _chat_with_retries(
             session,
-            job.user_id,
-            "text",
+            job,
             messages,
-            temperature=0.5,
-            max_tokens=4000,
+            chat,
+            max_tokens=budget,
         )
         if not result.ok:
-            raise GenerationError(result.message or _label(ui_language, "no_provider"))
-
-        try:
-            draft = parse_lesson(result.content)
-        except (ValueError, json.JSONDecodeError) as exc:
-            last_errors = [f"JSON inválido: {exc}"]
-        else:
-            if program.mode == "curriculum":
-                _fill_curriculum_refs(draft, lesson.source_ref)
-            report = validate_lesson_draft(
-                draft,
-                blueprint,
-                require_curriculum_refs=program.mode == "curriculum",
+            detail = _provider_detail(result)
+            prefix = f"{detail}: " if detail else ""
+            raise GenerationError(
+                f"Não foi possível gerar a lição {lesson.title!r}. "
+                f"{prefix}{result.message or _label(ui_language, 'no_provider')}",
+                kind="provider",
             )
-            if report.approved:
-                return draft
-            last_errors = list(report.errors)
+
+        if result.finish_reason == "length":
+            # O modelo cortou a resposta no meio do JSON: aumenta o orçamento
+            # e pede a lição de novo.
+            last_errors = ["A resposta foi truncada pelo provedor."]
+            budget = min(budget * 2, 16_000)
+        else:
+            try:
+                draft = parse_lesson(result.content)
+            except (ValueError, json.JSONDecodeError) as exc:
+                last_errors = [f"JSON inválido: {exc}"]
+            else:
+                # Correções mecânicas antes do validador: blocos, áudio,
+                # transcrição normalizada e alternativas.
+                fixes = repair_lesson_draft(draft)
+                if fixes:
+                    logger.info("Reparo automático na lição %s: %s", lesson.slug, "; ".join(fixes))
+                if program.mode == "curriculum":
+                    _fill_curriculum_refs(draft, lesson.source_ref)
+                report = validate_lesson_draft(
+                    draft,
+                    blueprint,
+                    require_curriculum_refs=program.mode == "curriculum",
+                )
+                if report.approved:
+                    return draft
+                last_errors = list(report.errors)
 
         # Segunda tentativa: devolve a resposta e os erros, pedindo correção.
         messages = [
@@ -578,7 +686,7 @@ async def _finish(
     job.heartbeat_at = now
     program.status = status
     program.error = error
-    if status in {"ready", "failed", "cancelled"}:
+    if status in {"ready", "partial", "failed", "cancelled"}:
         program.finished_at = now
     await session.commit()
 
@@ -638,6 +746,13 @@ async def execute_job(
 
         total = program.total_lessons or 1
         done = sum(1 for plan in planned for lesson in plan.lessons if lesson.slug in done_slugs)
+        failed_lessons: list[str] = []
+        consecutive_provider_failures = 0
+        content_failures = 0
+        max_provider_failures = max(1, settings.generation_max_consecutive_failures)
+        # Se mais da metade das lições é reprovada, o modelo não está
+        # seguindo o contrato: adianta mais insistir.
+        max_content_failures = max(3, total // 2)
         for unit_plan in planned:
             unit = units[unit_plan.slug]
             for lesson_index, lesson_plan in enumerate(unit_plan.lessons):
@@ -669,17 +784,37 @@ async def execute_job(
                         title=lesson_plan.title,
                     ),
                 )
-                draft = await _generate_draft(
-                    session,
-                    job,
-                    program,
-                    user,
-                    blueprint,
-                    lesson_plan,
-                    document,
-                    chat,
-                    ui_language,
-                )
+                try:
+                    draft = await _generate_draft(
+                        session,
+                        job,
+                        program,
+                        blueprint,
+                        lesson_plan,
+                        document,
+                        chat,
+                        ui_language,
+                    )
+                except GenerationError as exc:
+                    # Uma lição problemática não pode derrubar as outras 19:
+                    # o programa termina parcial e o retry gera só o que falta.
+                    failed_lessons.append(lesson_plan.title)
+                    logger.warning("Lição %s falhou: %s", lesson_plan.slug, exc)
+                    if exc.kind == "provider":
+                        consecutive_provider_failures += 1
+                        if consecutive_provider_failures >= max_provider_failures:
+                            raise GenerationError(
+                                _failure_summary(failed_lessons, str(exc)), kind="provider"
+                            ) from exc
+                    else:
+                        content_failures += 1
+                        if content_failures > max_content_failures:
+                            raise GenerationError(
+                                _failure_summary(failed_lessons, str(exc)), kind="content"
+                            ) from exc
+                    continue
+
+                consecutive_provider_failures = 0
                 await _persist_lesson(
                     session,
                     program=program,
@@ -697,6 +832,9 @@ async def execute_job(
                 await session.commit()
 
         ready = program.generated_lessons >= program.total_lessons
+        if failed_lessons and program.generated_lessons == 0:
+            # Nada saiu: é falha do provedor (ou da chave), não do conteúdo.
+            raise GenerationError(_failure_summary(failed_lessons))
         final: Literal["ready", "partial"] = "ready" if ready else "partial"
         await _finish(
             session,
@@ -705,6 +843,7 @@ async def execute_job(
             user,
             status=final,
             label=_label(ui_language, "done" if ready else "partial"),
+            error=None if ready else _failure_summary(failed_lessons),
         )
         return final
 
@@ -741,10 +880,17 @@ async def execute_job(
         return "failed"
 
 
-async def requeue_stale_jobs(session: AsyncSession) -> int:
+async def requeue_stale_jobs(
+    session: AsyncSession, *, older_than: timedelta | None = None
+) -> int:
     """Devolve à fila jobs órfãos (processo caiu no meio da geração)."""
 
-    cutoff = utcnow() - timedelta(minutes=settings.generation_stale_minutes)
+    window = (
+        older_than
+        if older_than is not None
+        else timedelta(minutes=settings.generation_stale_minutes)
+    )
+    cutoff = utcnow() - window
     jobs = list(
         await session.scalars(
             select(GenerationJob).where(
@@ -785,6 +931,22 @@ async def worker_loop(stop: asyncio.Event) -> None:
 
     poll = max(1.0, settings.generation_worker_poll_seconds)
     logger.info("Worker de geração iniciado (poll %.1fs).", poll)
+    # No arranque, jobs que estavam em andamento pertencem a um processo
+    # anterior: voltam para a fila em vez de esperar o tempo de expiração.
+    try:
+        factory = get_session_factory()
+        async with factory() as session:
+            requeued = await requeue_stale_jobs(
+                session,
+                older_than=timedelta(seconds=settings.generation_startup_grace_seconds),
+            )
+            if requeued:
+                logger.info("%d job(s) órfão(s) voltaram para a fila.", requeued)
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001 - o laço não pode morrer
+        logger.exception("Erro ao requeuear jobs órfãos")
+
     while not stop.is_set():
         processed: str | None = None
         try:

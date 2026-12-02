@@ -223,7 +223,7 @@ const ptBR = {
     curriculumLink: "Minha trilha",
     generationTitle: "Geração do seu programa",
     generationHelp:
-      "Os exercícios são criados em segundo plano. Você pode continuar navegando enquanto isso.",
+      "Os exercícios são criados em segundo plano e podem levar alguns minutos. Você pode continuar navegando enquanto isso.",
     generationQueued: "Na fila",
     generationPlanning: "Montando o plano…",
     generationGenerating: "Gerando as lições…",
@@ -237,6 +237,8 @@ const ptBR = {
     generationRetry: "Tentar de novo",
     generationCancel: "Cancelar geração",
     generationOpen: "Ver trilha",
+    generationFixProvider: "Reconfigurar chave",
+    generationActionFailed: "Não foi possível falar com o servidor. Tente de novo.",
   },
   curriculum: {
     title: "Sua trilha",

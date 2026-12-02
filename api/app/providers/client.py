@@ -7,8 +7,12 @@ resposta, log ou mensagem de erro. Erros são resumidos em códigos estáveis.
 from __future__ import annotations
 
 import base64
+import contextlib
+import re
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from time import perf_counter
 from typing import Any
 
@@ -85,6 +89,12 @@ class ChatResult:
     model: str | None
     latency_ms: int | None
     message: str
+    # Segundos sugeridos pelo provedor antes de repetir a requisição (429).
+    retry_after: float | None = None
+    # Código HTTP da resposta, quando houve uma.
+    status_code: int | None = None
+    # Motivo de fim da geração (`stop`, `length`, ...).
+    finish_reason: str | None = None
 
 
 _ERRORS: dict[int, tuple[TestStatus, str]] = {
@@ -102,6 +112,87 @@ def _describe(status_code: int) -> tuple[TestStatus, str]:
     if status_code >= 500:
         return "provider_error", "Provedor temporariamente indisponível."
     return "provider_error", f"Falha HTTP {status_code}."
+
+
+# Modelos que contam os tokens de raciocínio no orçamento e aceitam o campo
+# `max_completion_tokens` no lugar de `max_tokens`.
+_REASONING_MODELS: dict[str, tuple[str, ...]] = {
+    "groq": ("gpt-oss", "qwen3"),
+    "openai": ("o1", "o3", "o4"),
+}
+
+
+def _is_reasoning_model(provider: str, model: str) -> bool:
+    """O modelo é de raciocínio? (gpt-oss, qwen3, o1/o3/o4)"""
+    markers = _REASONING_MODELS.get(provider, ())
+    name = (model or "").lower()
+    return any(marker in name for marker in markers)
+
+
+def build_chat_body(
+    provider: str,
+    model: str,
+    messages: list[dict[str, str]],
+    *,
+    temperature: float,
+    max_tokens: int,
+) -> dict[str, Any]:
+    """Corpo da requisição de chat no formato OpenAI-compatible.
+
+    Modelos de raciocínio recebem `max_completion_tokens` (o limite conta os
+    tokens de raciocínio) e `reasoning_effort` baixo — o conteúdo é estruturado
+    e o raciocínio longo só consome orçamento e latência.
+    """
+    body: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "temperature": temperature,
+        "stream": False,
+    }
+    if _is_reasoning_model(provider, model):
+        body["max_completion_tokens"] = max_tokens
+        body["reasoning_effort"] = "low"
+    else:
+        body["max_tokens"] = max_tokens
+    return body
+
+
+def _retry_after_seconds(
+    header: str | None, message: str | None = None
+) -> float | None:
+    """Segundos que o provedor sugere antes de repetir a requisição."""
+    if header:
+        try:
+            return max(0.0, float(header))
+        except ValueError:
+            with contextlib.suppress(TypeError, ValueError):
+                when = parsedate_to_datetime(header)
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=UTC)
+                delta = (when - datetime.now(UTC)).total_seconds()
+                return max(0.0, delta)
+    if message:
+        match = re.search(r"try again in ([\d.]+)\s*(ms|s)?", message, re.IGNORECASE)
+        if match:
+            value = float(match.group(1))
+            unit = (match.group(2) or "s").lower()
+            return value / 1000 if unit == "ms" else value
+    return None
+
+
+def _retry_after_from_response(response: httpx.Response) -> float | None:
+    """Lê o `Retry-After` do header ou da mensagem de erro do provedor."""
+    header = response.headers.get("retry-after")
+    if header:
+        return _retry_after_seconds(header)
+    if response.status_code == 429:
+        with contextlib.suppress(ValueError):
+            body = response.json()
+            error = body.get("error") if isinstance(body, dict) else None
+            message = error.get("message") if isinstance(error, dict) else None
+            if isinstance(message, str):
+                return _retry_after_seconds(None, message)
+    return None
 
 
 TEST_TTS_TEXT = "Olá! Este é um teste de voz."
@@ -164,12 +255,16 @@ async def test_connection(row: ProviderCredential) -> TestResult:
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
-    body: dict[str, Any] = {
-        "model": row.model,
-        "messages": [{"role": "user", "content": "ping"}],
-        "max_tokens": 1,
-        "stream": False,
-    }
+    # Modelos de raciocínio precisam de um orçamento mínimo: 1 token não sobra
+    # nem para o raciocínio, e a resposta volta truncada.
+    budget = 16 if _is_reasoning_model(row.provider, row.model) else 1
+    body = build_chat_body(
+        row.provider,
+        row.model,
+        [{"role": "user", "content": "ping"}],
+        temperature=0.0,
+        max_tokens=budget,
+    )
     url = f"{(row.base_url or '').rstrip('/')}/chat/completions"
 
     started = perf_counter()
@@ -365,8 +460,13 @@ async def chat_completion(
     *,
     temperature: float = 0.4,
     max_tokens: int = 400,
+    timeout: float | None = None,
 ) -> ChatResult:
-    """Chamada de chat usando a rota indicada. Não tenta fallback."""
+    """Chamada de chat usando a rota indicada. Não tenta fallback.
+
+    `timeout` permite separar o limite do chat curto (tutor) do da geração de
+    lições, que leva dezenas de segundos.
+    """
     row = target.credential
     model = target.model
     spec = get_spec(row.provider if row is not None else target.provider)
@@ -398,22 +498,24 @@ async def chat_completion(
             messages,
             temperature=temperature,
             max_tokens=max_tokens,
+            timeout=timeout,
         )
 
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
-    body: dict[str, Any] = {
-        "model": model,
-        "messages": messages,
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-        "stream": False,
-    }
+    body = build_chat_body(
+        row.provider,
+        model,
+        messages,
+        temperature=temperature,
+        max_tokens=max_tokens,
+    )
     url = f"{(row.base_url or '').rstrip('/')}/chat/completions"
     started = perf_counter()
+    limit = timeout if timeout is not None else settings.chat_timeout_seconds
     try:
-        async with httpx.AsyncClient(timeout=settings.provider_timeout_seconds) as http:
+        async with httpx.AsyncClient(timeout=limit) as http:
             response = await http.post(url, headers=headers, json=body)
     except httpx.TimeoutException:
         return ChatResult(
@@ -423,7 +525,7 @@ async def chat_completion(
             row.provider,
             model,
             None,
-            "Tempo limite ao contatar o provedor.",
+            f"Tempo limite ({limit:g}s) ao contatar o provedor.",
         )
     except httpx.RequestError:
         return ChatResult(
@@ -439,12 +541,24 @@ async def chat_completion(
     latency = int((perf_counter() - started) * 1000)
     if not (200 <= response.status_code < 300):
         status, message = _describe(response.status_code)
-        return ChatResult(False, status, "", row.provider, model, latency, message)
+        return ChatResult(
+            False,
+            status,
+            "",
+            row.provider,
+            model,
+            latency,
+            message,
+            _retry_after_from_response(response),
+            response.status_code,
+        )
 
     try:
         data = response.json()
-        content = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
+        choice = (data.get("choices") or [{}])[0]
+        content = (choice.get("message", {}) or {}).get("content", "")
         content = (content or "").strip()
+        finish_reason = choice.get("finish_reason")
     except (ValueError, AttributeError, IndexError):
         return ChatResult(
             False,
@@ -454,6 +568,8 @@ async def chat_completion(
             model,
             latency,
             "Resposta inválida do provedor.",
+            None,
+            response.status_code,
         )
     if not content:
         return ChatResult(
@@ -464,8 +580,22 @@ async def chat_completion(
             model,
             latency,
             "Resposta vazia do provedor.",
+            None,
+            response.status_code,
+            finish_reason,
         )
-    return ChatResult(True, "ok", content, row.provider, model, latency, "OK")
+    return ChatResult(
+        True,
+        "ok",
+        content,
+        row.provider,
+        model,
+        latency,
+        "OK",
+        None,
+        response.status_code,
+        finish_reason,
+    )
 
 
 async def _anthropic_chat_completion(
@@ -476,6 +606,7 @@ async def _anthropic_chat_completion(
     *,
     temperature: float,
     max_tokens: int,
+    timeout: float | None = None,
 ) -> ChatResult:
     """Adaptador do formato Anthropic (`/v1/messages`).
 
@@ -508,13 +639,14 @@ async def _anthropic_chat_completion(
     }
 
     started = perf_counter()
+    limit = timeout if timeout is not None else settings.chat_timeout_seconds
     try:
-        async with httpx.AsyncClient(timeout=settings.provider_timeout_seconds) as http:
+        async with httpx.AsyncClient(timeout=limit) as http:
             response = await http.post(url, headers=headers, json=body)
     except httpx.TimeoutException:
         return ChatResult(
             False, "network", "", row.provider, model, None,
-            "Tempo limite ao contatar o provedor.",
+            f"Tempo limite ({limit:g}s) ao contatar o provedor.",
         )
     except httpx.RequestError:
         return ChatResult(
@@ -525,7 +657,17 @@ async def _anthropic_chat_completion(
     latency = int((perf_counter() - started) * 1000)
     if not (200 <= response.status_code < 300):
         status, message = _describe(response.status_code)
-        return ChatResult(False, status, "", row.provider, model, latency, message)
+        return ChatResult(
+            False,
+            status,
+            "",
+            row.provider,
+            model,
+            latency,
+            message,
+            _retry_after_from_response(response),
+            response.status_code,
+        )
 
     try:
         data = response.json()
@@ -556,6 +698,7 @@ async def chat_with_fallback(
     *,
     temperature: float = 0.4,
     max_tokens: int = 400,
+    timeout: float | None = None,
 ) -> tuple[ChatResult, list[str]]:
     """Tenta a cadeia do usuário; devolve o resultado e a lista de provedores tentados."""
     chain = await resolve_chain(session, user_id, task)
@@ -575,7 +718,11 @@ async def chat_with_fallback(
     for target in chain:
         tried.append(target.provider)
         result = await chat_completion(
-            target, messages, temperature=temperature, max_tokens=max_tokens
+            target,
+            messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout=timeout,
         )
         if result.ok:
             if target.credential is not None:

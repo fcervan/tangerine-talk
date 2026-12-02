@@ -19,8 +19,10 @@ Skill = Literal["speaking", "listening", "writing", "testing"]
 class ItemDraft(BaseModel):
     """Vocabulário ou expressão que a lição apresenta."""
 
-    front_text: str = Field(min_length=1, max_length=255)
-    gloss: str = Field(min_length=1, max_length=255)
+    # O reparo (`repair.py`) remove o que vier vazio; aqui aceitamos para o
+    # erro mecânico não derrubar a lição inteira.
+    front_text: str = Field(default="", max_length=255)
+    gloss: str = Field(default="", max_length=255)
     example: str | None = Field(default=None, max_length=500)
     source_ref: str | None = Field(default=None, max_length=255)
 
@@ -28,8 +30,8 @@ class ItemDraft(BaseModel):
 class ExerciseDraft(BaseModel):
     skill: Skill
     type: str = Field(min_length=1, max_length=24)
-    prompt: str = Field(min_length=1, max_length=500)
-    answer: str = Field(min_length=1, max_length=500)
+    prompt: str = Field(default="", max_length=500)
+    answer: str = Field(default="", max_length=500)
     options: list[str] | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
     audio_text: str | None = Field(default=None, max_length=500)

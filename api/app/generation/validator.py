@@ -165,9 +165,11 @@ def _check_exercise(
 
     errors.extend(f"{label}: {message}" for message in _check_payload(exercise))
 
+    # O limite de palavras vale para o que o aluno **digita**. No `matching` o
+    # aluno liga pares, não escreve a resposta: a chave pode ter vários pares.
     max_words = MAX_ANSWER_WORDS.get(blueprint.level, 20)
     word_count = len(exercise.answer.split())
-    if word_count > max_words:
+    if exercise.type != "matching" and word_count > max_words:
         errors.append(
             f"{label}: resposta com {word_count} palavras; o limite do nível "
             f"{blueprint.level} é {max_words}."

@@ -6,10 +6,12 @@ import json
 import uuid
 from typing import Any
 
+import pytest
 from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.generation.worker import claim_job, execute_job
 from app.models import Exercise, GenerationJob, Item, LearningProgram, Lesson, Unit
 from app.providers.client import ChatResult
@@ -187,6 +189,188 @@ async def run_program(
     claimed = await claim_job(session)
     assert claimed is not None and claimed.id == job.id
     return await execute_job(session, job.id, chat=chat)
+
+
+async def test_worker_repete_timeout_e_conclui(
+    client: AsyncClient, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Timeout é transitório: o worker repete e o programa fica pronto."""
+    monkeypatch.setattr(settings, "generation_request_retries", 3)
+    monkeypatch.setattr(settings, "generation_retry_base_seconds", 0.01)
+    calls: dict[str, Any] = {"n": 0, "timeout": None}
+
+    async def flaky(
+        session: AsyncSession,
+        user_id: uuid.UUID,
+        task: str,
+        messages: list[dict[str, str]],
+        **kwargs: Any,
+    ) -> tuple[ChatResult, list[str]]:
+        del session, user_id, task, messages
+        calls["n"] += 1
+        calls["timeout"] = kwargs.get("timeout")
+        if calls["n"] == 1:
+            return (
+                ChatResult(
+                    False,
+                    "network",
+                    "",
+                    "groq",
+                    "openai/gpt-oss-120b",
+                    None,
+                    "Tempo limite (8s) ao contatar o provedor.",
+                ),
+                ["groq"],
+            )
+        return ok(lesson_json()), ["groq"]
+
+    program = await start_program(client, session, "retry@example.com")
+    status = await run_program(session, program, chat=flaky)
+
+    assert status == "ready"
+    # 1 timeout + 20 lições.
+    assert calls["n"] == 21
+    # A geração usa o timeout próprio, não o do teste de conexão.
+    assert calls["timeout"] == settings.generation_timeout_seconds
+
+
+async def test_worker_repete_cota_esgotada(
+    client: AsyncClient, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """429 (cota por minuto) espera e tenta de novo."""
+    monkeypatch.setattr(settings, "generation_request_retries", 2)
+    monkeypatch.setattr(settings, "generation_retry_base_seconds", 0.01)
+    calls: dict[str, int] = {"n": 0}
+
+    async def quota(
+        session: AsyncSession,
+        user_id: uuid.UUID,
+        task: str,
+        messages: list[dict[str, str]],
+        **_: Any,
+    ) -> tuple[ChatResult, list[str]]:
+        del session, user_id, task, messages
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return (
+                ChatResult(
+                    False,
+                    "quota",
+                    "",
+                    "groq",
+                    "openai/gpt-oss-120b",
+                    None,
+                    "Cota ou limite de requisições esgotado.",
+                    0.0,
+                    429,
+                ),
+                ["groq"],
+            )
+        return ok(lesson_json()), ["groq"]
+
+    program = await start_program(client, session, "quota@example.com")
+    status = await run_program(session, program, chat=quota)
+
+    assert status == "ready"
+    assert calls["n"] == 21
+
+
+async def test_worker_para_com_chave_invalida(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    """Chave recusada não é transitória: o job falha sem insistir 20 vezes."""
+    calls: dict[str, int] = {"n": 0}
+
+    async def invalid(
+        session: AsyncSession,
+        user_id: uuid.UUID,
+        task: str,
+        messages: list[dict[str, str]],
+        **_: Any,
+    ) -> tuple[ChatResult, list[str]]:
+        del session, user_id, task, messages
+        calls["n"] += 1
+        return (
+            ChatResult(
+                False,
+                "invalid_key",
+                "",
+                "groq",
+                "openai/gpt-oss-120b",
+                None,
+                "Chave recusada pelo provedor.",
+            ),
+            ["groq"],
+        )
+
+    program = await start_program(client, session, "chave@example.com")
+    status = await run_program(session, program, chat=invalid)
+
+    assert status == "failed"
+    assert calls["n"] <= settings.generation_max_consecutive_failures
+    await session.refresh(program)
+    assert program.status == "failed"
+    assert program.error and "chave" in program.error.lower()
+
+
+async def test_worker_termina_parcial_quando_uma_licao_falha(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    """Uma lição problemática não derruba as outras 19."""
+    from app.generation.blueprints import get_blueprint
+
+    target_title = get_blueprint("A1").units[1].lessons[0].title
+    invalid_lesson = json.dumps(
+        {
+            "lesson": {
+                "slug": "quebrada",
+                "title": "Quebrada",
+                "objective": "x",
+                "items": [],
+                "exercises": [],
+            }
+        }
+    )
+
+    async def one_bad(
+        session: AsyncSession,
+        user_id: uuid.UUID,
+        task: str,
+        messages: list[dict[str, str]],
+        **_: Any,
+    ) -> tuple[ChatResult, list[str]]:
+        del session, user_id, task
+        prompt = " ".join(message["content"] for message in messages)
+        if target_title in prompt:
+            return ok(invalid_lesson), ["fake"]
+        return ok(lesson_json()), ["fake"]
+
+    program = await start_program(client, session, "parcial@example.com")
+    status = await run_program(session, program, chat=one_bad)
+
+    assert status == "partial"
+    await session.refresh(program)
+    assert program.status == "partial"
+    assert program.generated_lessons == 19
+    assert program.error and target_title in program.error
+
+    job = await session.scalar(
+        select(GenerationJob).where(GenerationJob.program_id == program.id)
+    )
+    assert job is not None
+    assert job.status == "partial"
+    assert job.error
+    assert job.finished_at is not None
+
+    # O retry (botão "Tentar de novo") gera só a lição que faltou.
+    job.status = "queued"
+    job.stage = "queued"
+    program.status = "queued"
+    await session.commit()
+    await run_program(session, program, chat=fake_chat)
+    await session.refresh(program)
+    assert program.generated_lessons == 20
+    assert program.status == "ready"
 
 
 async def test_worker_gera_programa_completo(

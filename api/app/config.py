@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import secrets
 import sys
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -23,6 +24,9 @@ class Settings(BaseSettings):
 
     app_env: str = "dev"
     app_secret_key: str = ""
+    # Em desenvolvimento, sem APP_SECRET_KEY, a chave é gravada aqui para
+    # sobreviver a reinícios (no Docker fica no volume `api_storage`).
+    secret_key_file: str = "data/storage/app_secret_key"
     public_base_url: str = "http://localhost:3000"
     allowed_origins: list[str] = [
         "http://localhost:3000",
@@ -47,7 +51,11 @@ class Settings(BaseSettings):
     audio_retention_days: int = 0
     offline_mode: bool = False
     ollama_base_url: str = ""
-    provider_timeout_seconds: float = 8.0
+    # Tempo limite do teste de conexão, TTS, STT e imagem. É curto de
+    # propósito: a UI precisa de resposta rápida nesses casos.
+    provider_timeout_seconds: float = 15.0
+    # Chat do tutor: uma resposta normal pode levar bem mais que o teste.
+    chat_timeout_seconds: float = 90.0
 
     # Motor de voz local (Kokoro). O modelo fica num volume, fora da imagem.
     kokoro_enabled: bool = True
@@ -66,9 +74,22 @@ class Settings(BaseSettings):
     # desenvolvimento pode ser desligado para testar a fila manualmente.
     generation_worker_enabled: bool = True
     generation_worker_poll_seconds: float = 5.0
+    # Tentativas de validação por lição (a segunda leva os erros do validador).
     generation_lesson_attempts: int = 2
+    # Tentativas para erro transitório do provedor (429, timeout, 5xx).
+    generation_request_retries: int = 4
+    generation_retry_base_seconds: float = 2.0
+    generation_retry_max_seconds: float = 60.0
+    # Timeout de uma chamada de geração: uma lição leva dezenas de segundos.
+    generation_timeout_seconds: float = 180.0
+    # Orçamento de tokens por lição (o modelo raciocinador conta junto).
+    generation_lesson_max_tokens: int = 6000
+    # Lições que podem falhar em sequência antes de abortar o programa.
+    generation_max_consecutive_failures: int = 3
     # Job sem heartbeat por este tempo volta para a fila (processo caiu).
-    generation_stale_minutes: int = 15
+    generation_stale_minutes: int = 30
+    # No arranque, jobs com heartbeat mais antigo que isto são órfãos.
+    generation_startup_grace_seconds: int = 60
 
     # Qdrant (vetorial)
     qdrant_url: str = "http://127.0.0.1:6333"
@@ -83,7 +104,13 @@ class Settings(BaseSettings):
         return self.app_env in {"dev", "test"}
 
     def ensure_secret_key(self) -> None:
-        """Garante uma chave utilizável, sem inventar segredo em produção."""
+        """Garante uma chave utilizável, sem inventar segredo em produção.
+
+        Fora do ambiente de desenvolvimento a chave tem de vir do ambiente. Em
+        desenvolvimento ela é persistida em `secret_key_file`: assim o
+        container pode reiniciar sem invalidar as chaves de provedor que os
+        usuários já salvaram (e sem derrubar as sessões).
+        """
         if self.app_secret_key:
             return
         if not self.is_dev:
@@ -91,12 +118,42 @@ class Settings(BaseSettings):
                 "APP_SECRET_KEY é obrigatório fora do ambiente de desenvolvimento. "
                 "Gere com: openssl rand -hex 32"
             )
+        if self.app_env != "test":
+            persisted = self._persist_secret_key()
+            if persisted is not None:
+                self.app_secret_key = persisted
+                return
         self.app_secret_key = secrets.token_urlsafe(32)
         print(
             "AVISO: APP_SECRET_KEY não definida. Usando chave efêmera — "
             "as sessões serão invalidadas a cada reinício.",
             file=sys.stderr,
         )
+
+    def _persist_secret_key(self) -> str | None:
+        """Lê (ou cria) a chave mestra em disco. Devolve `None` se não der."""
+        path = Path(self.secret_key_file)
+        try:
+            if path.is_file():
+                value = path.read_text(encoding="utf-8").strip()
+                if len(value) >= 32:
+                    return value
+            path.parent.mkdir(parents=True, exist_ok=True)
+            value = secrets.token_urlsafe(48)
+            path.write_text(value, encoding="utf-8")
+            path.chmod(0o600)
+            print(
+                f"AVISO: APP_SECRET_KEY não definida. Usando a chave persistida "
+                f"em {path} — ela sobrevive a reinícios.",
+                file=sys.stderr,
+            )
+            return value
+        except OSError as exc:
+            print(
+                f"AVISO: não foi possível persistir a chave mestra em {path}: {exc}",
+                file=sys.stderr,
+            )
+            return None
 
 
 settings = Settings()

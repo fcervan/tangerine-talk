@@ -31,10 +31,23 @@ function statusKey(status: string): TranslationKey {
   }
 }
 
+/** O erro é de credencial? Aí o caminho é reconfigurar o provedor. */
+function needsProviderFix(error: string | null): boolean {
+  if (!error) return false;
+  const text = error.toLowerCase();
+  return (
+    text.includes("chave") ||
+    text.includes("key") ||
+    text.includes("credencial") ||
+    text.includes("provedor")
+  );
+}
+
 export default function ProgramProgress() {
   const { t } = useI18n();
   const [programs, setPrograms] = useState<LearningProgram[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
@@ -63,11 +76,14 @@ export default function ProgramProgress() {
 
   async function act(program: LearningProgram, action: "retry" | "cancel") {
     setBusy(true);
+    setActionError(null);
     try {
       await apiFetch<LearningProgram>(`/me/programs/${program.id}/${action}`, {
         method: "POST",
       });
       setTick((value) => value + 1);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : t("app.generationActionFailed"));
     } finally {
       setBusy(false);
     }
@@ -144,7 +160,9 @@ export default function ProgramProgress() {
                         {t("app.generationCancel")}
                       </button>
                     ) : null}
-                    {program.status === "failed" || program.status === "cancelled" ? (
+                    {program.status === "failed" ||
+                    program.status === "cancelled" ||
+                    program.status === "partial" ? (
                       <button
                         type="button"
                         disabled={busy}
@@ -153,6 +171,14 @@ export default function ProgramProgress() {
                       >
                         {t("app.generationRetry")}
                       </button>
+                    ) : null}
+                    {needsProviderFix(program.error) ? (
+                      <a
+                        href="/providers"
+                        className="rounded-pill border border-line px-3 py-1 font-medium text-body transition hover:border-tangerine focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+                      >
+                        {t("app.generationFixProvider")}
+                      </a>
                     ) : null}
                     {program.status === "ready" || program.status === "partial" ? (
                       <a
@@ -174,6 +200,12 @@ export default function ProgramProgress() {
             );
           })}
       </ul>
+
+      {actionError ? (
+        <p role="alert" className="mt-4 text-xs text-red-700">
+          {actionError}
+        </p>
+      ) : null}
     </section>
   );
 }

@@ -44,6 +44,48 @@ _SKILL_MAP = "\n".join(
     f"- {skill}: {', '.join(types)}" for skill, types in SKILL_EXERCISE_TYPES.items()
 )
 
+# Exemplo de cada tipo: o modelo erra em campos estruturados quando só recebe
+# o nome do tipo. Com o exemplo, os `payload` saem no formato que o player
+# espera.
+_TYPE_EXAMPLES = """\
+- `read_aloud`, `repeat_after`, `answer_spoken` (Fala):
+  {"skill": "speaking", "type": "read_aloud", "prompt": "...",
+   "answer": "Me llamo Ana", "audio_text": "Me llamo Ana",
+   "payload": {"expected": "Me llamo Ana", "min_score": 60}}
+- `listen_choose` (Escuta, com alternativas):
+  {"skill": "listening", "type": "listen_choose", "prompt": "...",
+   "answer": "Gracias", "options": ["Gracias", "Adiós", "Por favor"],
+   "audio_text": "Gracias"}
+- `listen_type` (Escuta, ditado sem alternativas):
+  {"skill": "listening", "type": "listen_type", "prompt": "...",
+   "answer": "Buenos días", "audio_text": "Buenos días",
+   "payload": {"answer_normalized": "buenos dias"}}
+- `dictation` (Escuta):
+  {"skill": "listening", "type": "dictation", "prompt": "...",
+   "answer": "Buenos días", "audio_text": "Buenos días",
+   "payload": {"answer_normalized": "buenos dias"}}
+- `sentence_tiles` e `order_words` (Escrita): os blocos são exatamente as
+  palavras da resposta, na ordem correta (a interface embaralha para o aluno):
+  {"skill": "writing", "type": "sentence_tiles", "prompt": "...",
+   "answer": "Me llamo Ana", "payload": {"tiles": ["Me", "llamo", "Ana"]}}
+- `translate_write` (Escrita): {"skill": "writing", "type": "translate_write",
+   "prompt": "...", "answer": "Eu me chamo Ana"}
+- `fill_blank` (Escrita): {"skill": "writing", "type": "fill_blank",
+   "prompt": "...", "answer": "Ana"}
+- `matching` (Testes): {"skill": "testing", "type": "matching", "prompt": "...",
+   "answer": "Ana = Ana",
+   "payload": {"pairs": [{"left": "Ana", "right": "Ana"},
+                         {"left": "perro", "right": "cão"}]}}
+- `multiple_choice` e `quiz` (Testes, com alternativas):
+  {"skill": "testing", "type": "multiple_choice", "prompt": "...",
+   "answer": "Hola", "options": ["Hola", "Adiós", "Gracias"]}
+- `flashcard` (Testes, resposta livre): {"skill": "testing", "type": "flashcard",
+   "prompt": "...", "answer": "perro"}
+- `image_naming` (Testes): {"skill": "testing", "type": "image_naming",
+   "prompt": "...", "answer": "dog",
+   "image_prompt": "A simple flat illustration of a dog, single object centered,
+   plain white background, no people, no text."}"""
+
 
 def _level_block(blueprint: LevelBlueprint) -> str:
     counts = blueprint.skill_counts()
@@ -161,6 +203,8 @@ Vocabulário já visto no programa: {vocabulary_block}
 Regras dos exercícios:
 - `prompt` e `explanation` no idioma da interface ({ui_language}).
 - `answer`, `options` e `audio_text` no idioma estudado ({target_language}).
+- Nunca deixe `prompt` ou `answer` vazios.
+- Cada exercício precisa de um enunciado diferente dos outros da lição.
 - A lição tem exatamente {blueprint.exercises_per_lesson} exercícios, \
 distribuídos assim: Fala {counts['speaking']}, Escuta {counts['listening']}, \
 Escrita {counts['writing']}, Testes {counts['testing']}.
@@ -178,6 +222,9 @@ pontuação, para comparação tolerante.
 com a transcrição tolerada e `payload.min_score` entre 0 e 100.
 - `image_naming` exige `image_prompt` em inglês, descrevendo uma cena simples \
 sem texto na imagem.
+
+Exemplos prontos (siga o formato, um exercício por item):
+{_TYPE_EXAMPLES}
 
 Responda neste formato:
 {{

@@ -189,6 +189,7 @@ consome a fila e grava as unidades, lições, itens e exercícios no MySQL.
 | `schemas.py` | contratos Pydantic do plano, do outline, da lição e da resposta do judge |
 | `prompts.py` | prompts de plano, lição, outline do currículo e validação |
 | `validator.py` | validação determinística antes do LLM-as-judge |
+| `repair.py` | correções automáticas dos erros mecânicos do modelo |
 | `curriculum.py` | extração de PDF/DOCX/TXT/MD, texto colado e URL; outline por LLM com reserva heurística |
 | `service.py` | criação do `LearningProgram`, fila de `GenerationJob` e payload da UI |
 | `router.py` | rotas `/me/curriculum/*` e `/me/programs/*` (listar, detalhe, retry, cancelar) |
@@ -218,11 +219,57 @@ itens sem `source_ref` herdam a seção aprovada no outline, e o worker envia ao
 modelo o trecho do material em torno daquela seção. Se o material rendeu menos
 de cinco unidades, completa com "Prática e revisão".
 
-O job é retomável: lições já gravadas são puladas, e jobs sem heartbeat por 15
-minutos voltam para a fila (processo caiu no meio). Sem provedor de texto, o
-job falha com mensagem clara e o painel oferece "Tentar de novo". As variáveis
-`GENERATION_WORKER_ENABLED`, `GENERATION_WORKER_POLL_SECONDS`,
-`GENERATION_LESSON_ATTEMPTS` e `GENERATION_STALE_MINUTES` controlam o worker.
+**Resiliência com provedores lentos ou limitados.** A geração usa timeouts
+próprios (`GENERATION_TIMEOUT_SECONDS`, padrão 180 s), bem acima do limite do
+teste de conexão (`PROVIDER_TIMEOUT_SECONDS`, 15 s) e do chat do tutor
+(`CHAT_TIMEOUT_SECONDS`, 90 s). Erro transitório — cota esgotada (429), timeout
+de rede ou 5xx — é repetido com backoff exponencial, respeitando o
+`Retry-After` do provedor (`GENERATION_REQUEST_RETRIES`, padrão 4). Chave
+recusada e erro de requisição (400/404) não são repetidos: só o usuário resolve.
+Uma lição que falha não derruba as outras: o programa termina `partial` com a
+lista do que faltou e o botão "Tentar de novo" gera só as lições restantes.
+Modelos de raciocínio (`gpt-oss`, `qwen3`, `o1/o3/o4`) recebem
+`max_completion_tokens` e `reasoning_effort=low`, o que economiza tokens e
+latência.
+
+**Reparo antes da validação.** O modelo erra em detalhes mecânicos — blocos que
+não formam a resposta, `answer` vazio, transcrição normalizada faltando,
+alternativas curtas, `matching` sem pares. O `repair.py` corrige isso sem
+chamar o modelo de novo: os blocos viram as palavras da resposta, a
+transcrição normalizada é recalculada, o áudio e o `payload.expected` são
+preenchidos, os pares do `matching` saem do vocabulário da lição (com a
+resposta montada a partir deles) e um exercício de alternativas quebrado vira
+um tipo simples da mesma habilidade (`listen_choose` → `listen_type`,
+`multiple_choice` → `flashcard`). Só o que exige juízo — enunciado repetido,
+resposta longa demais para o nível — volta para o modelo com a lista de erros.
+O limite de palavras por nível não vale para o `matching`: ali o aluno liga
+pares, não digita a resposta.
+
+O job é retomável: lições já gravadas são puladas, jobs sem heartbeat por 30
+minutos voltam para a fila e, no arranque da API, jobs órfãos de um processo
+anterior voltam imediatamente. Sem provedor de texto, o job falha com mensagem
+clara e o painel oferece "Tentar de novo".
+
+**Tempo de geração.** Um programa são 20 lições e 240 exercícios, o que dá
+algo entre 10 e 20 minutos. No free tier do Groq (8 mil tokens por minuto) a
+cota estoura com frequência: por isso o retry automático existe — o painel
+mostra o progresso e a lição atual.
+
+Variáveis do worker: `GENERATION_WORKER_ENABLED`,
+`GENERATION_WORKER_POLL_SECONDS`, `GENERATION_TIMEOUT_SECONDS`,
+`GENERATION_LESSON_MAX_TOKENS`, `GENERATION_LESSON_ATTEMPTS`,
+`GENERATION_REQUEST_RETRIES`, `GENERATION_RETRY_BASE_SECONDS`,
+`GENERATION_RETRY_MAX_SECONDS`, `GENERATION_MAX_CONSECUTIVE_FAILURES`,
+`GENERATION_STALE_MINUTES` e `GENERATION_STARTUP_GRACE_SECONDS`.
+
+### Chave mestra e reinício do container
+
+`APP_SECRET_KEY` cifra as chaves de provedor que cada usuário salva. Em
+desenvolvimento, se a variável não existir, a chave é gerada e gravada em
+`SECRET_KEY_FILE` (padrão `data/storage/app_secret_key`, dentro do volume
+`api_storage`) — assim o container pode reiniciar sem invalidar as credenciais
+já salvas nem derrubar as sessões. Fora do ambiente de desenvolvimento a chave
+tem de vir do ambiente: `openssl rand -hex 32`.
 
 Os sete níveis (`ZERO`, A1–C2) têm o mesmo volume: 20 lições × 12 exercícios,
 sempre com Fala, Escuta, Escrita e Testes na proporção do nível. O `ZERO`
@@ -360,7 +407,7 @@ docker compose --profile web up -d --build   # http://localhost:3110
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (147 testes)
+cd api && uv run pytest -q            # backend (166 testes)
 cd api && uv run ruff check . && uv run mypy app
 ```
 
@@ -403,7 +450,7 @@ api/
                   0008 escolha de provedor de inferência · 0009 rotas por papel ·
                   0010 imagens nos exercícios · 0011 programa personalizado
                   (nível unitário, currículo, jobs e tentativas)
-  tests/          147 testes, incluindo isolamento entre usuários
+  tests/          166 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote e pacote estático de imagens dos exercícios
@@ -469,9 +516,11 @@ local (o sufixo `/v1` é acrescentado se faltar). Sem rota configurada, o sistem
 usa a escolha antiga do usuário (compatibilidade com contas criadas antes da
 migration `0009`).
 
-> Em **dev sem `.env`**, `APP_SECRET_KEY` é efêmera: ao reiniciar a API, as chaves
-> salvas ficam ilegíveis e precisam ser cadastradas de novo. Em produção a chave é
-> obrigatória e estável. Trocar a chave mestra também invalida as credenciais.
+> Em **dev**, se `APP_SECRET_KEY` não vier do ambiente, a chave é gerada e
+> gravada em `SECRET_KEY_FILE` (padrão `data/storage/app_secret_key`, dentro do
+> volume do Docker): reiniciar a API não torna as chaves salvas ilegíveis nem
+> derruba as sessões. Em produção a chave tem de vir do ambiente e ser estável.
+> Trocar a chave mestra invalida as credenciais.
 
 ### Papel `image` — imagens dos exercícios
 

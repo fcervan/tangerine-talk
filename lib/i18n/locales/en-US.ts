@@ -226,7 +226,7 @@ const enUS: Dictionary = {
     curriculumLink: "My path",
     generationTitle: "Your program generation",
     generationHelp:
-      "Exercises are created in the background. You can keep browsing meanwhile.",
+      "Exercises are created in the background and may take a few minutes. You can keep browsing meanwhile.",
     generationQueued: "Queued",
     generationPlanning: "Building the plan…",
     generationGenerating: "Generating lessons…",
@@ -240,6 +240,8 @@ const enUS: Dictionary = {
     generationRetry: "Try again",
     generationCancel: "Cancel generation",
     generationOpen: "Open path",
+    generationFixProvider: "Fix key",
+    generationActionFailed: "Could not reach the server. Please try again.",
   },
   curriculum: {
     title: "Your path",

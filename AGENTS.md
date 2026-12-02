@@ -22,8 +22,9 @@ selos, ligas semanais e missões diárias; **Qdrant** com cliente, embedding
 híbrido (BGE-M3, denso+esparso) e sync por outbox — **grounding no tutor,
 worker contínuo e testes ainda pendentes** (Fase 11); **rota por papel**
 (`provider_routes`: texto/STT/TTS/imagem) e **motor de voz local** (Kokoro/ONNX,
-sem chave, modelo em volume).
-147 testes passam (incluindo isolamento entre usuários).
+sem chave, modelo em volume); **geração de programas** com worker em background,
+reparo determinístico do conteúdo gerado e painel de progresso.
+166 testes passam (incluindo isolamento entre usuários).
 **Próximas fases:** conteúdo expandido (mais idiomas/níveis — falta seed de
 pt-BR e it-IT —, decks próprios), performance e qualidade. Ver seção 10.
 
@@ -62,7 +63,7 @@ npx tsc --noEmit                              # front
 
 cd api
 uv sync                                        # instala o backend
-uv run pytest -q                               # 147 testes
+uv run pytest -q                               # 166 testes
 uv run ruff check . && uv run mypy app
 uv run alembic upgrade head                    # aplica migrações no MySQL
 uv run python -m app.cli create-owner --help   # bootstrap do owner
@@ -150,9 +151,9 @@ api/
   app/providers/        # catálogo, rotas por papel (routes.py), fallback, teste de conexão,
                        # BYOK, motor de voz local (kokoro.py) e geração de imagem
   app/content/          # seed versionado, esquemas e rotas de currículo/decks
-  app/generation/       # blueprints por nível, prompts, validador, importação de currículo
-                         # (PDF/DOCX/TXT/MD, texto e URL com proteção SSRF), programas,
-                         # rotas e worker de geração em background
+  app/generation/       # blueprints por nível, prompts, validador, reparo, importação
+                         # de currículo (PDF/DOCX/TXT/MD, texto e URL com proteção
+                         # SSRF), programas, rotas e worker de geração em background
   app/media/            # cache de imagens em disco (hash prompt|size|model) e rota /media/images
   app/tutor/            # chat, correção, TTS/STT, player de lição com 4 habilidades
   app/gamification/     # XP, streak, selos, SRS (SM-2), ligas, missões
@@ -289,6 +290,9 @@ A home **nunca** cita o motor — só os idiomas.
 6. **Screenshot headless com `--virtual-time-budget` não reproduz animações corretamente** (pode parecer que o hero está vazio). Valide com Chrome real via CDP ou no navegador.
 7. **Overflow:** a palavra "naturalmente." na headline a 44px cabe em 360px, mas fica no limite em 320px. Se a headline mudar, teste em 320/390px.
 8. `tsconfig.tsbuildinfo` é artefato de build; pode ser apagado.
+9. **Timeout de provedor:** o padrão do teste de conexão é curto (15 s) de propósito. A geração de lições usa `GENERATION_TIMEOUT_SECONDS` (180 s) e o chat do tutor `CHAT_TIMEOUT_SECONDS` (90 s) — nunca reaproveite o timeout do teste para uma chamada longa.
+10. **Free tier do Groq:** 8 mil tokens por minuto. Uma lição gasta ~2.500–4.000 tokens, então 429 é normal: o worker espera o `Retry-After` e repete. Sem essa espera o programa morre na terceira lição.
+11. **Chave mestra:** sem `APP_SECRET_KEY` no ambiente, a API grava uma chave persistente em `SECRET_KEY_FILE` (padrão `data/storage/app_secret_key`, no volume do Docker). Não apague esse arquivo: as chaves de provedor dos usuários dependem dele.
 
 ---
 
