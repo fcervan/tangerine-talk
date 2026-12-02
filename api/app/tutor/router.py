@@ -25,11 +25,17 @@ from .schemas import (
     ChatOut,
     CorrectionIn,
     CorrectionOut,
+    PronunciationScoreIn,
+    PronunciationScoreOut,
     SttIn,
     SttOut,
+    TextScoreIn,
+    TextScoreOut,
     TtsIn,
     TtsOut,
+    WordScoreOut,
 )
+from .scoring import compare_text, normalize, score_words
 
 router = APIRouter(tags=["tutor"])
 
@@ -200,4 +206,38 @@ async def tutor_stt_upload(
         status=result.status,
         message=result.message,
         tried=tried,
+    )
+
+
+@router.post("/tutor/score/pronunciation", response_model=PronunciationScoreOut)
+async def score_pronunciation(
+    payload: PronunciationScoreIn, user: CurrentUser
+) -> PronunciationScoreOut:
+    """Nota a pronúncia palavra a palavra, sem chamar o modelo.
+
+    A transcrição vem do STT; aqui ela é alinhada com a frase esperada para
+    o aluno ver quais palavras acertou.
+    """
+    result = score_words(payload.expected, payload.transcript)
+    return PronunciationScoreOut(
+        ok=True,
+        score=result.score,
+        passed=result.score >= payload.min_score,
+        threshold=payload.min_score,
+        words=[
+            WordScoreOut(expected=word.expected, heard=word.heard, status=word.status)
+            for word in result.words
+        ],
+    )
+
+
+@router.post("/tutor/score/text", response_model=TextScoreOut)
+async def score_text(payload: TextScoreIn, user: CurrentUser) -> TextScoreOut:
+    """Compara texto ignorando acentos, pontuação e caixa."""
+    correct = compare_text(payload.expected, payload.answer)
+    return TextScoreOut(
+        ok=True,
+        correct=correct,
+        expected_normalized=normalize(payload.expected),
+        answer_normalized=normalize(payload.answer),
     )

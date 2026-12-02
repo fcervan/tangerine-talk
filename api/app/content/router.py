@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..auth.deps import CurrentUser, SessionDep
 from ..config import settings
 from ..gamification import service as gamification_service
+from ..gamification.schemas import MissionType
 from ..i18n import DEFAULT_LOCALE, base_language, normalize_locale
 from ..media import cache as media_cache
 from ..models import (
@@ -29,11 +30,14 @@ from ..models import (
     Lesson,
     Unit,
     User,
+    UserExerciseAttempt,
     UserLessonProgress,
 )
 from ..models.base import utcnow
 from ..providers.client import image_with_fallback, resolve_chain
 from .schemas import (
+    AttemptIn,
+    AttemptOut,
     CompleteIn,
     CompleteOut,
     CurriculumLanguagesOut,
@@ -50,6 +54,24 @@ from .schemas import (
 )
 
 router = APIRouter(tags=["content"])
+
+# XP por exercício acertado: o aluno ganha progresso mesmo antes de
+# concluir a lição.
+XP_PER_CORRECT_EXERCISE = 2
+
+# Habilidade do exercício → missão diária que ela alimenta.
+_SKILL_MISSIONS: dict[str, MissionType] = {
+    "speaking": MissionType.PRACTICE_SPEAKING,
+    "listening": MissionType.PRACTICE_LISTENING,
+    "writing": MissionType.PRACTICE_WRITING,
+}
+
+
+def _skill_mission(skill: str | None) -> MissionType | None:
+    """Missão da habilidade (ou `None` quando a habilidade não tem missão)."""
+    if not skill:
+        return None
+    return _SKILL_MISSIONS.get(skill)
 
 
 def _locale(user: User) -> str:
@@ -525,6 +547,73 @@ async def exercise_image(
     )
 
 
+@router.post("/curriculum/exercises/{exercise_id}/attempt", response_model=AttemptOut)
+async def record_exercise_attempt(
+    exercise_id: uuid.UUID,
+    payload: AttemptIn,
+    user: CurrentUser,
+    session: SessionDep,
+) -> AttemptOut:
+    """Registra a tentativa do aluno em um exercício.
+
+    É o que alimenta o progresso por habilidade: cada fala, escuta ou escrita
+    confirmada vira uma linha em `user_exercise_attempts` e avança a missão
+    diária da habilidade.
+    """
+    exercise = await session.get(Exercise, exercise_id)
+    if exercise is None:
+        raise HTTPException(status_code=404, detail="Exercício não encontrado.")
+    lesson = await session.get(Lesson, exercise.lesson_id)
+    if lesson is None:
+        raise HTTPException(status_code=404, detail="Exercício não encontrado.")
+    unit = await session.get(Unit, lesson.unit_id)
+    # Isolamento: conteúdo de outro usuário não existe para quem não é o dono.
+    if (
+        unit is None
+        or not unit.is_published
+        or (unit.owner_user_id is not None and unit.owner_user_id != user.id)
+    ):
+        raise HTTPException(status_code=404, detail="Exercício não encontrado.")
+
+    skill = payload.skill or exercise.skill
+    attempt = UserExerciseAttempt(
+        user_id=user.id,
+        lesson_id=lesson.id,
+        exercise_id=exercise.id,
+        skill=skill,
+        is_correct=payload.correct,
+        score=payload.score,
+        answer=payload.answer,
+        duration_ms=payload.duration_ms,
+    )
+    session.add(attempt)
+
+    xp_earned = 0
+    if payload.correct:
+        xp_earned = XP_PER_CORRECT_EXERCISE
+        gam = await gamification_service.get_or_create_gamification(session, user.id)
+        await gamification_service.add_xp(session, gam, xp_earned)
+        await gamification_service.add_league_xp(session, gam, xp_earned)
+
+    missions_updated = 0
+    mission_type = _skill_mission(skill)
+    if mission_type is not None:
+        # As missões do dia podem ainda não existir: garante antes de avançar.
+        await gamification_service.generate_daily_missions(session, user.id)
+        updated, _badges = await gamification_service.update_mission_progress(
+            session, user.id, mission_type, 1
+        )
+        missions_updated = 1 if updated else 0
+
+    await session.commit()
+    return AttemptOut(
+        ok=True,
+        attempt_id=attempt.id,
+        xp_earned=xp_earned,
+        missions_updated=missions_updated,
+    )
+
+
 @router.post("/curriculum/lessons/{lesson_id}/complete", response_model=CompleteOut)
 async def complete_lesson(
     lesson_id: uuid.UUID,
@@ -551,8 +640,23 @@ async def complete_lesson(
             completed_at=existing.completed_at,
         )
 
+    score = payload.score
+    if score is None:
+        # Sem nota do cliente: usa a média das tentativas registradas.
+        attempts = list(
+            await session.scalars(
+                select(UserExerciseAttempt).where(
+                    UserExerciseAttempt.user_id == user.id,
+                    UserExerciseAttempt.lesson_id == lesson.id,
+                )
+            )
+        )
+        scores = [attempt.score for attempt in attempts if attempt.score is not None]
+        if scores:
+            score = int(round(sum(scores) / len(scores)))
+
     progress = UserLessonProgress(
-        user_id=user.id, lesson_id=lesson.id, score=payload.score, completed_at=utcnow()
+        user_id=user.id, lesson_id=lesson.id, score=score, completed_at=utcnow()
     )
     session.add(progress)
 

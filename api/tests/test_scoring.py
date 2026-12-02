@@ -1,0 +1,105 @@
+"""Pontuação determinística: comparação de texto e nota por palavra."""
+
+from __future__ import annotations
+
+import pytest
+
+from app.tutor.scoring import (
+    WORD_MISSING,
+    WORD_OK,
+    compare_text,
+    normalize,
+    score_words,
+)
+
+
+def test_normalize_ignora_caixa_acentos_e_pontuacao() -> None:
+    assert normalize("Olá, mundo!") == "ola mundo"
+    assert normalize("  Me   llamo   Ana. ") == "me llamo ana"
+    assert normalize("MAÑANA") == "manana"
+
+
+@pytest.mark.parametrize(
+    ("expected", "answer"),
+    [
+        ("Me llamo Ana", "me llamo ana"),
+        ("Me llamo Ana.", "Me llamo Ana!"),
+        ("mañana", "manana"),
+        ("Buenos días", "  buenos   dias  "),
+    ],
+)
+def test_compare_text_aceita_variacoes(expected: str, answer: str) -> None:
+    assert compare_text(expected, answer)
+
+
+@pytest.mark.parametrize(
+    ("expected", "answer"),
+    [
+        ("Me llamo Ana", "Me llamo Carlos"),
+        ("Buenos días", "Buenas noches"),
+        ("perro", "gato"),
+    ],
+)
+def test_compare_text_reprova_respostas_diferentes(expected: str, answer: str) -> None:
+    assert not compare_text(expected, answer)
+
+
+def test_compare_text_com_resposta_vazia() -> None:
+    assert not compare_text("Me llamo Ana", "   ")
+
+
+def test_score_perfeito() -> None:
+    result = score_words("Me llamo Ana", "Me llamo Ana")
+    assert result.score == 100
+    assert result.matched == 3
+    assert [word.status for word in result.words] == [WORD_OK] * 3
+
+
+def test_score_ignora_caixa_e_acentos() -> None:
+    result = score_words("Mañana es lunes", "mañana es LUNES")
+    assert result.score == 100
+
+
+def test_palavra_ausente_conta_como_faltando() -> None:
+    result = score_words("Me llamo Ana", "Me Ana")
+    assert result.missing == 1
+    assert result.score < 100
+    assert any(word.status == WORD_MISSING for word in result.words)
+
+
+def test_palavra_errada_conta_como_errada() -> None:
+    result = score_words("Me llamo Ana", "Me llamo Carlos")
+    assert result.wrong == 1
+    assert result.score < 100
+
+
+def test_erro_pequeno_vale_quase_certo() -> None:
+    """Uma letra trocada numa palavra longa não zera o aluno."""
+    result = score_words("presentacion", "presentasion")
+    assert result.close == 1
+    assert result.score == 50
+
+
+def test_palavra_curta_exige_exatidao() -> None:
+    """`casa` e `caso` são palavras diferentes: uma letra fora conta como erro."""
+    result = score_words("sol", "sou")
+    assert result.wrong == 1
+    assert result.score == 0
+
+
+def test_palavra_extra_aparece_mas_nao_derruba_a_nota() -> None:
+    result = score_words("Me llamo Ana", "Me llamo Ana por favor")
+    assert result.extra == 2
+    assert result.score == 100
+
+
+def test_texto_vazio_da_nota_zero() -> None:
+    result = score_words("Me llamo Ana", "")
+    assert result.score == 0
+    assert result.missing == 3
+
+
+def test_frase_vazia_nao_quebra() -> None:
+    result = score_words("", "qualquer coisa")
+    assert result.score == 0
+    assert result.words == ()

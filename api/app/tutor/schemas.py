@@ -80,3 +80,40 @@ class SttOut(BaseModel):
     status: str
     message: str
     tried: list[str]
+
+
+class PronunciationScoreIn(BaseModel):
+    """Transcrição do aluno contra a frase esperada."""
+
+    expected: str = Field(min_length=1, max_length=500)
+    transcript: str = Field(min_length=1, max_length=1000)
+    # Nota mínima para considerar a pronúncia suficiente (vem do `payload`).
+    min_score: int = Field(default=60, ge=0, le=100)
+
+
+class WordScoreOut(BaseModel):
+    expected: str | None
+    heard: str | None
+    status: str
+
+
+class PronunciationScoreOut(BaseModel):
+    ok: bool
+    score: int
+    passed: bool
+    threshold: int
+    words: list[WordScoreOut]
+
+
+class TextScoreIn(BaseModel):
+    """Resposta escrita/digitada contra a resposta esperada."""
+
+    expected: str = Field(min_length=1, max_length=500)
+    answer: str = Field(min_length=1, max_length=1000)
+
+
+class TextScoreOut(BaseModel):
+    ok: bool
+    correct: bool
+    expected_normalized: str
+    answer_normalized: str

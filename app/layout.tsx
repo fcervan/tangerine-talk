@@ -26,7 +26,15 @@ export function generateMetadata(): Metadata {
 }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
-  const locale = currentLocale();
+  const cookieStore = cookies();
+  const locale = resolveDictionaryLocale(
+    normalizeLocale(cookieStore.get("tt_locale")?.value ?? DEFAULT_LOCALE),
+  );
+  // Os cookies de sessão são `httpOnly`: o cliente não consegue vê-los, então
+  // é o servidor que informa se há sessão. Sem isso, o `localStorage` antigo
+  // sobrescreveria o idioma do servidor (cookie/perfil) no primeiro render.
+  const hasSession =
+    cookieStore.has("tt_access") || cookieStore.has("tt_refresh");
 
   return (
     <html lang={locale}>
@@ -39,7 +47,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         />
       </head>
       <body>
-        <LocaleProvider initialLocale={locale}>
+        <LocaleProvider initialLocale={locale} hasSession={hasSession}>
           <main id="main-content">{children}</main>
         </LocaleProvider>
       </body>

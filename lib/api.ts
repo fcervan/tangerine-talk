@@ -328,6 +328,37 @@ export interface TutorSttResult {
   message: string;
   tried: string[];
 }
+
+/** Situação de uma palavra na comparação da pronúncia. */
+export type WordScoreStatus = "ok" | "close" | "wrong" | "missing" | "extra";
+
+export interface WordScore {
+  expected: string | null;
+  heard: string | null;
+  status: WordScoreStatus;
+}
+
+export interface PronunciationScore {
+  ok: boolean;
+  score: number;
+  passed: boolean;
+  threshold: number;
+  words: WordScore[];
+}
+
+export interface TextScore {
+  ok: boolean;
+  correct: boolean;
+  expected_normalized: string;
+  answer_normalized: string;
+}
+
+export interface AttemptResult {
+  ok: boolean;
+  attempt_id: string;
+  xp_earned: number;
+  missions_updated: number;
+}
 export async function apiFetch<T>(
   path: string,
   init: RequestInit = {},

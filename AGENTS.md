@@ -23,8 +23,10 @@ híbrido (BGE-M3, denso+esparso) e sync por outbox — **grounding no tutor,
 worker contínuo e testes ainda pendentes** (Fase 11); **rota por papel**
 (`provider_routes`: texto/STT/TTS/imagem) e **motor de voz local** (Kokoro/ONNX,
 sem chave, modelo em volume); **geração de programas** com worker em background,
-reparo determinístico do conteúdo gerado e painel de progresso.
-166 testes passam (incluindo isolamento entre usuários).
+reparo determinístico do conteúdo gerado e painel de progresso; **player por
+habilidade** (fala, escuta, escrita, testes) com pontuação determinística
+(sem LLM), progresso por tentativa e missões por habilidade.
+198 testes passam (incluindo isolamento entre usuários).
 **Próximas fases:** conteúdo expandido (mais idiomas/níveis — falta seed de
 pt-BR e it-IT —, decks próprios), performance e qualidade. Ver seção 10.
 
@@ -63,7 +65,7 @@ npx tsc --noEmit                              # front
 
 cd api
 uv sync                                        # instala o backend
-uv run pytest -q                               # 166 testes
+uv run pytest -q                               # 198 testes
 uv run ruff check . && uv run mypy app
 uv run alembic upgrade head                    # aplica migrações no MySQL
 uv run python -m app.cli create-owner --help   # bootstrap do owner
@@ -131,10 +133,12 @@ components/
   LocaleSwitcher.tsx    # seletor pt-BR/en-US
   LoginForm.tsx, InviteForm.tsx, OnboardingWizard.tsx, AppDashboard.tsx
   ProvidersPanel.tsx, CurriculumPanel.tsx, LessonPlayer.tsx
+  lesson/                # Speaking, Listening, Writing, Testing, áudio, gravação/STT
   mockups/              # Speaking, Listening, Writing, Testing, Waveform
 lib/
   i18n/                 # locales/pt-BR.ts (tipa), en-US.ts, fallback pt-BR
   api.ts                # fetch /api/* com refresh automático
+  lesson.ts             # payload do exercício por habilidade (skill, tiles, pares)
   lenis.ts              # singleton + scrollToId
   gsap.ts               # registro do ScrollTrigger
   ease.ts               # curvas compartilhadas
@@ -155,10 +159,11 @@ api/
                          # de currículo (PDF/DOCX/TXT/MD, texto e URL com proteção
                          # SSRF), programas, rotas e worker de geração em background
   app/media/            # cache de imagens em disco (hash prompt|size|model) e rota /media/images
-  app/tutor/            # chat, correção, TTS/STT, player de lição com 4 habilidades
+  app/tutor/            # chat, correção, TTS/STT e pontuação (pronúncia/texto)
   app/gamification/     # XP, streak, selos, SRS (SM-2), ligas, missões
   app/qdrant/           # client, embed (BGE-M3 híbrido denso+esparso), sync por outbox
                          # — grounding no tutor, worker contínuo e testes ainda pendentes
+                         # (torch + sentence-transformers são extra opcional: uv sync --extra qdrant)
   app/security/         # Argon2id, JWT/refresh, limite de login, Fernet
   alembic/versions/     # 0001 identidade · 0002 idiomas · 0003 BYOK · 0004 conteúdo ·
                          # 0005 gamificação · 0006 decks/outbox · 0007 onboarding v2 ·
@@ -166,7 +171,8 @@ api/
                          # 0010 imagens nos exercícios
   tests/                # SQLite em memória + httpx assíncrono
   scripts/              # e2e_imagem.py (fluxo HTTP do papel `image`)
-scripts/                # validação no browser (papéis, exercício de imagem, overflow)
+scripts/                # validação no browser (papéis, exercício de imagem, overflow,
+                         # player por habilidade) + limpeza do Docker + seed de teste
 docker-compose.yml      # mysql :3310, api :8010, web (profile) :3110
 models/kokoro/          # modelo do motor de voz local (fora do Git)
 next.config.mjs         # rewrite /api/* → FastAPI
@@ -293,6 +299,9 @@ A home **nunca** cita o motor — só os idiomas.
 9. **Timeout de provedor:** o padrão do teste de conexão é curto (15 s) de propósito. A geração de lições usa `GENERATION_TIMEOUT_SECONDS` (180 s) e o chat do tutor `CHAT_TIMEOUT_SECONDS` (90 s) — nunca reaproveite o timeout do teste para uma chamada longa.
 10. **Free tier do Groq:** 8 mil tokens por minuto. Uma lição gasta ~2.500–4.000 tokens, então 429 é normal: o worker espera o `Retry-After` e repete. Sem essa espera o programa morre na terceira lição.
 11. **Chave mestra:** sem `APP_SECRET_KEY` no ambiente, a API grava uma chave persistente em `SECRET_KEY_FILE` (padrão `data/storage/app_secret_key`, no volume do Docker). Não apague esse arquivo: as chaves de provedor dos usuários dependem dele.
+12. **Disco do Docker:** cada `docker compose build api` deixa a imagem anterior sem tag (12 GB enquanto a API carregava torch/CUDA) e a BuildKit guarda as camadas no cache de build. Rode `./scripts/limpar-docker.sh` depois dos builds. A imagem tem 466 MB porque o `Dockerfile` cria o usuário **antes** dos `COPY` (nunca troque por `chown -R /app`, que duplica o venv numa camada) e porque `torch`/`sentence-transformers` são extra opcional (`uv sync --extra qdrant`), não dependência de runtime.
+13. **Idioma da interface:** o cookie de sessão (`tt_access`) é `httpOnly`, então o cliente **não** consegue detectá-lo em `document.cookie`. Para saber se há sessão, o servidor passa `hasSession` ao `LocaleProvider` — sem isso, o `localStorage` antigo sobrescrevia o idioma do servidor no primeiro render.
+14. **Player por habilidade:** a comparação de respostas é determinística (`api/app/tutor/scoring.py`), sem LLM. Não troque por chamada de modelo: quebraria o offline e custaria uma chamada por exercício. O `skill` do exercício manda: se o `payload` não trouxer `skill`, `lib/lesson.ts` deduz pelo `type`.
 
 ---
 

@@ -114,3 +114,21 @@ class CompleteOut(BaseModel):
     status: Literal["completed", "already_completed"]
     xp_earned: int
     completed_at: datetime
+
+
+class AttemptIn(BaseModel):
+    """Tentativa do aluno em um exercício (alimenta o progresso por habilidade)."""
+
+    answer: str | None = Field(default=None, max_length=1000)
+    correct: bool | None = None
+    score: int | None = Field(default=None, ge=0, le=100)
+    duration_ms: int | None = Field(default=None, ge=0, le=3_600_000)
+    # Habilidade exercitada; quando ausente, vale a do próprio exercício.
+    skill: str | None = Field(default=None, max_length=16)
+
+
+class AttemptOut(BaseModel):
+    ok: bool
+    attempt_id: uuid.UUID
+    xp_earned: int
+    missions_updated: int

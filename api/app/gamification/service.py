@@ -386,8 +386,13 @@ async def update_mission_progress(
     user_id: uuid.UUID,
     mission_type: MissionType,
     increment: int = 1,
-) -> list[UserBadge]:
-    """Atualiza progresso de missão e concede XP/badge se completada."""
+) -> tuple[bool, list[UserBadge]]:
+    """Atualiza progresso de missão e concede XP/badge se completada.
+
+    Devolve `(atualizada, selos)`: `atualizada` é `False` quando não há missão
+    desse tipo hoje (as missões do dia são sorteadas) ou quando ela já foi
+    concluída.
+    """
     today = _today()
     mission = await session.scalar(
         select(UserMission).where(
@@ -397,7 +402,7 @@ async def update_mission_progress(
         )
     )
     if not mission or mission.completed:
-        return []
+        return False, []
 
     mission.progress = min(mission.target, mission.progress + increment)
     new_badges: list[UserBadge] = []
@@ -407,4 +412,4 @@ async def update_mission_progress(
         _, _, _ = await add_xp(session, gam, mission.xp_reward)
         await add_league_xp(session, gam, mission.xp_reward)
     await session.flush()
-    return new_badges
+    return True, new_badges

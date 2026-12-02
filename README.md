@@ -15,7 +15,9 @@ próprio progresso e sua própria chave.
 > embedding híbrido e sync por outbox — grounding no tutor ainda pendente)
 > e acessibilidade AA.
 > Há telas de login, convite, onboarding, área inicial, `/curriculum`,
-> `/providers` e o player de lição `/lesson/{id}` com 4 habilidades.
+> `/providers` e o player de lição `/lesson/{id}` com 4 habilidades (fala,
+> escuta, escrita e testes), pontuação determinística e progresso por
+> habilidade.
 >
 > **Configuração de modelos:** credencial (chave por provedor) é diferente de rota
 > (provedor + modelo + voz por papel). Papéis: `text`, `stt`, `tts` e `image`.
@@ -168,14 +170,62 @@ a frase avaliada.
 | `GET /curriculum?target_language=es` | unidades, lições e status (`locked`, `available`, `completed`) |
 | `GET /curriculum/units/{id}` | detalhe da unidade (403 se bloqueada) |
 | `GET /curriculum/lessons/{id}` | itens com glosa + exercícios (403 se bloqueada) |
-| `POST /curriculum/lessons/{id}/complete` | registra conclusão e XP |
+| `POST /curriculum/lessons/{id}/complete` | registra conclusão e XP (nota = média das tentativas) |
+| `POST /curriculum/exercises/{id}/attempt` | registra a tentativa: 2 XP por acerto + missão da habilidade |
 | `GET /exercises/{id}/image` | imagem do exercício de imagem (gera sob demanda e cacheia) |
 | `GET /decks?target_language=es` | baralhos oficiais do idioma |
 | `GET /decks/{id}` | cartões com glosas no idioma da interface |
 
-O progresso de lição entra em `GET /me/export` e é apagado em `DELETE /me`.
-A tela `/curriculum` mostra a trilha, uma prévia da lição e os baralhos; o
-player completo (fala, escuta, escrita e testes com IA) é a Fase 4.
+O progresso de lição e as tentativas por habilidade entram em `GET /me/export` e
+são apagados em `DELETE /me`.
+A tela `/curriculum` mostra a trilha, uma prévia da lição e os baralhos.
+
+### Player por habilidade (`/lesson/{id}`)
+
+O player despacha cada exercício pela **habilidade** (`skill`), com a
+interface traduzida no idioma ativo (pt-BR ou en-US):
+
+| Habilidade | Tipos de exercício | Como o aluno responde |
+|---|---|---|
+| **Fala** | `read_aloud`, `repeat_after`, `answer_spoken` | grava → STT do provedor → nota palavra a palavra |
+| **Escuta** | `listen_choose`, `listen_type`, `dictation` | ouve o áudio → escolhe ou escreve o que ouviu |
+| **Escrita** | `sentence_tiles`, `order_words`, `fill_blank`, `translate_write` | monta a frase, completa a lacuna ou traduz |
+| **Testes** | `multiple_choice`, `matching`, `flashcard`, `image_naming` | alternativa, pares, resposta curta ou imagem |
+
+Regras:
+
+- a comparação é **determinística** (`/tutor/score/text` e
+  `/tutor/score/pronunciation`): ignora acentos, pontuação e caixa — nenhum
+  modelo é chamado para dizer se a resposta está certa;
+- a **fala** usa o STT configurado e, se ele falhar, o reconhecimento de voz do
+  navegador; sem microfone, o aluno pode digitar a resposta;
+- o **áudio** usa o TTS configurado (incluindo o Kokoro local) e cai para a voz
+  do navegador quando não há rota;
+- cada resposta confirmada vira uma linha em `user_exercise_attempts`, dá
+  **2 XP** quando acerta e avança a missão diária da habilidade;
+- a nota da lição (em `complete`) é a média das tentativas registradas.
+
+| Arquivo | Papel |
+|---|---|
+| `components/LessonPlayer.tsx` | orquestra a lição: progresso, dica, conclusão |
+| `components/lesson/SpeakingExercise.tsx` | fala: gravação, STT e nota por palavra |
+| `components/lesson/ListeningExercise.tsx` | escuta: áudio, alternativa ou ditado |
+| `components/lesson/WritingExercise.tsx` | escrita: blocos, lacuna e tradução |
+| `components/lesson/TestingExercise.tsx` | testes: alternativa, pares, flashcard e imagem |
+| `components/lesson/useRecorder.ts` | gravação + STT (com fallback do navegador) |
+| `components/lesson/AudioPlayButton.tsx` | TTS (com fallback do navegador) |
+| `lib/lesson.ts` | leitura do `payload` do exercício por habilidade |
+
+Validação no browser (precisa da API e do front no ar):
+
+```bash
+# cria um usuário de teste com uma lição de 14 exercícios (um de cada tipo)
+cd api && PYTHONPATH=. uv run python ../scripts/seed-player-teste.py
+
+# percorre a lição respondendo tudo e confere overflow em 390/1440
+E2E_LESSON_ID=<id> node scripts/validar-player.js
+E2E_LESSON_ID=<id> E2E_LOCALE=en-US E2E_WIDTHS=390 node scripts/validar-player.js
+```
 
 ### Geração de conteúdo personalizado
 
@@ -407,7 +457,7 @@ docker compose --profile web up -d --build   # http://localhost:3110
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (166 testes)
+cd api && uv run pytest -q            # backend (198 testes)
 cd api && uv run ruff check . && uv run mypy app
 ```
 
@@ -417,6 +467,34 @@ Validação manual com a API rodando (`:8010`) e o front em `:3000`:
 cd api && PYTHONPATH=. uv run python scripts/e2e_imagem.py   # fluxo HTTP do papel imagem
 node scripts/validar-fase-c.js                              # browser: papéis, imagem e overflow 390/1440
 ```
+
+### Espaço em disco
+
+A imagem da API tem **466 MB**. Manter isso é uma tarefa contínua: um
+`docker compose build` deixa a imagem anterior sem tag, e a BuildKit guarda as
+camadas liberadas no cache de build.
+
+```bash
+./scripts/limpar-docker.sh            # imagens sem tag + cache de build
+./scripts/limpar-docker.sh --volumes  # também os volumes sem container
+```
+
+O script só remove o que nenhum container referencia: containers de pé, suas
+imagens e seus volumes ficam intactos.
+
+Dois detalhes do `api/Dockerfile` mantêm a imagem pequena e **não devem ser
+desfeitos**:
+
+- o usuário da imagem é criado **antes** dos `COPY`, e cada arquivo entra com
+  `--chown=appuser:appuser`. Um `chown -R /app` depois do `uv sync` copiaria o
+  venv inteiro para uma camada nova e dobrava o tamanho da imagem;
+- `torch` e `sentence-transformers` são um **extra opcional**
+  (`uv sync --extra qdrant`), não dependência de runtime. Eles pesam ~5 GB
+  (torch + CUDA + triton) e a API não usa embeddings — o módulo `app/qdrant`
+  ainda não entra no `main.py` (Fase 11). O import é tardio, com uma mensagem
+  clara quando o extra falta.
+
+O venv local (`api/.venv`) fica em ~390 MB pelo mesmo motivo.
 
 ## Estrutura
 
@@ -564,6 +642,8 @@ Endpoints (exigem sessão):
 | `POST /tutor/tts` | síntese de fala → base64 audio |
 | `POST /tutor/stt` | transcrição de áudio (base64) |
 | `POST /tutor/stt/upload` | transcrição via upload multipart |
+| `POST /tutor/score/pronunciation` | nota da pronúncia, palavra a palavra (0–100) |
+| `POST /tutor/score/text` | comparação de texto (ignora acentos, pontuação e caixa) |
 
 O player de lição (`/lesson/{id}`) consome essas rotas para exercícios de
 fala, escuta, escrita e testes, com fallback automático entre provedores.
@@ -597,6 +677,10 @@ MySQL é a fonte da verdade; Qdrant é índice derivado e reconstruível.
 - `embed.py` — embeddings **híbridos** (BGE-M3, 1024 dims) com busca densa + esparsa;
 - `sync.py` — `sync_outbox`, `upsert_item`, `upsert_deck`, `delete_item`, `delete_deck` e `reindex_all`;
 - `client.py` — cliente assíncrono (`AsyncQdrantClient`).
+
+> O embedder usa `torch` e `sentence-transformers`, que são **extra opcional**
+> (`uv sync --extra qdrant`): pesam ~5 GB e a API não os usa em runtime. Para
+> trabalhar no Qdrant local, instale o extra antes de rodar o worker da Fase 11.
 
 Coleção: `content_v1_bge_m3` (BGE-M3, 1024 dims, cosine). Payload indexado: `target_language`, `level`, `item_type`, `item_id`, `deck_id`, `user_id`.
 Sincronização pela tabela `content_outbox` do MySQL.

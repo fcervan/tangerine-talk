@@ -31,20 +31,24 @@ const I18nContext = createContext<I18nValue | null>(null);
 
 export default function LocaleProvider({
   initialLocale,
+  hasSession = false,
   children,
 }: {
   initialLocale: string;
+  /** Há sessão ativa? Então o idioma do servidor é a fonte da verdade. */
+  hasSession?: boolean;
   children: ReactNode;
 }) {
   const [locale, setLocaleState] = useState(() => normalizeLocale(initialLocale));
 
   useEffect(() => {
     // Com sessão ativa, o backend é a fonte da verdade. Sem sessão, a landing
-    // usa a última escolha local.
-    if (document.cookie.includes("tt_access=")) return;
+    // usa a última escolha local. O cookie de sessão é `httpOnly`, então o
+    // servidor informa se existe uma sessão (`hasSession`).
+    if (hasSession) return;
     const saved = window.localStorage.getItem("tt_locale");
     if (saved) setLocaleState(normalizeLocale(saved));
-  }, []);
+  }, [hasSession]);
 
   const setLocale = useCallback(async (next: string) => {
     const normalized = normalizeLocale(next);
