@@ -230,7 +230,7 @@ async def test_exercicio_de_imagem_fica_de_fora_sem_imagem(
 
     # A lição continua intacta; o exercício sem imagem possível é sinalizado
     # como indisponível (o player o omite).
-    assert len(detail["exercises"]) == 4
+    assert len(detail["exercises"]) == 10
     sem_imagem = next(item for item in detail["exercises"] if item["answer"] == "Carro")
     assert sem_imagem["image_available"] is False
     assert sem_imagem["image_url"] is None

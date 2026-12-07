@@ -1,14 +1,16 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import {
   apiFetch,
   jsonBody,
   type CurriculumImportResult,
+  type LearningProgram,
   type OnboardingResult,
   type ProgramMode,
+  type User,
 } from "@/lib/api";
 import type { TranslationKey } from "@/lib/i18n";
 
@@ -50,6 +52,7 @@ export default function OnboardingWizard() {
   const [goal, setGoal] = useState(15);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [routesValue, setRoutesValue] = useState<ModelRoutesValue>({
     provider_keys: [],
     model_routes: { routes: { text: [], stt: [], tts: [], image: [] } },
@@ -57,6 +60,67 @@ export default function OnboardingWizard() {
 
   const handleRoutes = useCallback((value: ModelRoutesValue) => {
     setRoutesValue(value);
+  }, []);
+
+  /**
+   * Retomar o onboarding (botão "Editar configuração" no /app) precisa mostrar
+   * o que já está salvo: idiomas, nível, modo, meta e o currículo importado.
+   */
+  useEffect(() => {
+    let active = true;
+
+    async function loadCurrent() {
+      try {
+        const [me, programs] = await Promise.all([
+          apiFetch<User>("/me"),
+          apiFetch<LearningProgram[]>("/me/programs"),
+        ]);
+        if (!active) return;
+
+        setUiLanguage(me.ui_language || "pt-BR");
+        setStudyLanguages(me.study_languages ?? []);
+        if (me.level) setLevel(me.level);
+
+        const settings = me.settings ?? {};
+        const storedMode = settings.program_mode;
+        const mode: ProgramMode =
+          storedMode === "curriculum" || storedMode === "standard"
+            ? storedMode
+            : me.program_source === "curriculum"
+              ? "curriculum"
+              : "standard";
+        setProgramMode(mode);
+
+        const storedGoal = Number(settings.daily_goal_minutes ?? 0);
+        if (storedGoal >= 5) setGoal(storedGoal);
+
+        const documentId = programs.find(
+          (program) =>
+            program.is_active &&
+            program.curriculum_document_id &&
+            program.target_language === (me.target_language ?? ""),
+        )?.curriculum_document_id;
+        if (mode === "curriculum" && documentId) {
+          try {
+            const saved = await apiFetch<CurriculumImportResult>(
+              `/me/curriculum/${documentId}`,
+            );
+            if (active) setCurriculum(saved);
+          } catch {
+            // Currículo apagado depois do onboarding: o passo pede de novo.
+          }
+        }
+      } catch {
+        // Sem /me (sessão expirada) o servidor já redireciona no middleware.
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    void loadCurrent();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const isCurriculum = programMode === "curriculum";
@@ -127,6 +191,18 @@ export default function OnboardingWizard() {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (loading) {
+    return (
+      <section className="card w-full max-w-2xl p-7 sm:p-9">
+        <p className="eyebrow">Tangerine Talk</p>
+        <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink">
+          {t("common.loading")}
+        </h1>
+        <p className="mt-2 text-sm text-body">{t("onboarding.loadingCurrent")}</p>
+      </section>
+    );
   }
 
   const levelLabel = (value: string) =>

@@ -65,6 +65,15 @@ export interface CurriculumImportResult {
   created_at: string;
 }
 
+export interface CurriculumListItem {
+  document_id: string;
+  source_type: "file" | "text" | "url";
+  title: string | null;
+  filename: string | null;
+  extracted_chars: number;
+  created_at: string;
+}
+
 export interface ProgramJob {
   id: string;
   status: string;
@@ -76,9 +85,17 @@ export interface ProgramJob {
   total_exercises: number;
   attempts: number;
   error: string | null;
+  /** Provedor/modelo que responderam a última lição gerada. */
+  last_provider: string | null;
+  last_model: string | null;
   heartbeat_at: string | null;
   started_at: string | null;
   finished_at: string | null;
+}
+
+export interface ProgramProvider {
+  provider: string;
+  model: string;
 }
 
 export interface ProgramTotals {
@@ -100,6 +117,8 @@ export interface LearningProgram {
   percent: number;
   error: string | null;
   job: ProgramJob | null;
+  /** Principal + fallbacks de texto, na ordem em que serão tentados. */
+  provider_chain: ProgramProvider[];
   created_at: string;
   finished_at: string | null;
 }
@@ -299,15 +318,38 @@ export interface TutorChatResult {
   tried: string[];
 }
 
+export interface CorrectionItem {
+  wrong: string;
+  right: string;
+  why: string;
+}
+
 export interface TutorCorrectionResult {
   ok: boolean;
   correct: boolean;
   feedback: string;
+  /** 0–100; em texto aberto é a qualidade geral. */
+  score: number;
+  summary: string;
+  items: CorrectionItem[];
+  corrected_text: string | null;
   provider: string | null;
   model: string | null;
   status: string;
   message: string;
   tried: string[];
+}
+
+export interface DeckReviewResult {
+  ok: boolean;
+  item_id: string;
+  xp_earned: number;
+  cards_today: number;
+  cards_streak_max: number;
+  daily_xp: number;
+  daily_goal: number;
+  streak: number;
+  due_date: string;
 }
 
 export interface TutorTtsResult {
@@ -360,6 +402,96 @@ export interface AttemptResult {
   attempt_id: string;
   xp_earned: number;
   missions_updated: number;
+  lesson_completed: boolean;
+  lesson_xp: number;
+  daily_xp: number;
+  daily_goal: number;
+  streak: number;
+}
+
+export interface SessionUnit {
+  id: string;
+  title: string;
+  level: string;
+  number: number;
+}
+
+export interface SkillSession {
+  lesson: CurriculumLesson;
+  unit: SessionUnit;
+  target_language: string;
+  skill: string;
+  position: number;
+  total: number;
+  items: CurriculumItem[];
+  exercises: CurriculumExercise[];
+}
+
+export type MissionType =
+  | "complete_lesson"
+  | "review_flashcards"
+  | "practice_speaking"
+  | "practice_listening"
+  | "practice_writing"
+  | "use_tutor"
+  | "maintain_streak"
+  | "cards_streak"
+  | "speaking_ok"
+  | "write_words";
+
+export interface DashboardMission {
+  id: string;
+  type: MissionType;
+  target: number;
+  progress: number;
+  completed: boolean;
+  xp_reward: number;
+}
+
+export interface DashboardBadge {
+  slug: string;
+  earned: boolean;
+  earned_at: string | null;
+}
+
+export interface DashboardLeagueEntry {
+  user_id: string;
+  name: string;
+  xp: number;
+  rank: number;
+  me: boolean;
+}
+
+export interface DashboardLesson {
+  id: string;
+  title: string;
+  status: "completed" | "current" | "locked";
+  exercise_total: number;
+  exercise_done: number;
+}
+
+export interface Dashboard {
+  user_name: string;
+  ui_language: string;
+  target_language: string | null;
+  streak: { current: number; longest: number };
+  xp: {
+    today: number;
+    goal: number;
+    week_total: number;
+    week: Array<{ day: string; xp: number }>;
+  };
+  unit: { id: string; title: string; level: string; number: number } | null;
+  lessons: DashboardLesson[];
+  next_lesson: { lesson_id: string | null; skill: string | null };
+  missions: DashboardMission[];
+  badges: DashboardBadge[];
+  league: {
+    tier: "bronze" | "silver" | "gold" | "diamond";
+    rank: number | null;
+    promotion_slots: number;
+    entries: DashboardLeagueEntry[];
+  };
 }
 export async function apiFetch<T>(
   path: string,

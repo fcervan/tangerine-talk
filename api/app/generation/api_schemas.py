@@ -77,9 +77,19 @@ class ProgramJobOut(BaseModel):
     total_exercises: int
     attempts: int
     error: str | None
+    # Provedor/modelo que responderam a última lição (None antes da primeira).
+    last_provider: str | None = None
+    last_model: str | None = None
     heartbeat_at: str | None
     started_at: str | None
     finished_at: str | None
+
+
+class ProgramProvider(BaseModel):
+    """Uma opção da cadeia de texto, na ordem em que será tentada."""
+
+    provider: str
+    model: str
 
 
 class ProgramOut(BaseModel):
@@ -95,5 +105,7 @@ class ProgramOut(BaseModel):
     percent: int
     error: str | None
     job: ProgramJobOut | None
+    # Principal + fallbacks configurados para o papel `text`.
+    provider_chain: list[ProgramProvider] = Field(default_factory=list)
     created_at: str
     finished_at: str | None

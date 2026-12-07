@@ -34,7 +34,7 @@ from ..models import (
     UserLessonProgress,
 )
 from ..models.base import utcnow
-from ..models.constants import EXERCISE_TYPE_TO_SKILL
+from ..models.constants import EXERCISE_SKILLS, EXERCISE_TYPE_TO_SKILL
 from ..providers.client import image_with_fallback, resolve_chain
 from .schemas import (
     AttemptIn,
@@ -45,11 +45,15 @@ from .schemas import (
     CurriculumOut,
     DeckListOut,
     DeckOut,
+    DeckReviewIn,
+    DeckReviewOut,
     ExerciseOut,
     ItemOut,
     LessonDetailOut,
     LessonOut,
     LessonStatus,
+    SessionOut,
+    SessionUnitOut,
     UnitDetailOut,
     UnitOut,
 )
@@ -57,8 +61,9 @@ from .schemas import (
 router = APIRouter(tags=["content"])
 
 # XP por exercício acertado: o aluno ganha progresso mesmo antes de
-# concluir a lição.
-XP_PER_CORRECT_EXERCISE = 2
+# concluir a lição. O valor fica no serviço de gamificação para a home e o
+# player usarem o mesmo número.
+XP_PER_CORRECT_EXERCISE = gamification_service.XP_PER_EXERCISE
 
 # Habilidade do exercício → missão diária que ela alimenta.
 _SKILL_MISSIONS: dict[str, MissionType] = {
@@ -187,9 +192,7 @@ def _exercise_out(
     )
 
 
-async def _published_units(
-    session: AsyncSession, target: str, user_id: uuid.UUID
-) -> list[Unit]:
+async def _published_units(session: AsyncSession, target: str, user_id: uuid.UUID) -> list[Unit]:
     """Conteúdo oficial + unidades geradas pelo próprio usuário.
 
     Programas de outros membros nunca entram: o filtro por dono é a fronteira
@@ -514,9 +517,7 @@ async def exercise_image(
         )
 
     target = chain[0]
-    image_hash = media_cache.image_hash(
-        exercise.image_prompt, settings.image_size, target.model
-    )
+    image_hash = media_cache.image_hash(exercise.image_prompt, settings.image_size, target.model)
     cached = media_cache.read(image_hash)
     if cached is not None:
         return Response(
@@ -534,9 +535,7 @@ async def exercise_image(
     )
     if not result.ok or result.image_bytes is None:
         raise HTTPException(status_code=502, detail=result.message)
-    stored = media_cache.write(
-        image_hash, result.image_bytes, result.content_type or "image/png"
-    )
+    stored = media_cache.write(image_hash, result.image_bytes, result.content_type or "image/png")
     media_cache.prune()
     return Response(
         content=stored.path.read_bytes(),
@@ -599,6 +598,15 @@ async def record_exercise_attempt(
         await gamification_service.add_xp(session, gam, xp_earned)
         await gamification_service.add_league_xp(session, gam, xp_earned)
 
+    # Contadores diários usados pelas missões da home.
+    extra: dict[str, int] = {}
+    if skill == "speaking" and (payload.correct or (payload.score or 0) >= 80):
+        extra["speaking_ok"] = 1
+    if skill == "writing" and payload.answer:
+        extra["words"] = len(payload.answer.split())
+    if extra:
+        await gamification_service.bump_daily(session, user.id, **extra)
+
     missions_updated = 0
     mission_type = _skill_mission(skill)
     if mission_type is not None:
@@ -609,12 +617,54 @@ async def record_exercise_attempt(
         )
         missions_updated = 1 if updated else 0
 
+    # Conclusão automática: todas as habilidades da lição foram tentadas.
+    lesson_completed = False
+    lesson_xp = 0
+    exercise_ids = set(
+        await session.scalars(select(Exercise.id).where(Exercise.lesson_id == lesson.id))
+    )
+    attempted_ids = set(
+        await session.scalars(
+            select(UserExerciseAttempt.exercise_id).where(
+                UserExerciseAttempt.user_id == user.id,
+                UserExerciseAttempt.lesson_id == lesson.id,
+            )
+        )
+    )
+    attempted_ids.add(exercise.id)
+    if exercise_ids and exercise_ids <= attempted_ids:
+        already = await session.scalar(
+            select(UserLessonProgress).where(
+                UserLessonProgress.user_id == user.id,
+                UserLessonProgress.lesson_id == lesson.id,
+            )
+        )
+        if already is None:
+            session.add(
+                UserLessonProgress(
+                    user_id=user.id,
+                    lesson_id=lesson.id,
+                    completed_at=utcnow(),
+                )
+            )
+            await gamification_service.record_lesson_completion(session, user.id, lesson.xp_reward)
+            lesson_completed = True
+            lesson_xp = lesson.xp_reward
+
+    gam = await gamification_service.get_or_create_gamification(session, user.id)
+    stat = await gamification_service.get_or_create_daily_stat(session, user.id)
+
     await session.commit()
     return AttemptOut(
         ok=True,
         attempt_id=attempt.id,
         xp_earned=xp_earned,
         missions_updated=missions_updated,
+        lesson_completed=lesson_completed,
+        lesson_xp=lesson_xp,
+        daily_xp=stat.xp,
+        daily_goal=gam.daily_goal_xp,
+        streak=gam.current_streak,
     )
 
 
@@ -677,6 +727,178 @@ async def complete_lesson(
     )
 
 
+@router.get("/me/session", response_model=SessionOut)
+async def skill_session(
+    user: CurrentUser,
+    session: SessionDep,
+    skill: Annotated[str, Query()],
+) -> SessionOut:
+    """Fila de exercícios de uma habilidade para as telas `/fala` etc.
+
+    A lição continua sendo a unidade de progresso, mas cada tela mostra só os
+    exercícios da sua habilidade. Quando a lição atual não tem exercícios
+    daquela habilidade, a próxima lição com conteúdo é usada.
+    """
+    if skill not in EXERCISE_SKILLS:
+        raise HTTPException(status_code=400, detail="Habilidade inválida.")
+
+    target = _target_language(user, None)
+    units = await _published_units(session, target, user.id)
+    unit_ids = [unit.id for unit in units]
+    lessons = (
+        list(
+            await session.scalars(
+                select(Lesson)
+                .where(Lesson.unit_id.in_(unit_ids), Lesson.is_published.is_(True))
+                .order_by(Lesson.order_index)
+            )
+        )
+        if unit_ids
+        else []
+    )
+    lessons_by_unit: dict[uuid.UUID, list[Lesson]] = defaultdict(list)
+    for lesson in lessons:
+        lessons_by_unit[lesson.unit_id].append(lesson)
+    ordered_lessons = [lesson for unit in units for lesson in lessons_by_unit.get(unit.id, [])]
+    completed = await _completed_ids(session, user.id, [lesson.id for lesson in lessons])
+    counts = await _exercise_counts(session, [lesson.id for lesson in lessons])
+    statuses = _unit_statuses(units, lessons_by_unit, completed)
+
+    lesson_ids = [lesson.id for lesson in lessons]
+    exercises = (
+        list(
+            await session.scalars(
+                select(Exercise)
+                .where(Exercise.lesson_id.in_(lesson_ids))
+                .order_by(Exercise.order_index)
+            )
+        )
+        if lesson_ids
+        else []
+    )
+    exercises_by_lesson: dict[uuid.UUID, list[Exercise]] = defaultdict(list)
+    for exercise in exercises:
+        exercises_by_lesson[exercise.lesson_id].append(exercise)
+
+    def effective_skill(exercise: Exercise) -> str | None:
+        return exercise.skill or EXERCISE_TYPE_TO_SKILL.get(exercise.type)
+
+    def matching(lesson: Lesson) -> list[Exercise]:
+        return [
+            exercise
+            for exercise in exercises_by_lesson.get(lesson.id, [])
+            if effective_skill(exercise) == skill
+        ]
+
+    candidates = [lesson for lesson in ordered_lessons if statuses.get(lesson.unit_id) != "locked"]
+    chosen = next(
+        (lesson for lesson in candidates if lesson.id not in completed and matching(lesson)),
+        None,
+    )
+    if chosen is None:
+        chosen = next(
+            (lesson for lesson in reversed(candidates) if matching(lesson)),
+            None,
+        )
+    if chosen is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Ainda não há exercícios desta habilidade para o seu idioma.",
+        )
+
+    filtered = matching(chosen)
+    attempted = set(
+        await session.scalars(
+            select(UserExerciseAttempt.exercise_id).where(UserExerciseAttempt.user_id == user.id)
+        )
+    )
+    position = next(
+        (index + 1 for index, exercise in enumerate(filtered) if exercise.id not in attempted),
+        len(filtered),
+    )
+
+    item_list = list(
+        await session.scalars(
+            select(Item).where(Item.lesson_id == chosen.id).order_by(Item.order_index)
+        )
+    )
+    item_ids = [item.id for item in item_list] + [
+        exercise.item_id for exercise in filtered if exercise.item_id is not None
+    ]
+    locale = _locale(user)
+    translations = await _translations(session, item_ids)
+    has_image_route = bool(await resolve_chain(session, user.id, "image"))
+    unit = next(unit for unit in units if unit.id == chosen.unit_id)
+
+    return SessionOut(
+        lesson=_lesson_out(chosen, statuses[chosen.unit_id], completed, counts.get(chosen.id, 0)),
+        unit=SessionUnitOut(
+            id=unit.id,
+            title=unit.title,
+            level=unit.level,
+            number=next(
+                index + 1 for index, candidate in enumerate(units) if candidate.id == unit.id
+            ),
+        ),
+        target_language=target,
+        skill=skill,
+        position=position,
+        total=len(filtered),
+        items=[_item_out(item, translations, locale) for item in item_list],
+        exercises=[
+            _exercise_out(exercise, translations, locale, image_available=has_image_route)
+            for exercise in filtered
+        ],
+    )
+
+
+@router.post("/decks/{deck_id}/review", response_model=DeckReviewOut)
+async def review_deck_card(
+    deck_id: uuid.UUID,
+    payload: DeckReviewIn,
+    user: CurrentUser,
+    session: SessionDep,
+) -> DeckReviewOut:
+    """Registra "Errei/Acertei" de uma carta e cria/atualiza o item SRS.
+
+    A carta do baralho é um item de vocabulário; o SRS é do usuário, então a
+    primeira revisão cria o registro e as seguintes só reagendam.
+    """
+    deck = await session.scalar(select(Deck).where(Deck.id == deck_id, Deck.is_official.is_(True)))
+    if deck is None:
+        raise HTTPException(status_code=404, detail="Baralho não encontrado.")
+    in_deck = await session.scalar(
+        select(DeckItem.item_id).where(
+            DeckItem.deck_id == deck.id, DeckItem.item_id == payload.item_id
+        )
+    )
+    if in_deck is None:
+        raise HTTPException(status_code=404, detail="Carta não encontrada.")
+
+    quality = 5 if payload.correct else 2
+    srs = await gamification_service.update_srs(session, user.id, payload.item_id, quality)
+    xp, stat, _badges = await gamification_service.record_card_result(
+        session,
+        user.id,
+        correct=payload.correct,
+        streak=payload.streak,
+    )
+    gam = await gamification_service.get_or_create_gamification(session, user.id)
+    await gamification_service.add_league_xp(session, gam, xp)
+    await session.commit()
+    return DeckReviewOut(
+        ok=True,
+        item_id=payload.item_id,
+        xp_earned=xp,
+        cards_today=stat.cards_reviewed,
+        cards_streak_max=stat.cards_streak_max,
+        daily_xp=stat.xp,
+        daily_goal=gam.daily_goal_xp,
+        streak=gam.current_streak,
+        due_date=srs.due_date,
+    )
+
+
 @router.get("/decks", response_model=DeckListOut)
 async def list_decks(
     user: CurrentUser,
@@ -691,6 +913,20 @@ async def list_decks(
             .order_by(Deck.title)
         )
     )
+    # O onboarding guarda o locale completo (`es-ES`), mas os decks oficiais
+    # nascem no código-base (`es`). Sem esse fallback a tela de cartas fica
+    # vazia para quem escolheu o idioma com região.
+    if not decks:
+        base = base_language(target)
+        decks = list(
+            await session.scalars(
+                select(Deck)
+                .where(Deck.target_language == base, Deck.is_official.is_(True))
+                .order_by(Deck.title)
+            )
+        )
+        if decks:
+            target = base
     deck_ids = [deck.id for deck in decks]
     counts: dict[uuid.UUID, int] = defaultdict(int)
     if deck_ids:

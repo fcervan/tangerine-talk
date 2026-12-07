@@ -143,6 +143,10 @@ class GenerationJob(Base):
     done_exercises: Mapped[int] = mapped_column(Integer, default=0)
     current_label: Mapped[str | None] = mapped_column(String(160), nullable=True)
     error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Provedor/modelo que responderam a última lição gerada (o fallback pode
+    # ser diferente do principal configurado).
+    last_provider: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    last_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     started_at: Mapped[datetime | None] = mapped_column(Timestamp, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(Timestamp, nullable=True)

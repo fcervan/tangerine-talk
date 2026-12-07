@@ -14,10 +14,12 @@ próprio progresso e sua própria chave.
 > (XP, streak, SRS, selos, ligas e missões), **Qdrant** (índice derivado com
 > embedding híbrido e sync por outbox — grounding no tutor ainda pendente)
 > e acessibilidade AA.
-> Há telas de login, convite, onboarding, área inicial, `/curriculum`,
-> `/providers` e o player de lição `/lesson/{id}` com 4 habilidades (fala,
-> escuta, escrita e testes), pontuação determinística e progresso por
-> habilidade.
+> Há telas de login, convite, onboarding, `/curriculum` e `/providers`. A área
+> autenticada foi redesenhada no padrão do protótipo: home em `/app` (meta de XP,
+> sequência, trilha, missões, liga e selos) e uma tela por habilidade —
+> `/fala`, `/escuta`, `/escrita` e `/cartas` — com pontuação determinística,
+> correção estruturada e progresso por usuário. O player linear
+> `/lesson/{id}` continua disponível como prévia da trilha.
 >
 > **Configuração de modelos:** credencial (chave por provedor) é diferente de rota
 > (provedor + modelo + voz por papel). Papéis: `text`, `stt`, `tts` e `image`.
@@ -49,8 +51,9 @@ npm run dev     # http://localhost:3000
 ```
 
 Rotas: `/` (landing), `/login`, `/cadastro`, `/convite/{token}`, `/onboarding`,
-`/app`, `/curriculum` e `/providers`. As quatro últimas exigem sessão; o
-middleware redireciona para o login.
+`/app`, `/fala`, `/escuta`, `/escrita`, `/cartas`, `/curriculum` e `/providers`.
+Todas as rotas autenticadas exigem sessão; o middleware redireciona para o
+login.
 
 ### Backend + banco
 
@@ -179,14 +182,47 @@ sem duplicar exercícios.
 | `GET /curriculum/units/{id}` | detalhe da unidade (403 se bloqueada) |
 | `GET /curriculum/lessons/{id}` | itens com glosa + exercícios (403 se bloqueada) |
 | `POST /curriculum/lessons/{id}/complete` | registra conclusão e XP (nota = média das tentativas) |
-| `POST /curriculum/exercises/{id}/attempt` | registra a tentativa: 2 XP por acerto + missão da habilidade |
+| `POST /curriculum/exercises/{id}/attempt` | registra a tentativa: 10 XP por acerto, contadores do dia, missão da habilidade e conclusão automática da lição |
 | `GET /exercises/{id}/image` | imagem do exercício de imagem (gera sob demanda e cacheia) |
-| `GET /decks?target_language=es` | baralhos oficiais do idioma |
+| `GET /decks?target_language=es` | baralhos oficiais do idioma (cai para o código-base, ex.: `es-ES` → `es`) |
 | `GET /decks/{id}` | cartões com glosas no idioma da interface |
+| `POST /decks/{deck_id}/review` | "Errei/Acertei" de uma carta: 5 XP, contadores do dia e SRS (SM-2) automático |
+| `GET /me/session?skill=speaking` | fila de exercícios de uma habilidade na lição corrente |
+| `GET /me/dashboard` | tudo o que a home mostra: streak, XP do dia/semana, trilha, missões, selos e liga |
 
 O progresso de lição e as tentativas por habilidade entram em `GET /me/export` e
 são apagados em `DELETE /me`.
 A tela `/curriculum` mostra a trilha, uma prévia da lição e os baralhos.
+
+### Home e telas por habilidade
+
+A área autenticada usa o layout de aplicativo (`components/app/AppShell.tsx`):
+sidebar de 248 px no desktop, header compacto e navegação inferior fixa no
+celular. `GET /me/dashboard` entrega todos os números da home em uma chamada
+(streak, XP de hoje/semana, trilha com progresso por exercício, missões, selos e
+liga), então o cliente só formata.
+
+| Tela | Arquivo | O que faz |
+|---|---|---|
+| `/app` | `components/home/HomeDashboard.tsx` | saudação, meta de XP, sequência, trilha, missões, liga e selos |
+| `/fala` | `components/practice/SpeakingPractice.tsx` | ouve o modelo, grava, recebe nota por palavra e revisa os erros |
+| `/escuta` | `components/practice/ListeningPractice.tsx` | toca o áudio (com "mais devagar"), escolhe ou digita |
+| `/escrita` | `components/practice/WritingPractice.tsx` | peças para montar a frase (`sentence_tiles`/`order_words`) ou texto aberto com correção estruturada (score, ajustes e texto corrigido) |
+| `/cartas` | `components/practice/CardsPractice.tsx` | baralho oficial com virar carta e Errei/Acertei |
+
+Decisões que valem para as quatro telas:
+
+- a meta diária é em **XP** (`user_gamification.daily_goal_xp`, padrão 50); os
+  minutos continuam só como estatística;
+- `user_daily_stats` (migração `0013`) guarda o recorte diário que a home usa
+  (XP, cartas, acertos de fala e palavras escritas);
+- a lição fecha automaticamente quando **todos** os exercícios dela foram
+  tentados, já que agora as habilidades estão em telas separadas;
+- a correção de escrita chama `/tutor/correct` com `task`/`min_words`; sem
+  provedor, o endpoint devolve score e ajustes determinísticos em vez de falhar;
+- o seed oficial ganhou exercícios **derivados** das 4 habilidades (falar, ouvir
+  e traduzir cada item), idempotentes e casados por ordem, para que `/fala`,
+  `/escuta` e `/escrita` tenham conteúdo em toda lição.
 
 ### Player por habilidade (`/lesson/{id}`)
 
@@ -210,7 +246,7 @@ Regras:
 - o **áudio** usa o TTS configurado (incluindo o Kokoro local) e cai para a voz
   do navegador quando não há rota;
 - cada resposta confirmada vira uma linha em `user_exercise_attempts`, dá
-  **2 XP** quando acerta e avança a missão diária da habilidade;
+  **10 XP** quando acerta e avança a missão diária da habilidade;
 - o enunciado de `flashcard`, `multiple_choice` e `translation` é montado no
   idioma da interface (`lesson.whatIsTranslation`, `lesson.howDoYouSay`,
   `lesson.translateTo`), usando a glosa do item; os demais tipos usam o `prompt`
@@ -261,7 +297,7 @@ consome a fila e grava as unidades, lições, itens e exercícios no MySQL.
 | `curriculum.py` | extração de PDF/DOCX/TXT/MD, texto colado e URL; outline por LLM com reserva heurística |
 | `service.py` | criação do `LearningProgram`, fila de `GenerationJob` e payload da UI |
 | `router.py` | rotas `/me/curriculum/*` e `/me/programs/*` (listar, detalhe, retry, cancelar) |
-| `api_schemas.py` | contratos HTTP da importação e dos programas |
+| `api_schemas.py` | contratos HTTP da importação e dos programas (inclui `provider_chain` e o último provedor/modelo usado) |
 | `worker.py` | fila, plano, geração por lição, validação, persistência, heartbeat e retomada |
 
 A importação aceita arquivo (PDF, DOCX, TXT, MD; até 5 MB), texto colado ou URL
@@ -275,8 +311,20 @@ em ambos os casos o usuário edita a prévia antes de confirmar.
 
 No onboarding, cada idioma estudado ganha um programa. O primeiro usa o
 currículo importado; os demais entram na fila com o blueprint do nível (o
-material é de um idioma só). Ao trocar de programa, o anterior é desativado e
-seus jobs pendentes são cancelados.
+material é de um idioma só).
+
+Salvar a configuração de novo **reaproveita** o programa quando idioma, nível,
+modo e currículo não mudaram: se ele estava `failed`/`partial`, o job volta para
+a fila e a geração continua de onde parou (as lições já gravadas são puladas).
+Só uma mudança real de configuração cria um programa novo e desativa o anterior;
+um idioma removido da seleção tem o programa cancelado. Por isso o botão do
+`/app` se chama "Editar configuração" — abrir e salvar sem alterar nada não
+descarta o que já foi gerado.
+
+O painel de geração mostra qual **provedor e modelo** responderam a última lição
+(`generation_jobs.last_provider` / `last_model`, migração `0012`) e a cadeia de
+fallback configurada para o papel `text`. Quando a cota do principal estoura, o
+fallback assume e o painel passa a exibir o provedor que de fato respondeu.
 
 O worker processa um job por vez, em etapas: `planning` (cria as 5 unidades),
 `generating` (uma lição por chamada, com 12 exercícios) e `ready`. Cada lição
@@ -368,6 +416,11 @@ outline; (7) meta diária e resumo. Tudo é gravado no MySQL e devolvido em
 `GET /me/export`; os programas e o material importado também entram na
 exportação e são apagados com a conta.
 
+Ao abrir o onboarding com uma conta já configurada ("Editar configuração"), a
+tela carrega `GET /me`, `GET /me/programs` e o currículo do programa ativo antes
+de liberar o avanço — idiomas, nível, modo, meta e outline voltam preenchidos.
+As rotas e as chaves vêm de `GET /me/providers`.
+
 O passo 3 grava duas coisas diferentes:
 
 - **chaves** (`provider_keys`) — uma por provedor, cifrada com Fernet; nunca
@@ -450,7 +503,9 @@ A aplicação tem **dois eixos independentes**:
   (`units.program_id` / `units.owner_user_id`); exercícios ganharam
   `skill` (`speaking`, `listening`, `writing`, `testing`), `payload`,
   `audio_text`, `explanation` e `source_ref`. O onboarding já cria o programa e
-  o job; a geração em background é a próxima etapa.
+  o job; a geração em background é a próxima etapa. A migração `0012` adiciona
+  `generation_jobs.last_provider` / `last_model`, preenchidos pelo worker a cada
+  lição aceita, para o painel mostrar o provedor que respondeu de fato.
 - `inference_provider` / `inference_fallbacks` — legado: refletem as rotas de
   texto (principal + fallbacks). A fonte da verdade agora é a tabela
   `provider_routes`; os tokens continuam cifrados em `provider_credentials`.
@@ -475,7 +530,7 @@ docker compose --profile web up -d --build   # http://localhost:3110
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (205 testes)
+cd api && uv run pytest -q            # backend (214 testes)
 cd api && uv run ruff check . && uv run mypy app
 ```
 
@@ -545,8 +600,9 @@ api/
                   0005 gamificação · 0006 decks/outbox · 0007 onboarding v2 ·
                   0008 escolha de provedor de inferência · 0009 rotas por papel ·
                   0010 imagens nos exercícios · 0011 programa personalizado
-                  (nível unitário, currículo, jobs e tentativas)
-  tests/          166 testes, incluindo isolamento entre usuários
+                  (nível unitário, currículo, jobs e tentativas) ·
+                  0012 último provedor/modelo usado na geração
+  tests/          214 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote e pacote estático de imagens dos exercícios

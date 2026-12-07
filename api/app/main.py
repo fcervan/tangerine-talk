@@ -21,6 +21,7 @@ from .auth.deps import SessionDep
 from .auth.router import router as auth_router
 from .config import settings
 from .content.router import router as content_router
+from .dashboard.router import router as dashboard_router
 from .db import dispose_engine
 from .gamification.router import router as gamification_router
 from .generation.router import router as generation_router
@@ -91,4 +92,5 @@ app.include_router(content_router)
 app.include_router(generation_router)
 app.include_router(media_router)
 app.include_router(gamification_router)
+app.include_router(dashboard_router)
 app.include_router(tutor_router)

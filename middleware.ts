@@ -16,5 +16,15 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/app/:path*", "/onboarding", "/providers", "/curriculum", "/lesson/:path*"],
+  matcher: [
+    "/app/:path*",
+    "/onboarding",
+    "/providers",
+    "/curriculum",
+    "/lesson/:path*",
+    "/fala",
+    "/escuta",
+    "/escrita",
+    "/cartas",
+  ],
 };

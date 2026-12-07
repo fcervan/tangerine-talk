@@ -11,7 +11,10 @@
 Tutor de idiomas com IA **gratuito, open source (MIT) e auto-hospedável**. A landing
 está pronta (copy hardcoded em **pt-BR**) e o backend já tem identidade e multiusuário.
 
-**Fase atual:** Fases 1, 2, 3, 4, 5, 6 e 8 concluídas — FastAPI, MySQL, migração, login por cookie
+**Fase atual:** Fases 1, 2, 3, 4, 5, 6 e 8 concluídas, com a **área autenticada
+redesenhada** no padrão do protótipo (home `/app` + `/fala`, `/escuta`, `/escrita`
+e `/cartas`, liga real, meta em XP e seed com exercícios derivados das 4
+habilidades). FastAPI, MySQL, migração, login por cookie
 `httpOnly`, refresh rotacionado, convites, papéis `owner`/`member`, perfil, exportação
 e exclusão de conta; **BYOK** com chave por usuário cifrada (Fernet), teste de conexão,
 cadeia de fallback e modo offline; **conteúdo versionado** com trilha, lições,
@@ -28,7 +31,7 @@ habilidade** (fala, escuta, escrita, testes) com pontuação determinística
 (sem LLM), progresso por tentativa e missões por habilidade; **enunciado do
 player bilíngue** (instrução montada no front a partir da glosa, `translation`
 como Escrita e "mostrar a resposta" só no flashcard).
-205 testes passam (incluindo isolamento entre usuários).
+214 testes passam (incluindo isolamento entre usuários).
 **Próximas fases:** conteúdo expandido (mais idiomas/níveis — falta seed de
 pt-BR e it-IT —, decks próprios), performance e qualidade. Ver seção 10.
 
@@ -67,7 +70,7 @@ npx tsc --noEmit                              # front
 
 cd api
 uv sync                                        # instala o backend
-uv run pytest -q                               # 205 testes
+uv run pytest -q                               # 214 testes
 uv run ruff check . && uv run mypy app
 uv run alembic upgrade head                    # aplica migrações no MySQL
 uv run python -m app.cli create-owner --help   # bootstrap do owner
@@ -118,8 +121,13 @@ app/
   (auth)/               # login e convite/[token]
   (app)/                # onboarding, app, curriculum e providers (área autenticada)
   globals.css           # tokens utilitários, keyframes, .bubble, .dot-grid, .marquee, reduced motion
-middleware.ts           # portão de UX: /app, /onboarding, /curriculum e /providers
+middleware.ts           # portão de UX: /app, /fala, /escuta, /escrita, /cartas,
+                        # /onboarding, /curriculum, /providers e /lesson
 components/
+  app/                  # AppShell (sidebar/header/bottom nav) e DashboardProvider
+  home/                 # HomeDashboard (/app)
+  practice/             # telas /fala, /escuta, /escrita e /cartas
+  ui/                   # RichText (<hl>) e ProgressBar
   Navbar.tsx            # header sticky, menu mobile animado
   Hero.tsx              # headline com máscara, tilt 3D, seletor de idiomas
   Features.tsx          # 4 cards (Fala, Escuta, Escrita, Testes)
@@ -161,7 +169,8 @@ api/
                          # de currículo (PDF/DOCX/TXT/MD, texto e URL com proteção
                          # SSRF), programas, rotas e worker de geração em background
   app/media/            # cache de imagens em disco (hash prompt|size|model) e rota /media/images
-  app/tutor/            # chat, correção, TTS/STT e pontuação (pronúncia/texto)
+  app/dashboard/        # GET /me/dashboard (home em uma chamada)
+  app/tutor/            # chat, correção estruturada, TTS/STT e pontuação
   app/gamification/     # XP, streak, selos, SRS (SM-2), ligas, missões
   app/qdrant/           # client, embed (BGE-M3 híbrido denso+esparso), sync por outbox
                          # — grounding no tutor, worker contínuo e testes ainda pendentes
@@ -170,7 +179,9 @@ api/
   alembic/versions/     # 0001 identidade · 0002 idiomas · 0003 BYOK · 0004 conteúdo ·
                          # 0005 gamificação · 0006 decks/outbox · 0007 onboarding v2 ·
                          # 0008 provedor de inferência · 0009 rotas por papel ·
-                         # 0010 imagens nos exercícios
+                         # 0010 imagens nos exercícios · 0011 programa personalizado ·
+                         # 0012 último provedor/modelo da geração
+                         # 0013 contadores diários + daily_goal_xp
   tests/                # SQLite em memória + httpx assíncrono
   scripts/              # e2e_imagem.py (fluxo HTTP do papel `image`)
 scripts/                # validação no browser (papéis, exercício de imagem, overflow,
@@ -308,6 +319,15 @@ A home **nunca** cita o motor — só os idiomas.
 15. **Gerador ≠ player:** `SKILL_EXERCISE_TYPES` (em `api/app/models/constants.py`) é o contrato do **gerador** (quais tipos o LLM pode emitir); `EXERCISE_TYPE_TO_SKILL` é o mapa canônico **tipo → habilidade do player**, com os legados do seed. Os dois não são a mesma lista: `translation` é legado do seed e conta como **Escrita**, mas o gerador usa `translate_write`. Mexer em um sem revisar o outro quebra a validação da lição gerada (`ExerciseDraft`).
 16. **Enunciado do player:** `payload.instruction_key` marca os tipos cujo texto é montado no front (`flashcard`, `multiple_choice`, `translation`) — o `prompt` gravado no seed é literal em pt-BR e serve de fallback. O front cruza `item_id` (devolvido pela API) com `items[].gloss` e o nome do idioma-alvo (`language.*`) para compor a instrução no idioma da interface. Conteúdo gerado (sem `instruction_key`) mantém o `prompt` intacto. "Mostrar a resposta" só existe no `flashcard`.
 17. **Seed oficial e legado:** o seed é aditivo e nunca apaga. Re-rodar `seed-content` atualiza `skill`/`payload`/tipos dos exercícios casados por ordem, mas unidades/lições de versões antigas continuam no banco (hoje: `es/saudacoes→apresentacoes` e `es/numeros`, 5 exercícios). O fallback por tipo cobre esses exercícios; não os apague sem confirmar que ninguém tem progresso.
+18. **Onboarding não é "criar do zero" depois da primeira vez:** `POST /me/onboarding` reaproveita o programa ativo quando `(idioma, nível, modo, curriculum_document_id)` não mudou — e se ele estava `failed`/`partial`, só reenfileira o job (lições gravadas são puladas). Só uma mudança real cria programa novo e desativa o anterior; idioma removido é cancelado. Não volte a chamar `create_program` incondicionalmente: isso descartaria o aproveitamento e o "Tentar de novo" deixaria de ser retomável. O `OnboardingWizard` hidrata de `/me` + `/me/programs` + currículo ativo antes de liberar o avanço — sem esse prefill o formulário volta ao padrão e parece que a configuração se perdeu.
+19. **Conteúdo por habilidade:** as telas `/fala`, `/escuta` e `/escrita` usam
+    `GET /me/session?skill=…`; o seed oficial ganhou exercícios **derivados**
+    (`read_aloud`, `listen_choose`, `translate_write`) para toda lição que não
+    tinha aquela habilidade. São idempotentes e casados por ordem — não os apague
+    nem mude a ordem sem rodar o seed de novo. A carta vale 5 XP e o exercício
+    correto vale 10 (`XP_PER_CARD`/`XP_PER_EXERCISE`), e a lição fecha quando
+    todos os exercícios dela foram tentados.
+20. **Provedor exibido ≠ provedor configurado:** `generation_jobs.last_provider` / `last_model` (migração `0012`) guardam quem **realmente** respondeu a última lição; `ProgramOut.provider_chain` é só a rota `text` configurada. Em cota estourada com fallback, os dois divergem — mostre o `last_*` como "gerando/gerado com" e a cadeia como "fallbacks".
 
 ---
 

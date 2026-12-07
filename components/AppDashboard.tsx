@@ -71,7 +71,14 @@ export default function AppDashboard() {
         ? user.ui_language
         : t(`locale.${user.ui_language}` as TranslationKey),
     },
-    { label: t("app.targetLanguage"), value: user.target_language ?? t("app.notSet") },
+    {
+      label: t("app.targetLanguage"),
+      value: user.target_language
+        ? t(`language.${user.target_language}` as TranslationKey).startsWith("language.")
+          ? user.target_language
+          : t(`language.${user.target_language}` as TranslationKey)
+        : t("app.notSet"),
+    },
     {
       label: t("app.mode"),
       value: t(monolingual ? "app.monolingual" : "app.bilingual"),

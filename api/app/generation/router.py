@@ -13,6 +13,7 @@ from ..auth.deps import CurrentUser, SessionDep
 from ..i18n import DEFAULT_LOCALE, normalize_locale, validate_target_language
 from ..models import CurriculumDocument, GenerationJob, LearningProgram, User
 from ..models.base import utcnow
+from ..providers.client import resolve_chain
 from .api_schemas import (
     CurriculumListItem,
     CurriculumOut,
@@ -37,6 +38,13 @@ from .service import latest_job, program_payload
 router = APIRouter(tags=["generation"])
 
 PREVIEW_CHARS = 600
+
+
+async def _provider_chain(session: SessionDep, user: User) -> list[dict[str, str]]:
+    """Cadeia de texto configurada (principal → fallbacks), para a UI."""
+
+    chain = await resolve_chain(session, user.id, "text")
+    return [{"provider": target.provider, "model": target.model} for target in chain]
 
 
 def _ui(user: User, value: str | None) -> str:
@@ -305,9 +313,12 @@ async def list_programs(user: CurrentUser, session: SessionDep) -> list[ProgramO
         )
     )
     items: list[ProgramOut] = []
+    chain = await _provider_chain(session, user)
     for program in programs:
         job = await latest_job(session, program.id)
-        items.append(ProgramOut.model_validate(program_payload(program, job)))
+        items.append(
+            ProgramOut.model_validate(program_payload(program, job, provider_chain=chain))
+        )
     return items
 
 
@@ -324,7 +335,10 @@ async def read_program(
     if program is None:
         raise HTTPException(status_code=404, detail="Programa não encontrado.")
     job = await latest_job(session, program.id)
-    return ProgramOut.model_validate(program_payload(program, job))
+    chain = await _provider_chain(session, user)
+    return ProgramOut.model_validate(
+        program_payload(program, job, provider_chain=chain)
+    )
 
 
 @router.post("/me/programs/{program_id}/retry", response_model=ProgramOut)
@@ -363,7 +377,10 @@ async def retry_program(
     program.is_active = True
     await session.commit()
     await session.refresh(job)
-    return ProgramOut.model_validate(program_payload(program, job))
+    chain = await _provider_chain(session, user)
+    return ProgramOut.model_validate(
+        program_payload(program, job, provider_chain=chain)
+    )
 
 
 @router.post("/me/programs/{program_id}/cancel", response_model=ProgramOut)
@@ -386,4 +403,7 @@ async def cancel_program(
         job.status = "cancelled"
         job.finished_at = utcnow()
     await session.commit()
-    return ProgramOut.model_validate(program_payload(program, job))
+    chain = await _provider_chain(session, user)
+    return ProgramOut.model_validate(
+        program_payload(program, job, provider_chain=chain)
+    )

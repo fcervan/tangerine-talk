@@ -440,6 +440,10 @@ async def _generate_draft(
                 kind="provider",
             )
 
+        # O fallback pode assumir: guarda quem realmente respondeu para o painel.
+        job.last_provider = result.provider
+        job.last_model = result.model
+
         if result.finish_reason == "length":
             # O modelo cortou a resposta no meio do JSON: aumenta o orçamento
             # e pede a lição de novo.

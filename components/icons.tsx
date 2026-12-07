@@ -1,8 +1,8 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
-type P = { className?: string; size?: number };
+type P = { className?: string; size?: number; style?: CSSProperties };
 const make = (children: ReactNode) =>
-  function Icon({ className = "", size = 22 }: P) {
+  function Icon({ className = "", size = 22, style }: P) {
     return (
       <svg
         width={size}
@@ -14,6 +14,7 @@ const make = (children: ReactNode) =>
         strokeLinecap="round"
         strokeLinejoin="round"
         className={className}
+        style={style}
         aria-hidden
       >
         {children}
@@ -32,9 +33,21 @@ export const ChatIcon = make(<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1.1-4.2A8 8
 export const TreeIcon = make(<><circle cx="12" cy="5" r="2.5" /><circle cx="5" cy="19" r="2.5" /><circle cx="19" cy="19" r="2.5" /><path d="M12 7.5V12M12 12 5 16.5M12 12l7 4.5" /></>);
 export const LockIcon = make(<><rect x="5" y="11" width="14" height="9" rx="2.5" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>);
 export const PlayIcon = make(<path d="M7 4.5v15l12-7.5z" />);
+export const SpeakerIcon = make(
+  <>
+    <path d="M11 5 6.5 8.5H3v7h3.5L11 19z" />
+    <path d="M15 9a4 4 0 0 1 0 6M17.5 6.5a7.5 7.5 0 0 1 0 11" />
+  </>,
+);
 export const PauseIcon = make(<path d="M8 5v14M16 5v14" />);
 export const CheckIcon = make(<path d="m5 12.5 4.5 4.5L19 7.5" />);
 export const StarIcon = make(<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z" />);
 export const BoltIcon = make(<path d="M13 2 4 14h7l-1 8 9-12h-7z" />);
 export const MenuIcon = make(<path d="M4 7h16M4 12h16M4 17h16" />);
 export const CloseIcon = make(<path d="M6 6l12 12M18 6 6 18" />);
+export const HomeIcon = make(<><path d="M4 11 12 4l8 7" /><path d="M6 9.5V20h12V9.5" /></>);
+export const CardsIcon = make(<><rect x="7" y="4" width="13" height="16" rx="2.5" /><path d="M4 7.5v10A2.5 2.5 0 0 0 6.5 20" /><path d="M11 10h5M11 14h3" /></>);
+export const SparkleIcon = make(<path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.3-4.1 5.9-.9L12 3.5Z" />);
+export const RotateIcon = make(<><path d="M20 12a8 8 0 1 1-2.3-5.7" /><path d="M20 4v4h-4" /></>);
+export const ClockIcon = make(<><circle cx="12" cy="13" r="7" /><path d="M12 13V9.5M10 3h4" /></>);
+export const UserIcon = make(<><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></>);

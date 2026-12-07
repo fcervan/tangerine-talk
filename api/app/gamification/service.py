@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-import random
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import (
     UserBadge,
+    UserDailyStat,
+    UserExerciseAttempt,
     UserGamification,
     UserLeagueWeek,
     UserMission,
@@ -22,9 +24,28 @@ from ..models.base import utcnow, uuid7
 from .schemas import MissionType
 
 XP_PER_LEVEL = 100
+# XP por exercício correto e por carta revisada (o que a tela mostra).
+XP_PER_EXERCISE = 10
+XP_PER_CARD = 5
 STREAK_BADGES = {7: "streak_7", 30: "streak_30", 100: "streak_100"}
 CONV_BADGES = {1: "conversations_1", 25: "conversations_25", 50: "conversations_50"}
 FIRST_BADGES = ["first_lesson", "first_deck", "week_league_win"]
+
+# Catálogo exibido na home (inclui os selos ainda não conquistados).
+# A ordem é a dos cards: os quatro do redesign vêm primeiro.
+BADGE_CATALOG: tuple[str, ...] = (
+    "streak_7",
+    "conversations_1",
+    "cards_100",
+    "listening_sharp",
+    "first_lesson",
+    "first_deck",
+    "streak_30",
+    "streak_100",
+    "conversations_25",
+    "conversations_50",
+    "week_league_win",
+)
 
 
 def _today() -> date:
@@ -50,6 +71,50 @@ async def get_or_create_gamification(session: AsyncSession, user_id: uuid.UUID) 
     session.add(g)
     await session.flush()
     return g
+
+
+async def get_or_create_daily_stat(
+    session: AsyncSession, user_id: uuid.UUID, day: date | None = None
+) -> UserDailyStat:
+    """Contadores do dia (XP, cartas, palavras…) — cria na primeira leitura."""
+    current = day or _today()
+    existing = await session.scalar(
+        select(UserDailyStat).where(
+            UserDailyStat.user_id == user_id, UserDailyStat.day == current
+        )
+    )
+    if existing is not None:
+        return existing
+    stat = UserDailyStat(id=uuid7(), user_id=user_id, day=current)
+    session.add(stat)
+    await session.flush()
+    return stat
+
+
+async def bump_daily(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    *,
+    xp: int = 0,
+    minutes: int = 0,
+    lessons: int = 0,
+    cards: int = 0,
+    speaking_ok: int = 0,
+    words: int = 0,
+    cards_streak: int = 0,
+) -> UserDailyStat:
+    """Soma contadores no dia atual e devolve o registro atualizado."""
+    stat = await get_or_create_daily_stat(session, user_id)
+    stat.xp += xp
+    stat.minutes += minutes
+    stat.lessons_completed += lessons
+    stat.cards_reviewed += cards
+    stat.speaking_ok += speaking_ok
+    stat.words_written += words
+    if cards_streak > stat.cards_streak_max:
+        stat.cards_streak_max = cards_streak
+    await session.flush()
+    return stat
 
 
 async def ensure_streak_day(
@@ -241,6 +306,8 @@ async def add_xp(
     """Adiciona XP e retorna (novo_xp, novo_level, novos_selos)."""
     gam.xp += xp
     gam.level = _level_from_xp(gam.xp)
+    if xp:
+        await bump_daily(session, gam.user_id, xp=xp)
     new_badges: list[UserBadge] = []
     # Selos de nível podem ser adicionados aqui no futuro
     return gam.xp, gam.level, new_badges
@@ -279,8 +346,9 @@ async def record_lesson_completion(
     # First lesson badge
     first_badges = await check_first_badges(session, gam, "first_lesson")
 
-    # Streak day
+    # Streak day (minutos continuam só como estatística)
     await ensure_streak_day(session, user_id, minutes=0, lessons=1)
+    await bump_daily(session, user_id, lessons=1)
 
     await session.flush()
     return gam, streak_badges + first_badges
@@ -299,7 +367,78 @@ async def record_flashcard_review(session: AsyncSession, user_id: uuid.UUID) -> 
     """Registra revisão de flashcard."""
     gam = await get_or_create_gamification(session, user_id)
     gam.total_flashcards_reviewed += 1
+    await bump_daily(session, user_id, cards=1)
+    await check_milestone_badges(session, gam)
     await session.flush()
+
+
+async def award_badge(
+    session: AsyncSession, user_id: uuid.UUID, slug: str, meta: dict[str, Any] | None = None
+) -> UserBadge | None:
+    """Concede um selo uma única vez (idempotente)."""
+    existing = await session.scalar(
+        select(UserBadge).where(UserBadge.user_id == user_id, UserBadge.slug == slug)
+    )
+    if existing is not None:
+        return None
+    badge = UserBadge(id=uuid7(), user_id=user_id, slug=slug, meta=meta or {})
+    session.add(badge)
+    return badge
+
+
+async def check_milestone_badges(
+    session: AsyncSession, gam: UserGamification
+) -> list[UserBadge]:
+    """Selos de marcos: 100 cartas e 25 escutas com boa nota."""
+    new: list[UserBadge] = []
+    if gam.total_flashcards_reviewed >= 100:
+        badge = await award_badge(
+            session,
+            gam.user_id,
+            "cards_100",
+            {"cards_at_earned": gam.total_flashcards_reviewed},
+        )
+        if badge:
+            new.append(badge)
+    listening = await session.scalar(
+        select(func.count())
+        .select_from(UserExerciseAttempt)
+        .where(
+            UserExerciseAttempt.user_id == gam.user_id,
+            UserExerciseAttempt.skill == "listening",
+            (UserExerciseAttempt.is_correct.is_(True))
+            | (UserExerciseAttempt.score >= 80),
+        )
+    )
+    if (listening or 0) >= 25:
+        badge = await award_badge(
+            session, gam.user_id, "listening_sharp", {"listening_at_earned": listening}
+        )
+        if badge:
+            new.append(badge)
+    return new
+
+
+async def record_card_result(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    *,
+    correct: bool,
+    streak: int,
+) -> tuple[int, UserDailyStat, list[UserBadge]]:
+    """Registra uma carta revisada: XP, contadores e selos.
+
+    `streak` é a sequência de acertos da sessão (usada pela missão
+    "acerte 10 cartas seguidas").
+    """
+    gam = await get_or_create_gamification(session, user_id)
+    gam.total_flashcards_reviewed += 1
+    xp = XP_PER_CARD
+    await add_xp(session, gam, xp)
+    stat = await bump_daily(session, user_id, cards=1, cards_streak=streak)
+    badges = await check_milestone_badges(session, gam)
+    await session.flush()
+    return xp, stat, badges
 
 
 async def ensure_weekly_league(session: AsyncSession, gam: UserGamification) -> None:
@@ -353,17 +492,13 @@ async def generate_daily_missions(
     if existing:
         return existing
 
-    # Seleciona 3 missões aleatórias (peso por variedade)
+    # Missões da home: métricas diretas do dia (cartas, fala e escrita).
     mission_pool = [
-        (MissionType.COMPLETE_LESSON, 1, 10),
-        (MissionType.REVIEW_FLASHCARDS, 10, 5),
-        (MissionType.PRACTICE_SPEAKING, 3, 10),
-        (MissionType.PRACTICE_LISTENING, 3, 10),
-        (MissionType.PRACTICE_WRITING, 3, 10),
-        (MissionType.USE_TUTOR, 1, 10),
-        (MissionType.MAINTAIN_STREAK, 1, 5),
+        (MissionType.CARDS_STREAK, 10, 15),
+        (MissionType.SPEAKING_OK, 5, 20),
+        (MissionType.WRITE_WORDS, 50, 25),
     ]
-    selected = random.sample(mission_pool, k=min(3, len(mission_pool)))
+    selected = mission_pool
 
     missions: list[UserMission] = []
     for mtype, target, xp_reward in selected:

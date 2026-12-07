@@ -87,6 +87,8 @@ class UserGamification(Base):
     daily_goal_minutes: Mapped[int] = mapped_column(Integer, default=15)
     minutes_today: Mapped[int] = mapped_column(Integer, default=0)
     last_minutes_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Meta diária em XP — é a que a home mostra ("30/50").
+    daily_goal_xp: Mapped[int] = mapped_column(Integer, default=50)
     # Liga semanal
     league_tier: Mapped[str] = mapped_column(String(16), default=LeagueTier.BRONZE.value)
     league_xp_this_week: Mapped[int] = mapped_column(Integer, default=0)
@@ -118,6 +120,35 @@ class UserStreakDay(Base):
     minutes: Mapped[int] = mapped_column(Integer, default=0)
     lessons_completed: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
+
+
+class UserDailyStat(Base):
+    """Contadores por dia — a fonte da home (XP do dia, semana, missões).
+
+    O XP total continua em `user_gamification`; esta tabela guarda o recorte
+    diário que antes não existia (só minutos e lições em `user_streak_days`).
+    """
+
+    __tablename__ = "user_daily_stats"
+    __table_args__ = (
+        UniqueConstraint("user_id", "day", name="uq_daily_stat_user_day"),
+        Index("ix_daily_stat_user_day", "user_id", "day"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUIDBinary, primary_key=True, default=uuid7)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUIDBinary, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    day: Mapped[date] = mapped_column(Date)
+    xp: Mapped[int] = mapped_column(Integer, default=0)
+    minutes: Mapped[int] = mapped_column(Integer, default=0)
+    lessons_completed: Mapped[int] = mapped_column(Integer, default=0)
+    cards_reviewed: Mapped[int] = mapped_column(Integer, default=0)
+    cards_streak_max: Mapped[int] = mapped_column(Integer, default=0)
+    speaking_ok: Mapped[int] = mapped_column(Integer, default=0)
+    words_written: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow, onupdate=utcnow)
 
 
 class UserBadge(Base):

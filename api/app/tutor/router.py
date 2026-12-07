@@ -7,7 +7,9 @@ Em caso de falha de todos os provedores, devolvemos status/aviso para a UI.
 from __future__ import annotations
 
 import base64
+import difflib
 import json
+from typing import Any
 
 from fastapi import APIRouter, UploadFile
 
@@ -24,6 +26,7 @@ from .schemas import (
     ChatIn,
     ChatOut,
     CorrectionIn,
+    CorrectionItemOut,
     CorrectionOut,
     PronunciationScoreIn,
     PronunciationScoreOut,
@@ -35,7 +38,7 @@ from .schemas import (
     TtsOut,
     WordScoreOut,
 )
-from .scoring import compare_text, normalize, score_words
+from .scoring import compare_text, normalize, normalize_words, score_words
 
 router = APIRouter(tags=["tutor"])
 
@@ -71,6 +74,77 @@ async def tutor_chat(payload: ChatIn, user: CurrentUser, session: SessionDep) ->
     )
 
 
+def _deterministic_correction(payload: CorrectionIn, ui: str) -> dict[str, Any]:
+    """Correção offline: score por semelhança e ajustes palavra a palavra.
+
+    Não substitui o tutor, mas garante que a tela de escrita funcione sem
+    provedor e com o mesmo formato de resposta.
+    """
+    portuguese = ui.lower().startswith("pt")
+    expected_words = normalize_words(payload.expected)
+    answer_words = normalize_words(payload.answer)
+    if expected_words:
+        matcher = difflib.SequenceMatcher(None, expected_words, answer_words, autojunk=False)
+        score = int(round(100 * matcher.ratio()))
+        items: list[CorrectionItemOut] = []
+        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+            if tag == "equal":
+                continue
+            if tag == "insert":
+                continue
+            right = " ".join(expected_words[i1:i2])
+            wrong = " ".join(answer_words[j1:j2]) or right
+            if right and wrong and right != wrong:
+                items.append(
+                    CorrectionItemOut(
+                        wrong=wrong,
+                        right=right,
+                        why=(
+                            "Na referência, esta parte aparece assim."
+                            if portuguese
+                            else "In the reference, this part reads like this."
+                        ),
+                    )
+                )
+            if len(items) >= 4:
+                break
+    else:
+        score = 70
+        items = []
+
+    if payload.min_words and len(answer_words) < payload.min_words:
+        score = min(score, 55)
+        items.insert(
+            0,
+            CorrectionItemOut(
+                wrong=str(len(answer_words)),
+                right=str(payload.min_words),
+                why=(
+                    f"O texto tem {len(answer_words)} palavras; a tarefa pede {payload.min_words}."
+                    if portuguese
+                    else (
+                        f"The text has {len(answer_words)} words; "
+                        f"the task asks for {payload.min_words}."
+                    )
+                ),
+            ),
+        )
+
+    score = max(0, min(100, score))
+    summary = (
+        "Correção automática: revise os pontos destacados."
+        if portuguese
+        else "Automatic correction: review the highlighted points."
+    )
+    return {
+        "score": score,
+        "correct": score >= 60,
+        "summary": summary,
+        "items": items[:4],
+        "corrected_text": None,
+    }
+
+
 @router.post("/tutor/correct", response_model=CorrectionOut)
 async def tutor_correct(
     payload: CorrectionIn, user: CurrentUser, session: SessionDep
@@ -81,28 +155,89 @@ async def tutor_correct(
     except ValueError:
         ui = DEFAULT_LOCALE
     target = payload.target_language or user.target_language or ""
-    system = (
-        "Você é um tutor de idiomas. Compare a resposta do aluno com a resposta "
-        "esperada e diga se está correta (aceite variações equivalentes). "
-        f"Responda no idioma da interface: {ui}. Idioma estudado: {target}. "
-        "Responda APENAS em JSON válido no formato "
-        '{"correct": true|false, "feedback": "frase curta"}.'
-    )
-    user_msg = f"Resposta esperada: {payload.expected}\nResposta do aluno: {payload.answer}\n" + (
-        f"Contexto: {payload.context}\n" if payload.context else ""
-    )
+    structured = payload.task is not None
+    if structured:
+        system = (
+            "Você é um tutor de idiomas. Corrija o texto escrito pelo aluno. "
+            f"Responda no idioma da interface: {ui}. Idioma estudado: {target}. "
+            "Responda APENAS em JSON válido no formato "
+            '{"score": 0-100, "summary": "frase curta", '
+            '"items": [{"wrong": "...", "right": "...", "why": "..."}], '
+            '"corrected_text": "..."}. '
+            "Aponte no máximo 4 ajustes e explique cada um em uma frase. "
+            "O score é a qualidade geral do texto (não é certo/errado binário)."
+        )
+        user_msg = (
+            f"Tarefa: {payload.task}\n"
+            f"Resposta do aluno: {payload.answer}\n"
+            f"Texto de referência: {payload.expected}\n"
+        )
+    else:
+        system = (
+            "Você é um tutor de idiomas. Compare a resposta do aluno com a resposta "
+            "esperada e diga se está correta (aceite variações equivalentes). "
+            f"Responda no idioma da interface: {ui}. Idioma estudado: {target}. "
+            "Responda APENAS em JSON válido no formato "
+            '{"correct": true|false, "feedback": "frase curta"}.'
+        )
+        user_msg = (
+            f"Resposta esperada: {payload.expected}\nResposta do aluno: {payload.answer}\n"
+            + (f"Contexto: {payload.context}\n" if payload.context else "")
+        )
     messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": user_msg},
     ]
     result, tried = await chat_with_fallback(
-        session, user.id, "correction", messages, temperature=0.2, max_tokens=200
+        session, user.id, "correction", messages, temperature=0.2, max_tokens=400
     )
     if not result.ok:
+        # Sem provedor: a correção determinística ainda entrega score e ajustes.
+        fallback = _deterministic_correction(payload, ui)
         return CorrectionOut(
             ok=False,
-            correct=False,
+            correct=fallback["correct"],
             feedback=result.message,
+            score=fallback["score"],
+            summary=fallback["summary"],
+            items=fallback["items"],
+            corrected_text=fallback["corrected_text"],
+            provider=result.provider,
+            model=result.model,
+            status=result.status,
+            message=result.message,
+            tried=tried,
+        )
+
+    parsed: dict[str, Any] = {}
+    try:
+        loaded = json.loads(result.content)
+        parsed = loaded if isinstance(loaded, dict) else {}
+    except (json.JSONDecodeError, TypeError):
+        parsed = {}
+
+    if structured:
+        try:
+            score = int(parsed.get("score", 0))
+        except (TypeError, ValueError):
+            score = 0
+        items = [
+            CorrectionItemOut(
+                wrong=str(item.get("wrong", "")),
+                right=str(item.get("right", "")),
+                why=str(item.get("why", "")),
+            )
+            for item in parsed.get("items", [])
+            if isinstance(item, dict) and item.get("wrong") and item.get("right")
+        ][:4]
+        return CorrectionOut(
+            ok=True,
+            correct=score >= 60,
+            feedback=str(parsed.get("summary") or result.content),
+            score=max(0, min(100, score)),
+            summary=str(parsed.get("summary") or ""),
+            items=items,
+            corrected_text=parsed.get("corrected_text") or None,
             provider=result.provider,
             model=result.model,
             status=result.status,
@@ -113,9 +248,9 @@ async def tutor_correct(
     correct = False
     feedback = result.content
     try:
-        parsed = json.loads(result.content)
-        correct = bool(parsed.get("correct"))
-        feedback = str(parsed.get("feedback") or result.content)
+        parsed_json = json.loads(result.content)
+        correct = bool(parsed_json.get("correct"))
+        feedback = str(parsed_json.get("feedback") or result.content)
     except (json.JSONDecodeError, AttributeError, TypeError):
         # modelo não seguiu o formato; tenta inferir
         lowered = result.content.lower()
@@ -124,6 +259,8 @@ async def tutor_correct(
         ok=True,
         correct=correct,
         feedback=feedback,
+        score=100 if correct else 40,
+        summary=feedback,
         provider=result.provider,
         model=result.model,
         status=result.status,

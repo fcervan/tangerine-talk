@@ -31,14 +31,30 @@ class CorrectionIn(BaseModel):
     target_language: str | None = None
     ui_language: str | None = None
     expected: str = Field(min_length=1, max_length=500)
-    answer: str = Field(min_length=1, max_length=500)
+    answer: str = Field(min_length=1, max_length=2000)
     context: str | None = Field(default=None, max_length=500)
+    # Texto aberto (ex.: "conte sobre seu fim de semana") pede correção
+    # estruturada em vez de um simples certo/errado.
+    task: str | None = Field(default=None, max_length=500)
+    min_words: int | None = Field(default=None, ge=1, le=500)
+
+
+class CorrectionItemOut(BaseModel):
+    """Um ajuste apontado pelo tutor: errado → certo e por quê."""
+
+    wrong: str
+    right: str
+    why: str
 
 
 class CorrectionOut(BaseModel):
     ok: bool
     correct: bool
     feedback: str
+    score: int = 0
+    summary: str = ""
+    items: list[CorrectionItemOut] = Field(default_factory=list)
+    corrected_text: str | None = None
     provider: str | None
     model: str | None
     status: str

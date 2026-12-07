@@ -428,6 +428,9 @@ async def test_worker_gera_programa_completo(
     assert job.status == "ready"
     assert job.done_lessons == 20
     assert job.done_exercises == 240
+    # O painel mostra quem realmente respondeu (o fake do teste).
+    assert job.last_provider == "fake"
+    assert job.last_model == "fake-model"
 
 
 async def test_conteudo_gerado_aparece_na_trilha(

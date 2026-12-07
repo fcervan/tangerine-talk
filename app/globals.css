@@ -49,10 +49,26 @@ body {
 .preserve-3d { transform-style: preserve-3d; }
 .backface-hidden { backface-visibility: hidden; -webkit-backface-visibility: hidden; }
 
+/* ── Movimento das telas de prática (mesmo vocabulário do redesign) ── */
+.flip-3d { perspective: 1200px; }
+
+@keyframes wave { 0%, 100% { transform: scaleY(0.35); } 50% { transform: scaleY(1); } }
+.anim-wave { transform-origin: 50%; animation: wave 1s ease-in-out infinite; }
+
+@keyframes pulse-ring { 0% { opacity: 0.5; transform: scale(1); } 100% { opacity: 0; transform: scale(1.7); } }
+.anim-ring { animation: pulse-ring 1.4s ease-out infinite; }
+
+@keyframes pop { 0% { opacity: 1; transform: translateY(0) scale(1); } 100% { opacity: 0; transform: translateY(-120px) scale(0.6); } }
+.anim-pop { animation: pop 1.2s ease-out forwards; }
+
 @keyframes marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 .marquee { animation: marquee 38s linear infinite; }
 .marquee:hover { animation-play-state: paused; }
 
 @media (prefers-reduced-motion: reduce) {
   .marquee { animation: none; }
+  .anim-wave,
+  .anim-ring,
+  .anim-pop { animation: none; }
+  .anim-pop { opacity: 0; }
 }

@@ -137,7 +137,7 @@ async def test_tentativa_registrada_e_missao_avanca(
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["ok"] is True
-    assert body["xp_earned"] == 2
+    assert body["xp_earned"] == 10
     assert body["missions_updated"] == 1
 
     attempts = list(await session.scalars(select(UserExerciseAttempt)))
@@ -152,7 +152,7 @@ async def test_tentativa_registrada_e_missao_avanca(
 
     gam = await session.scalar(select(UserGamification))
     assert gam is not None
-    assert gam.xp == 2
+    assert gam.xp == 10
 
 
 async def test_tentativa_incorreta_nao_da_xp(

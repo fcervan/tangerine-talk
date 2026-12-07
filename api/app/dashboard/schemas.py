@@ -1,0 +1,96 @@
+"""Esquemas do painel inicial (`GET /me/dashboard`).
+
+Tudo o que a home mostra em uma única resposta: streak, XP do dia/semana,
+trilha com progresso por exercício, missões, selos e liga. Nenhum campo é
+calculado no cliente — o layout só formata.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime
+
+from pydantic import BaseModel, Field
+
+from ..gamification.schemas import BadgeSlug, LeagueTier, MissionType
+
+
+class WeekXpOut(BaseModel):
+    day: date
+    xp: int
+
+
+class DashboardXpOut(BaseModel):
+    today: int
+    goal: int
+    week_total: int
+    week: list[WeekXpOut] = Field(default_factory=list)
+
+
+class DashboardStreakOut(BaseModel):
+    current: int
+    longest: int
+
+
+class DashboardUnitOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    level: str
+    number: int
+
+
+class DashboardLessonOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    status: str
+    exercise_total: int
+    exercise_done: int
+
+
+class DashboardNextLessonOut(BaseModel):
+    lesson_id: uuid.UUID | None = None
+    skill: str | None = None
+
+
+class DashboardMissionOut(BaseModel):
+    id: uuid.UUID
+    type: MissionType
+    target: int
+    progress: int
+    completed: bool
+    xp_reward: int
+
+
+class DashboardBadgeOut(BaseModel):
+    slug: BadgeSlug
+    earned: bool
+    earned_at: datetime | None = None
+
+
+class DashboardLeagueEntryOut(BaseModel):
+    user_id: str
+    name: str
+    xp: int
+    rank: int
+    me: bool
+
+
+class DashboardLeagueOut(BaseModel):
+    tier: LeagueTier
+    rank: int | None
+    promotion_slots: int
+    entries: list[DashboardLeagueEntryOut] = Field(default_factory=list)
+
+
+class DashboardOut(BaseModel):
+    user_name: str
+    ui_language: str
+    target_language: str | None
+    streak: DashboardStreakOut
+    xp: DashboardXpOut
+    unit: DashboardUnitOut | None = None
+    lessons: list[DashboardLessonOut] = Field(default_factory=list)
+    next_lesson: DashboardNextLessonOut
+    missions: list[DashboardMissionOut] = Field(default_factory=list)
+    badges: list[DashboardBadgeOut] = Field(default_factory=list)
+    league: DashboardLeagueOut

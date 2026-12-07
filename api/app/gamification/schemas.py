@@ -19,6 +19,8 @@ class BadgeSlug(StrEnum):
     FIRST_LESSON = "first_lesson"
     FIRST_DECK = "first_deck"
     WEEK_LEAGUE_WIN = "week_league_win"
+    CARDS_100 = "cards_100"
+    LISTENING_SHARP = "listening_sharp"
 
 
 class LeagueTier(StrEnum):
@@ -36,11 +38,24 @@ class MissionType(StrEnum):
     PRACTICE_WRITING = "practice_writing"
     USE_TUTOR = "use_tutor"
     MAINTAIN_STREAK = "maintain_streak"
+    # Missões da home nova (métricas diárias).
+    CARDS_STREAK = "cards_streak"
+    SPEAKING_OK = "speaking_ok"
+    WRITE_WORDS = "write_words"
 
 
 class BadgeOut(BaseModel):
     slug: BadgeSlug
     earned_at: datetime
+    meta: dict[str, Any] = Field(default_factory=dict)
+
+
+class BadgeCatalogOut(BaseModel):
+    """Item do catálogo: o selo existe, mas pode ainda não ter sido conquistado."""
+
+    slug: BadgeSlug
+    earned: bool
+    earned_at: datetime | None = None
     meta: dict[str, Any] = Field(default_factory=dict)
 
 

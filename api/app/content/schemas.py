@@ -8,7 +8,7 @@ usuário.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -108,6 +108,27 @@ class DeckListOut(BaseModel):
     decks: list[DeckOut]
 
 
+class DeckReviewIn(BaseModel):
+    """Resultado de uma carta: o aluno diz se acertou ou errou."""
+
+    item_id: uuid.UUID
+    correct: bool
+    # Acertos seguidos nesta sessão (missão "acerte 10 cartas seguidas").
+    streak: int = Field(default=0, ge=0)
+
+
+class DeckReviewOut(BaseModel):
+    ok: bool
+    item_id: uuid.UUID
+    xp_earned: int
+    cards_today: int
+    cards_streak_max: int
+    daily_xp: int
+    daily_goal: int
+    streak: int
+    due_date: date
+
+
 class CompleteIn(BaseModel):
     score: int | None = Field(default=None, ge=0, le=100)
 
@@ -135,3 +156,32 @@ class AttemptOut(BaseModel):
     attempt_id: uuid.UUID
     xp_earned: int
     missions_updated: int
+    # A lição fecha quando o último exercício dela é tentado (as telas são
+    # divididas por habilidade, então a conclusão não pode depender de uma
+    # tela única).
+    lesson_completed: bool = False
+    lesson_xp: int = 0
+    daily_xp: int = 0
+    daily_goal: int = 0
+    streak: int = 0
+
+
+class SessionUnitOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    level: str
+    number: int
+
+
+class SessionOut(BaseModel):
+    """Uma fila de exercícios de uma habilidade (tela /fala, /escuta…)."""
+
+    lesson: LessonOut
+    unit: SessionUnitOut
+    target_language: str
+    skill: str
+    # Exercício atual (1-based) dentro dos exercícios daquela habilidade.
+    position: int
+    total: int
+    items: list[ItemOut]
+    exercises: list[ExerciseOut]

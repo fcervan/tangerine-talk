@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 import pytest
@@ -10,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.i18n import base_language, exercise_mode, normalize_locale
-from app.models import User
+from app.models import GenerationJob, LearningProgram, User
 
 from .helpers import login, make_user
 
@@ -343,3 +344,160 @@ async def test_onboarding_de_um_usuario_nao_altera_o_outro(
     assert me.json()["target_language"] is None
     assert me.json()["onboarding_completed"] is False
     assert me.json()["inference_provider"] is None
+
+
+async def _programs(session: AsyncSession) -> list[LearningProgram]:
+    return list(
+        await session.scalars(
+            select(LearningProgram).order_by(LearningProgram.created_at)
+        )
+    )
+
+
+async def test_onboarding_reutiliza_o_programa_ao_salvar_de_novo(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    """Salvar a mesma configuração não recria nem descarta o que já foi gerado."""
+    await make_user(session, "reuso@example.com")
+    await login(client, "reuso@example.com")
+    payload = onboarding_payload(
+        study_languages=["ja-JP", "en-US"],
+        level="A1",
+        program_mode="standard",
+    )
+
+    first = (await client.post("/me/onboarding", json=payload)).json()
+    program_id = uuid.UUID(first["program_ids"][0])
+    program = await session.scalar(
+        select(LearningProgram).where(LearningProgram.id == program_id)
+    )
+    assert program is not None
+    job = await session.scalar(
+        select(GenerationJob).where(GenerationJob.program_id == program.id)
+    )
+    assert job is not None
+    # Simula uma falha de cota: o programa fica retomável.
+    program.status = "failed"
+    program.error = "cota esgotada"
+    job.status = "failed"
+    job.error = "cota esgotada"
+    job.attempts = 1
+    await session.commit()
+
+    second = (await client.post("/me/onboarding", json=payload)).json()
+
+    assert second["program_ids"] == first["program_ids"]
+    programs = await _programs(session)
+    assert len(programs) == 2
+
+    await session.refresh(program)
+    assert program.is_active is True
+    assert program.status == "queued"
+    assert program.error is None
+    await session.refresh(job)
+    assert job.status == "queued"
+    assert job.error is None
+    assert job.attempts == 2
+
+
+async def test_onboarding_recria_o_programa_quando_o_nivel_muda(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    await make_user(session, "nivel@example.com")
+    await login(client, "nivel@example.com")
+
+    first = (
+        await client.post(
+            "/me/onboarding",
+            json=onboarding_payload(study_languages=["ja-JP"], level="A1"),
+        )
+    ).json()
+    second = (
+        await client.post(
+            "/me/onboarding",
+            json=onboarding_payload(study_languages=["ja-JP"], level="B1"),
+        )
+    ).json()
+
+    assert second["program_ids"] != first["program_ids"]
+    old_id = uuid.UUID(first["program_ids"][0])
+    old = await session.scalar(
+        select(LearningProgram).where(LearningProgram.id == old_id)
+    )
+    assert old is not None
+    assert old.is_active is False
+    assert old.status == "cancelled"
+
+    active = [
+        program
+        for program in await _programs(session)
+        if program.target_language == "ja-JP" and program.is_active
+    ]
+    assert len(active) == 1
+    assert active[0].level == "B1"
+
+
+async def test_onboarding_desativa_o_programa_do_idioma_removido(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    await make_user(session, "remove@example.com")
+    await login(client, "remove@example.com")
+
+    await client.post(
+        "/me/onboarding",
+        json=onboarding_payload(
+            study_languages=["ja-JP", "en-US"], level="A1", program_mode="standard"
+        ),
+    )
+    response = await client.post(
+        "/me/onboarding",
+        json=onboarding_payload(
+            study_languages=["ja-JP"], level="A1", program_mode="standard"
+        ),
+    )
+    assert response.status_code == 200, response.text
+
+    english = [
+        program
+        for program in await _programs(session)
+        if program.target_language == "en-US"
+    ]
+    assert english
+    assert all(program.is_active is False for program in english)
+    assert all(program.status == "cancelled" for program in english)
+
+
+async def test_programas_expoem_a_cadeia_de_provedores(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    await make_user(session, "cadeia@example.com")
+    await login(client, "cadeia@example.com")
+    await client.post(
+        "/me/onboarding",
+        json=onboarding_payload(
+            study_languages=["ja-JP"],
+            provider_keys=[
+                {"provider": "groq", "api_key": "gsk-teste"},
+                {"provider": "openrouter", "api_key": "sk-or-teste"},
+            ],
+            model_routes={
+                "routes": {
+                    "text": [
+                        {"provider": "groq", "model": "llama-3.3-70b-versatile"},
+                        {"provider": "openrouter", "model": "meta-llama/llama-3.1-70b"},
+                    ]
+                }
+            },
+        ),
+    )
+
+    response = await client.get("/me/programs")
+
+    assert response.status_code == 200, response.text
+    program = response.json()[0]
+    assert program["provider_chain"] == [
+        {"provider": "groq", "model": "llama-3.3-70b-versatile"},
+        {"provider": "openrouter", "model": "meta-llama/llama-3.1-70b"},
+    ]
+    assert program["job"]["last_provider"] is None
+    assert program["job"]["last_model"] is None

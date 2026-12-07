@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { apiFetch, type LearningProgram } from "@/lib/api";
+import { apiFetch, type LearningProgram, type ProviderList } from "@/lib/api";
 import type { TranslationKey } from "@/lib/i18n";
 
 import { useI18n } from "./LocaleProvider";
@@ -49,6 +49,26 @@ export default function ProgramProgress() {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  const [providerLabels, setProviderLabels] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    let active = true;
+    apiFetch<ProviderList>("/me/providers")
+      .then((data) => {
+        if (!active) return;
+        const labels: Record<string, string> = {};
+        for (const item of data.catalog) labels[item.slug] = item.label;
+        setProviderLabels(labels);
+      })
+      .catch(() => {
+        // Sem catálogo a UI mostra o slug do provedor.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const providerLabel = (slug: string) => providerLabels[slug] ?? slug;
 
   useEffect(() => {
     let active = true;
@@ -121,12 +141,45 @@ export default function ProgramProgress() {
                   </span>
                 </div>
 
+                {program.provider_chain.length > 0 ? (
+                  <p className="mt-1 text-xs text-body">
+                    {program.job?.last_provider
+                      ? t(
+                          pending
+                            ? "app.generationProviderNow"
+                            : "app.generationProviderLast",
+                          {
+                            provider: providerLabel(program.job.last_provider),
+                            model: program.job.last_model ?? "",
+                          },
+                        )
+                      : t("app.generationProviderPlanned", {
+                          provider: providerLabel(program.provider_chain[0].provider),
+                          model: program.provider_chain[0].model,
+                        })}
+                    {program.provider_chain.length > 1 ? (
+                      <>
+                        {" · "}
+                        {t("app.generationFallback", {
+                          chain: program.provider_chain
+                            .slice(1)
+                            .map(
+                              (entry) =>
+                                `${providerLabel(entry.provider)} (${entry.model})`,
+                            )
+                            .join(" → "),
+                        })}
+                      </>
+                    ) : null}
+                  </p>
+                ) : null}
+
                 <div
                   className="mt-2 h-2 w-full overflow-hidden rounded-full bg-mist"
                   role="progressbar"
-                  aria-valuenow={program.percent}
                   aria-valuemin={0}
                   aria-valuemax={100}
+                  aria-valuenow={program.percent}
                   aria-label={t("app.generationTitle")}
                 >
                   <div

@@ -108,7 +108,11 @@ def percent(done: int, total: int) -> int:
     return min(100, round(done * 100 / total))
 
 
-def program_payload(program: LearningProgram, job: GenerationJob | None = None) -> dict[str, Any]:
+def program_payload(
+    program: LearningProgram,
+    job: GenerationJob | None = None,
+    provider_chain: list[dict[str, str]] | None = None,
+) -> dict[str, Any]:
     """Formato estável para a UI, sem expor modelos internos do banco."""
 
     return {
@@ -133,6 +137,7 @@ def program_payload(program: LearningProgram, job: GenerationJob | None = None) 
         },
         "percent": percent(program.generated_exercises, program.total_exercises),
         "error": program.error,
+        "provider_chain": list(provider_chain or []),
         "job": {
             "id": str(job.id),
             "status": job.status,
@@ -144,6 +149,8 @@ def program_payload(program: LearningProgram, job: GenerationJob | None = None) 
             "total_exercises": job.total_exercises,
             "attempts": job.attempts,
             "error": job.error,
+            "last_provider": job.last_provider,
+            "last_model": job.last_model,
             "heartbeat_at": job.heartbeat_at.isoformat() if job.heartbeat_at else None,
             "started_at": job.started_at.isoformat() if job.started_at else None,
             "finished_at": job.finished_at.isoformat() if job.finished_at else None,

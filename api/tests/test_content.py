@@ -42,7 +42,7 @@ async def first_units(client: AsyncClient) -> list[dict[str, Any]]:
 
 async def test_seed_e_idempotente(session: AsyncSession) -> None:
     first = await seed_content(session, target_language="es")
-    assert first == {"units": 10, "lessons": 18, "items": 65, "exercises": 50, "decks": 2}
+    assert first == {"units": 10, "lessons": 18, "items": 65, "exercises": 138, "decks": 2}
     second = await seed_content(session, target_language="es")
     assert not any(second.values())
 
@@ -62,7 +62,7 @@ async def test_seed_e_aditivo_completa_sem_duplicar(session: AsyncSession) -> No
 
     assert counts == {"units": 0, "lessons": 0, "items": 0, "exercises": 1, "decks": 0}
     total = await session.scalar(select(func.count()).select_from(Exercise))
-    assert total == 50
+    assert total == 138
 
 
 async def test_seed_cobre_todos_os_idiomas_do_conteudo(session: AsyncSession) -> None:
@@ -97,7 +97,8 @@ async def test_trilha_respeita_pre_requisito(client: AsyncClient, session: Async
         "available",
         "available",
     ]
-    assert units[0]["lessons"][0]["exercise_count"] == 4  # 4 exercícios na primeira lição
+    # 4 do seed + 4 derivados (escrita já existia)
+    assert units[0]["lessons"][0]["exercise_count"] == 8
     locked_lesson = units[1]["lessons"][0]["id"]
 
     detail = await client.get(f"/curriculum/lessons/{locked_lesson}")

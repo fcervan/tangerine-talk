@@ -8,6 +8,7 @@ a frase estudada permanece sempre no idioma alvo.
 
 from __future__ import annotations
 
+import uuid
 from typing import Any, NotRequired, TypedDict
 
 from sqlalchemy import select
@@ -5097,6 +5098,7 @@ async def seed_content(
                     item_lesson[key] = (lesson, index)
 
         items_by_key: dict[str, Item] = {}
+        items_by_lesson: dict[uuid.UUID, list[Item]] = {}
         for item_spec in ITEMS:
             # Item sem lição não entra no currículo: o seed nunca quebra por
             # conteúdo órfão.
@@ -5126,6 +5128,7 @@ async def seed_content(
                 item.example = item_spec["example"]
                 item.order_index = index
             items_by_key[item_spec["key"]] = item
+            items_by_lesson.setdefault(lesson.id, []).append(item)
 
             glosses = await session.scalars(
                 select(ItemTranslation).where(ItemTranslation.item_id == item.id)
@@ -5186,6 +5189,93 @@ async def seed_content(
                         existing.payload = payload
                         existing.image_prompt = exercise_spec.get("image_prompt")
                         existing.image_static = exercise_spec.get("image_static")
+
+        # 4b. Exercícios derivados das 4 habilidades.
+        #
+        # O seed oficial nasceu só com exercícios de teste (flashcards,
+        # múltipla escolha). As telas /fala, /escuta e /escrita precisam de
+        # conteúdo em toda lição, então cada lição sem exercício de uma
+        # habilidade ganha exercícios derivados dos próprios itens:
+        # falar a palavra, ouvi-la e traduzi-la. É determinístico e idempotente
+        # (casado por ordem), como o resto do seed.
+        language_pool = sorted(
+            {item.front_text for items in items_by_lesson.values() for item in items}
+        )
+        for unit_spec in UNITS:
+            for lesson_spec in unit_spec["lessons"]:
+                lesson = lesson_by_slug[lesson_spec["slug"]]
+                lesson_items = items_by_lesson.get(lesson.id, [])
+                if not lesson_items:
+                    continue
+                existing_rows = list(
+                    await session.scalars(
+                        select(Exercise).where(Exercise.lesson_id == lesson.id)
+                    )
+                )
+                covered = {row.skill for row in existing_rows}
+                next_order = max((row.order_index for row in existing_rows), default=0) + 1
+                for skill in ("speaking", "listening", "writing"):
+                    if skill in covered:
+                        continue
+                    for item in lesson_items[:2]:
+                        if skill == "speaking":
+                            exercise_type = "read_aloud"
+                            prompt = item.front_text
+                            derived_payload: dict[str, Any] = {
+                                "expected": item.front_text,
+                                "min_score": 60,
+                            }
+                            options = None
+                            audio_text = None
+                        elif skill == "listening":
+                            exercise_type = "listen_choose"
+                            prompt = "O que você ouviu?"
+                            distractors = [
+                                text for text in language_pool if text != item.front_text
+                            ][:2]
+                            options = [item.front_text, *distractors]
+                            derived_payload = {"instruction_key": "listen_choose"}
+                            audio_text = item.front_text
+                        else:
+                            exercise_type = "translate_write"
+                            prompt = item.front_text
+                            derived_payload = {"instruction_key": "translation"}
+                            options = None
+                            audio_text = None
+                        row = await session.scalar(
+                            select(Exercise).where(
+                                Exercise.lesson_id == lesson.id,
+                                Exercise.order_index == next_order,
+                            )
+                        )
+                        if row is None:
+                            session.add(
+                                Exercise(
+                                    id=uuid7(),
+                                    lesson_id=lesson.id,
+                                    item_id=item.id,
+                                    type=exercise_type,
+                                    skill=skill,
+                                    prompt=prompt,
+                                    answer=item.front_text,
+                                    options=options,
+                                    payload=derived_payload,
+                                    audio_text=audio_text,
+                                    order_index=next_order,
+                                )
+                            )
+                            total["exercises"] += 1
+                        else:
+                            row.item_id = item.id
+                            row.type = exercise_type
+                            row.skill = skill
+                            row.prompt = prompt
+                            row.answer = item.front_text
+                            row.options = options
+                            row.payload = derived_payload
+                            row.audio_text = audio_text
+                        next_order += 1
+        await session.flush()
 
         for deck_spec in DECKS:
             existing = await session.scalar(

@@ -78,6 +78,13 @@ export function minScore(exercise: CurriculumExercise): number {
   return Math.max(0, Math.min(100, Math.round(value)));
 }
 
+/** Mínimo de palavras de um texto aberto (padrão 20, como no design). */
+export function minWords(exercise: CurriculumExercise): number {
+  const value = numberField(payloadOf(exercise), "min_words");
+  if (value === null) return 20;
+  return Math.max(1, Math.round(value));
+}
+
 /** Blocos embaralháveis (`sentence_tiles` e `order_words`). */
 export function tilesOf(exercise: CurriculumExercise): string[] {
   const payload = payloadOf(exercise);

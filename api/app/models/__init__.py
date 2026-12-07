@@ -14,6 +14,7 @@ from .content import (
 )
 from .gamification import (
     UserBadge,
+    UserDailyStat,
     UserGamification,
     UserLeagueWeek,
     UserMission,
@@ -48,6 +49,7 @@ __all__ = [
     "Unit",
     "User",
     "UserBadge",
+    "UserDailyStat",
     "UserExerciseAttempt",
     "UserGamification",
     "UserLeagueWeek",

@@ -28,7 +28,7 @@ from ..auth.schemas import (
 )
 from ..config import settings
 from ..generation.schemas import CurriculumOutline
-from ..generation.service import create_program
+from ..generation.service import create_program, deactivate_user_programs, latest_job
 from ..i18n import exercise_mode
 from ..mail import send_invite
 from ..models import (
@@ -203,8 +203,10 @@ async def onboarding(
             raise HTTPException(status_code=404, detail="Currículo não encontrado.")
 
     user.ui_language = payload.ui_language
-    user.target_language = payload.study_languages[0]
-    user.study_languages = payload.study_languages
+    # Sem idioma repetido: cada um vira um programa.
+    languages = list(dict.fromkeys(payload.study_languages))
+    user.target_language = languages[0]
+    user.study_languages = languages
     user.level = level
     user.level_band = _BAND_FROM_LEVEL[level]
     user.program_source = "curriculum" if mode == "curriculum" else "topics"
@@ -256,9 +258,49 @@ async def onboarding(
 
     # Um programa por idioma: o primeiro usa o currículo importado; os demais
     # ficam na fila com o blueprint do nível (o currículo é de um idioma só).
+    # Salvar de novo com a mesma configuração **retoma** o programa existente:
+    # o que já foi gerado não é descartado.
+    active = {
+        program.target_language: program
+        for program in await session.scalars(
+            select(LearningProgram)
+            .where(
+                LearningProgram.user_id == user.id,
+                LearningProgram.is_active.is_(True),
+            )
+            .order_by(LearningProgram.created_at)
+        )
+    }
     programs = []
-    for index, language in enumerate(payload.study_languages):
+    for index, language in enumerate(languages):
         program_mode = "curriculum" if index == 0 and mode == "curriculum" else "standard"
+        document_id = (
+            curriculum_document.id
+            if program_mode == "curriculum" and curriculum_document is not None
+            else None
+        )
+        current = active.get(language)
+        if (
+            current is not None
+            and current.level == level
+            and current.mode == program_mode
+            and current.curriculum_document_id == document_id
+        ):
+            if current.status in {"failed", "partial"}:
+                job = await latest_job(session, current.id)
+                if job is not None:
+                    job.status = "queued"
+                    job.stage = "queued"
+                    job.current_label = "Aguardando na fila"
+                    job.error = None
+                    job.attempts += 1
+                    job.finished_at = None
+                    job.heartbeat_at = None
+                    job.started_at = None
+                current.status = "queued"
+                current.error = None
+            programs.append(current)
+            continue
         program, _job = await create_program(
             session,
             user_id=user.id,
@@ -269,10 +311,15 @@ async def onboarding(
         )
         programs.append(program)
 
+    # Idioma removido da seleção: para de gerar e desativa o programa.
+    for language in active:
+        if language not in languages:
+            await deactivate_user_programs(session, user.id, language)
+
     await session.commit()
 
     data = UserOut.model_validate(user).model_dump()
-    data["exercise_mode"] = exercise_mode(payload.ui_language, payload.study_languages[0])
+    data["exercise_mode"] = exercise_mode(payload.ui_language, languages[0])
     data["program_ids"] = [program.id for program in programs]
     data["active_program_id"] = programs[0].id if programs else None
     return OnboardingOut.model_validate(data)

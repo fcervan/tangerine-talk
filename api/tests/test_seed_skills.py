@@ -89,7 +89,13 @@ async def test_seed_marca_a_instrucao_localizada(session: AsyncSession) -> None:
     com_chave = {
         row.type for row in rows if (row.payload or {}).get("instruction_key")
     }
-    assert com_chave == {"flashcard", "multiple_choice", "translation"}
+    assert com_chave == {
+        "flashcard",
+        "multiple_choice",
+        "translation",
+        "translate_write",
+        "listen_choose",
+    }
 
     for row in rows:
         if row.type in {"flashcard", "multiple_choice", "translation"}:
