@@ -22,8 +22,8 @@ exercícios, glossas por `ui_language`, decks oficiais e progresso por usuário;
 **tutor de IA** com chat, correção, TTS/STT, player de lição com 4 habilidades e
 fallback automático entre provedores; **gamificação** com XP, streak, SRS (SM-2),
 selos, ligas semanais e missões diárias; **Qdrant** com cliente, embedding
-híbrido (BGE-M3, denso+esparso) e sync por outbox — **grounding no tutor,
-worker contínuo e testes ainda pendentes** (Fase 11); **rota por papel**
+híbrido (BGE-M3, denso+esparso), worker do outbox, busca híbrida, grounding no
+tutor e reindex blue/green (Fase 11); **rota por papel**
 (`provider_routes`: texto/STT/TTS/imagem) e **motor de voz local** (Kokoro/ONNX,
 sem chave, modelo em volume); **geração de programas** com worker em background,
 reparo determinístico do conteúdo gerado e painel de progresso; **player por
@@ -31,12 +31,12 @@ habilidade** (fala, escuta, escrita, testes) com pontuação determinística
 (sem LLM), progresso por tentativa e missões por habilidade; **enunciado do
 player bilíngue** (instrução montada no front a partir da glosa, `translation`
 como Escrita e "mostrar a resposta" só no flashcard).
-246 testes passam (incluindo isolamento entre usuários).
+251 testes passam (incluindo isolamento entre usuários).
 **Performance (Fase 9):** landing em 165 kB de First Load JS com GSAP/Lenis sob
 demanda, Web Vitals com opt-in (sem dados pessoais), copy da landing em
 `landing.*` (pt-BR/en-US) e 11 testes E2E.
-**Próximas fases:** conteúdo expandido (níveis B1-C2, importação Anki) e
-integração completa do Qdrant. Ver seção 10.
+**Próximas fases:** TTS/STT dedicado, cenários, notificações e certificados.
+Ver seção 10.
 
 ---
 
@@ -73,7 +73,7 @@ npx tsc --noEmit                              # front
 
 cd api
 uv sync                                        # instala o backend
-uv run pytest -q                               # 246 testes
+uv run pytest -q                               # 251 testes
 uv run ruff check . && uv run mypy app
 uv run alembic upgrade head                    # aplica migrações no MySQL
 uv run python -m app.cli create-owner --help   # bootstrap do owner
@@ -464,14 +464,12 @@ Roadmap **sugerido** — o que ainda não está fechado:
     - Importação de decks: ✅ CSV, JSON e Anki `.apkg` (SQLite legado)
     - Decks próprios do usuário: ✅ CRUD, cartas, SRS próprio e revisão
 
-11. ⬜ **Qdrant integração completa** (Fase 11)
-    - Já existe: `app/qdrant/` com `embed_hybrid` (BGE-M3 denso+esparso),
-      `sync_outbox`, `upsert_item/deck`, `delete_*` e `reindex_all`
-    - Worker contínuo outbox sync MySQL → Qdrant (hoje só a função existe)
-    - Grounding do tutor via Qdrant (busca itens/regras da lição atual)
-    - Busca híbrida (denso + esparso/BM25) no caminho de consulta
-    - Reindexação blue/green
-    - Testes do sync e da busca (hoje não há nenhum)
+11. ✅ **Qdrant integração completa** — Fase 11 entregue
+    - `app/qdrant/`: worker contínuo do outbox, busca híbrida (RRF), rotas
+      `/search` e `/search/reindex` (owner)
+    - Grounding do tutor em `app/tutor/grounding.py` (timeout, degradação silenciosa)
+    - Reindexação blue/green por alias `content_current`
+    - Testes com Qdrant em memória e embedder determinístico (`tests/test_qdrant.py`)
 
 12. ⬜ **TTS/STT dedicado & Pronúncia avançada** (Fase 12)
     - Provedor Azure/Speechace

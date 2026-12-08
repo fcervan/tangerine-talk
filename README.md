@@ -567,7 +567,7 @@ docker compose --profile web up -d --build   # http://localhost:3110
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (246 testes)
+cd api && uv run pytest -q            # backend (251 testes)
 cd api && uv run ruff check . && uv run mypy app
 npx playwright test                   # E2E (front :3000 + API :8010)
 ```
@@ -669,9 +669,9 @@ desfeitos**:
   venv inteiro para uma camada nova e dobrava o tamanho da imagem;
 - `torch` e `sentence-transformers` são um **extra opcional**
   (`uv sync --extra qdrant`), não dependência de runtime. Eles pesam ~5 GB
-  (torch + CUDA + triton) e a API não usa embeddings — o módulo `app/qdrant`
-  ainda não entra no `main.py` (Fase 11). O import é tardio, com uma mensagem
-  clara quando o extra falta.
+  (torch + CUDA + triton); o índice é opcional e o `app/qdrant` importa o
+  embedder só quando o worker ou a busca rodam, com mensagem clara quando o
+  extra falta.
 
 O venv local (`api/.venv`) fica em ~390 MB pelo mesmo motivo.
 
@@ -714,7 +714,7 @@ api/
                   0013 contadores diários + meta de XP ·
                   0014 web vitals anônimos ·
                   0015 cartas de baralhos próprios + SRS
-  tests/          246 testes, incluindo isolamento entre usuários
+  tests/          251 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote e pacote estático de imagens dos exercícios
@@ -858,27 +858,29 @@ Endpoints (exigem sessão):
 Selos: `first_lesson`, `first_deck`, `streak_7/30/100`, `conversations_1/25/50`, `week_league_win`.
 SRS usa algoritmo SM-2 simplificado. Liga semanal: Bronze → Silver → Gold → Diamond, com promoção/rebaixamento automático.
 
-### Qdrant — Índice Vetorial (Fase 6, integração incompleta)
+### Qdrant — índice vetorial (Fase 11)
 
 MySQL é a fonte da verdade; Qdrant é índice derivado e reconstruível.
 
-**Pronto hoje** (`api/app/qdrant/`):
-- `embed.py` — embeddings **híbridos** (BGE-M3, 1024 dims) com busca densa + esparsa;
-- `sync.py` — `sync_outbox`, `upsert_item`, `upsert_deck`, `delete_item`, `delete_deck` e `reindex_all`;
-- `client.py` — cliente assíncrono (`AsyncQdrantClient`).
+MySQL é a fonte da verdade; Qdrant é índice derivado e reconstruível
+(`api/app/qdrant/`):
+
+- `embed.py` — embeddings **híbridos** (BGE-M3, 1024 dims) com vetor denso + esparso;
+- `sync.py` — worker contínuo do `content_outbox`, upsert de itens/decks, deletes e
+  `reindex_all` **blue/green** (popula coleção nova e troca o alias `content_current`);
+- `search.py` — busca híbrida com fusão RRF e filtros por idioma, nível, baralho e dono;
+- `router.py` — `POST /search` (autenticado) e `POST /search/reindex` (owner);
+- `api/app/tutor/grounding.py` — injeta itens da trilha no contexto do tutor, com
+  timeout e degradação silenciosa.
 
 > O embedder usa `torch` e `sentence-transformers`, que são **extra opcional**
-> (`uv sync --extra qdrant`): pesam ~5 GB e a API não os usa em runtime. Para
-> trabalhar no Qdrant local, instale o extra antes de rodar o worker da Fase 11.
+> (`uv sync --extra qdrant`). Sem o extra, o app funciona normalmente: o worker
+> só registra o erro no evento e tenta de novo, e o grounding é desligado.
+> Ligue o worker com `QDRANT_ENABLED=1` (`QDRANT_URL` aponta para o serviço).
 
-Coleção: `content_v1_bge_m3` (BGE-M3, 1024 dims, cosine). Payload indexado: `target_language`, `level`, `item_type`, `item_id`, `deck_id`, `user_id`.
-Sincronização pela tabela `content_outbox` do MySQL.
-
-**Ainda não existe** (Fase 11 — ver “Próximos passos”):
-- rotas `POST /search` e `POST /search/reindex` — não há router de Qdrant;
-- worker contínuo: só existe a função `sync_outbox`, nada a chama em laço;
-- grounding no tutor: o `api/app/tutor/` ainda não consulta o Qdrant;
-- testes do sync e da busca.
+Coleção: `content_v1_bge_m3` (BGE-M3, 1024 dims, cosine) exposta pelo alias
+`content_current`. Payload indexado: `target_language`, `language`, `level`,
+`item_type`, `item_id`, `deck_id`, `user_id`, `owner_user_id`.
 
 ## Documentos
 
@@ -915,13 +917,7 @@ dados pessoais) e verificação de segredos no CI.
 | 10 | Decks próprios do usuário (CRUD) | ✅ criar/renomear/apagar, cartas, SRS próprio e revisão | P1 |
 | 10 | Painel admin de conteúdo (owner) | ✅ resumo por idioma e reaplicação do seed em `/curriculum` | P1 |
 | 10 | Importação de decks (CSV/JSON/Anki) | ✅ CSV, JSON e `.apkg` (SQLite legado); `.apkg` comprimido com zstd pede exportação legacy | P2 |
-| 11 | **Qdrant** (integração completa) | ⬜ TODO | P1 |
-| 11 | Worker outbox sync MySQL → Qdrant | ⬜ TODO | P1 |
-| 11 | Rotas `POST /search` e `POST /search/reindex` | ⬜ TODO | P1 |
-| 11 | Grounding do tutor via Qdrant | ⬜ TODO | P1 |
-| 11 | Busca híbrida (denso + esparso/BM25) | ⬜ TODO | P1 |
-| 11 | Reindexação blue/green | ⬜ TODO | P1 |
-| 11 | Testes do sync e da busca do Qdrant | ⬜ TODO | P1 |
+| 11 | **Qdrant** (integração completa) | ✅ worker, grounding, busca híbrida e reindex blue/green | P1 |
 | 12 | **TTS/STT dedicado** (Azure/Speechace) | ⬜ TODO | P2 |
 | 12 | Pronúncia avançada (sílaba/fonema, IPA) | ⬜ TODO | P2 |
 | 12 | Push-to-talk vs full-duplex | ⬜ TODO | P2 |
