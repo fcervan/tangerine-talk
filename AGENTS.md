@@ -31,7 +31,7 @@ habilidade** (fala, escuta, escrita, testes) com pontuação determinística
 (sem LLM), progresso por tentativa e missões por habilidade; **enunciado do
 player bilíngue** (instrução montada no front a partir da glosa, `translation`
 como Escrita e "mostrar a resposta" só no flashcard).
-257 testes passam (incluindo isolamento entre usuários).
+262 testes passam (incluindo isolamento entre usuários).
 **Performance (Fase 9):** landing em 165 kB de First Load JS com GSAP/Lenis sob
 demanda, Web Vitals com opt-in (sem dados pessoais), copy da landing em
 `landing.*` (pt-BR/en-US) e 11 testes E2E.
@@ -73,7 +73,7 @@ npx tsc --noEmit                              # front
 
 cd api
 uv sync                                        # instala o backend
-uv run pytest -q                               # 257 testes
+uv run pytest -q                               # 262 testes
 uv run ruff check . && uv run mypy app
 uv run alembic upgrade head                    # aplica migrações no MySQL
 uv run python -m app.cli create-owner --help   # bootstrap do owner
@@ -200,6 +200,7 @@ api/
                          # 0014 web vitals anônimos (opt-in)
                          # 0015 cartas de baralhos próprios + SRS
                          # 0016 Azure Speech no catálogo de provedores
+                         # 0017 caderno de erros do aluno
   tests/                # SQLite em memória + httpx assíncrono
   scripts/              # e2e_imagem.py (fluxo HTTP do papel `image`)
 scripts/                # validação no browser (papéis, exercício de imagem, overflow,
@@ -481,11 +482,11 @@ Roadmap **sugerido** — o que ainda não está fechado:
       full-duplex fica fora do MVP
     - Feedback falado (TTS) na prática de fala
 
-13. ⬜ **Cenários/Roleplay & Conteúdo avançado** (Fase 13)
-    - Nivelamento (placement test)
-    - Cenários/roleplay
-    - Caderno de erros/vocabulário
-    - Progresso detalhado (precisão/tempo por habilidade)
+13. ✅ **Cenários/Roleplay & Conteúdo avançado** — Fase 13 entregue
+    - Nivelamento em `/placement` (quiz por nível; grava o nível)
+    - Cenários em `/roleplay` (persona e regras no servidor)
+    - Caderno de erros em `/revisao` (abre no erro, resolve no acerto)
+    - Progresso detalhado em `/progresso` (acerto e tempo por habilidade)
 
 14. ⬜ **Notificações & Social** (Fase 14)
     - Notificações push (lembrete de prática)

@@ -202,6 +202,10 @@ sem duplicar exercícios.
 | `GET /me/session?skill=speaking` | fila de exercícios de uma habilidade; avança de lição e devolve `completed: true` quando não há exercício novo |
 | `GET /me/session?skill=speaking&replay={lesson_id}` | revisão de uma lição concluída (estrelas), sem XP nem missão |
 | `GET /me/dashboard` | tudo o que a home mostra: streak, XP do dia/semana, trilha, missões, selos e liga |
+| `GET /me/errors` · `POST /me/errors/{id}/resolve` | caderno de erros: exercícios errados com contexto e resolução manual |
+| `GET /me/progress` | acerto, tentativas e tempo médio por habilidade |
+| `GET /placement` · `POST /placement` | perguntas de escolha por nível e correção que grava o nível estimado |
+| `GET /roleplay/scenarios` · `POST /roleplay/{slug}` | cenários de conversação com persona definida no servidor |
 | `POST /analytics/vitals` | métrica anônima de Web Vitals (só com opt-in): métrica, valor, classificação e rota normalizada |
 | `GET /analytics/vitals/summary` | p75/média por métrica nos últimos dias (só `owner`) |
 
@@ -567,7 +571,7 @@ docker compose --profile web up -d --build   # http://localhost:3110
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (257 testes)
+cd api && uv run pytest -q            # backend (262 testes)
 cd api && uv run ruff check . && uv run mypy app
 npx playwright test                   # E2E (front :3000 + API :8010)
 ```
@@ -714,8 +718,9 @@ api/
                   0013 contadores diários + meta de XP ·
                   0014 web vitals anônimos ·
                   0015 cartas de baralhos próprios + SRS ·
-                  0016 Azure Speech no catálogo de provedores
-  tests/          257 testes, incluindo isolamento entre usuários
+                  0016 Azure Speech no catálogo de provedores ·
+                  0017 caderno de erros do aluno
+  tests/          262 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote e pacote estático de imagens dos exercícios
@@ -923,10 +928,10 @@ dados pessoais) e verificação de segredos no CI.
 | 12 | Pronúncia avançada (sílaba/fonema, IPA) | ✅ score por palavra, sílabas e IPA (espeak-ng) | P2 |
 | 12 | Push-to-talk vs full-duplex | ✅ decisão: toque-para-falar + mãos livres (VAD); full-duplex fora do MVP | P2 |
 | 12 | Feedback de fala dentro da conversa | ✅ feedback falado (TTS) na prática de fala | P2 |
-| 13 | **Cenários/Roleplay** | ⬜ TODO | P1 |
-| 13 | Nivelamento (placement test) | ⬜ TODO | P1 |
-| 13 | Caderno de erros/vocabulário | ⬜ TODO | P1 |
-| 13 | Progresso detalhado (precisão/tempo por habilidade) | ⬜ TODO | P1 |
+| 13 | **Cenários/Roleplay** | ✅ 4 cenários (A1–B2), persona no servidor e grounding | P1 |
+| 13 | Nivelamento (placement test) | ✅ quiz por nível com nível gravado no perfil | P1 |
+| 13 | Caderno de erros/vocabulário | ✅ abre no erro, resolve no acerto e tem lista/histórico | P1 |
+| 13 | Progresso detalhado (precisão/tempo por habilidade) | ✅ página `/progresso` com acerto e tempo médio | P1 |
 | 14 | **Notificações push** (lembrete de prática) | ⬜ TODO | P2 |
 | 14 | Compartilhar conquistas | ⬜ TODO | P2 |
 | 14 | Ligas com temporadas/recompensas | ⬜ TODO | P2 |
