@@ -6,14 +6,16 @@ Você usa seus próprios tokens — de provedores gratuitos ou pagos — ou roda
 **100% offline com Ollama**. Cada pessoa da casa tem sua própria conta, seu
 próprio progresso e sua própria chave.
 
-> **Estado atual:** landing concluída e **Fases 1–6 e 8 concluídas**: identidade,
+> **Estado atual:** landing concluída e **Fases 1–6, 8 e 9 concluídas**: identidade,
 > convites, papéis `owner`/`member`, onboarding, BYOK (chave por usuário,
 > criptografada, com teste de conexão e fallback), **conteúdo versionado**
 > (trilha com pré-requisitos, lições, exercícios, glossas por idioma da interface
 > e baralhos oficiais), **tutor de IA** (chat, correção, TTS/STT), **gamificação**
 > (XP, streak, SRS, selos, ligas e missões), **Qdrant** (índice derivado com
 > embedding híbrido e sync por outbox — grounding no tutor ainda pendente)
-> e acessibilidade AA.
+> e acessibilidade AA. **Fase 9:** landing com 165 kB de First Load JS (GSAP/Lenis
+> sob demanda), Web Vitals anônimos com opt-in, `/privacy`, copy da landing em
+> pt-BR/en-US e 10 testes E2E.
 > Há telas de login, convite, onboarding, `/curriculum` e `/providers`. A área
 > autenticada foi redesenhada no padrão do protótipo: home em `/app` (meta de XP,
 > sequência, trilha, missões, liga e selos) e uma tela por habilidade —
@@ -549,7 +551,7 @@ docker compose --profile web up -d --build   # http://localhost:3110
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (227 testes)
+cd api && uv run pytest -q            # backend (230 testes)
 cd api && uv run ruff check . && uv run mypy app
 npx playwright test                   # E2E (front :3000 + API :8010)
 ```
@@ -567,6 +569,25 @@ Lighthouse e desktop no preset `--preset=desktop`:
 | `/app` desktop | 100 | 0,7 s | 0 | 0 ms |
 
 INP não é medido em laboratório; em campo ele vem do analytics opt-in.
+
+### Bundle e lazy loading
+
+A landing saiu de **214 kB para 165 kB** de First Load JS (rota: 63,1 kB →
+13,8 kB; JS inicial sem gzip: 647 kB → 535 kB), sem tirar nada do HTML:
+
+- `Scrolly`, `Bento` e `CtaStats` entram por `next/dynamic` **com SSR ligado** —
+  o conteúdo continua no HTML, só o JS é dividido em chunks.
+- **GSAP/ScrollTrigger (~116 kB sem gzip) não está mais no carregamento
+  inicial**: `Scrolly`, `Hero` (morph do blob) e `CtaStats` (count-up) importam
+  `@/lib/gsap` por `import()` dentro do efeito.
+- `LenisProvider` carrega `lenis` + GSAP sob demanda, só sem
+  `prefers-reduced-motion`. O singleton de `lib/lenis.ts` continua síncrono.
+- `web-vitals` só é baixado depois do opt-in de analytics.
+
+Regra para não regredir: **nenhum componente da landing pode importar
+`@/lib/gsap` estaticamente** — um import estático recoloca a biblioteca no
+chunk inicial, mesmo com `next/dynamic` (o Next faz preload dos chunks de
+componentes renderizados no servidor).
 
 ### Analytics opcional (LGPD)
 
@@ -864,6 +885,7 @@ dados pessoais) e verificação de segredos no CI.
 | Fase | Item | Status | Prioridade |
 |------|------|--------|------------|
 | 9 | **Performance & Core Web Vitals** | 🟨 parcial: metas de lab atingidas | P0 |
+| 9 | Bundle/lazy loading da landing | ✅ 214 → 165 kB de First Load JS; GSAP e Lenis fora do inicial | P1 |
 | 9 | LCP < 2.5s, CLS < 0.1, INP < 200ms | ✅ LCP 2,3–2,4s; CLS ≤0,005; TBT 0 (lab); INP em campo no analytics opt-in | P0 |
 | 9 | Bundle optimization, lazy loading, caching | 🟨 parcial: mascote WebP (279→33 KB), cache de assets, home SSR | P1 |
 | 9 | **Analytics opt-in** (LGPD-compliant) | ✅ banner, web-vitals sob demanda, `/analytics/vitals` anônimo e `/privacy` | P1 |

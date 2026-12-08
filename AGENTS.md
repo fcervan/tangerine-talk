@@ -11,7 +11,7 @@
 Tutor de idiomas com IA **gratuito, open source (MIT) e auto-hospedável**. A landing
 está pronta (copy nos dicionários `landing.*`, pt-BR/en-US) e o backend já tem identidade e multiusuário.
 
-**Fase atual:** Fases 1, 2, 3, 4, 5, 6 e 8 concluídas, com a **área autenticada
+**Fase atual:** Fases 1, 2, 3, 4, 5, 6, 8 e 9 concluídas, com a **área autenticada
 redesenhada** no padrão do protótipo (home `/app` + `/fala`, `/escuta`, `/escrita`
 e `/cartas`, liga real, meta em XP e seed com exercícios derivados das 4
 habilidades). FastAPI, MySQL, migração, login por cookie
@@ -32,8 +32,11 @@ habilidade** (fala, escuta, escrita, testes) com pontuação determinística
 player bilíngue** (instrução montada no front a partir da glosa, `translation`
 como Escrita e "mostrar a resposta" só no flashcard).
 230 testes passam (incluindo isolamento entre usuários).
+**Performance (Fase 9):** landing em 165 kB de First Load JS com GSAP/Lenis sob
+demanda, Web Vitals com opt-in (sem dados pessoais), copy da landing em
+`landing.*` (pt-BR/en-US) e 10 testes E2E.
 **Próximas fases:** conteúdo expandido (mais idiomas/níveis — falta seed de
-pt-BR e it-IT —, decks próprios), performance e qualidade. Ver seção 10.
+pt-BR e it-IT —, decks próprios) e integração completa do Qdrant. Ver seção 10.
 
 ---
 
@@ -148,7 +151,7 @@ components/
   ConsentPreferences.tsx  # estado do consentimento na página /privacy
   PillButton.tsx        # CTA com efeito magnético
   Logo.tsx, icons.tsx
-  LenisProvider.tsx     # provider de smooth scroll
+  LenisProvider.tsx     # smooth scroll com lenis + GSAP importados sob demanda
   LocaleProvider.tsx    # useI18n(): locale, t(), setLocale()
   LocaleSwitcher.tsx    # seletor pt-BR/en-US
   LoginForm.tsx, InviteForm.tsx, OnboardingWizard.tsx, AppDashboard.tsx
@@ -225,7 +228,8 @@ Versionado no Git (`main`); `.gitignore` cobre `node_modules/`, `.next/`, `*.tsb
 - `prefers-reduced-motion` é obrigatório em tudo que se move (CSS + `useReducedMotion` + `gsap.matchMedia`).
 - Cleanup obrigatório: remover listeners, cancelar RAF, `ctx.revert()` em todo `gsap.context`.
 - Scroll suave centralizado: use `scrollToId()` de `lib/lenis.ts`; não duplique lógica.
-- Não adicione dependências sem necessidade real. O bundle atual da home é ~191 kB de First Load JS.
+- Não adicione dependências sem necessidade real. O bundle da home é ~165 kB de First Load JS.
+- **GSAP só por `import()` dinâmico** na landing (`Hero`, `Scrolly`, `CtaStats`, `LenisProvider`). Import estático de `@/lib/gsap` recoloca ~116 kB no carregamento inicial — `next/dynamic` não impede isso, porque o Next faz preload dos chunks renderizados no servidor.
 
 ---
 
@@ -434,9 +438,10 @@ Roadmap **sugerido** — o que ainda não está fechado:
    - `<main>` landmark, `lang={locale}`, foco visível, labels ARIA
    - Paleta atualizada: tangerine dark/darker/lightBg, body/bodyLight
 
-9. 🟨 **Performance & Core Web Vitals** (Fase 9, parcial)
+9. ✅ **Performance & Core Web Vitals** — Fase 9 entregue
    - ✅ LCP 2,3–2,4s, CLS ≤0,005 e TBT 0 no Lighthouse 12 (lab); INP em campo vem do RUM
-   - ⬜ lazy loading e bundle
+   - ✅ lazy loading e bundle: landing 214 → 165 kB de First Load JS; seções
+     abaixo da dobra com `next/dynamic` (SSR ligado) e GSAP/Lenis sob demanda
    - ✅ mascote em WebP (279 KB → 33 KB), dimensões no Hero e cache dos assets
    - ✅ Analytics opt-in (LGPD): banner, `web-vitals` sob demanda, endpoint anônimo, `/privacy`
    - ✅ Testes E2E (Playwright): landing, login, home, práticas, cartas,
