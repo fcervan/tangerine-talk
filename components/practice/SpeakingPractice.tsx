@@ -83,6 +83,7 @@ export default function SpeakingPractice() {
             body: jsonBody({
               expected: expectedText(exercise),
               transcript,
+              language: session?.target_language,
               min_score: minScore(exercise),
             }),
           },
@@ -190,6 +191,41 @@ export default function SpeakingPractice() {
               <p className="mt-2 text-[15px] text-body">
                 {score.passed ? t("practice.speaking.feedback") : t("practice.speaking.feedbackLow")}
               </p>
+              <button
+                type="button"
+                onClick={() =>
+                  void tts.play(
+                    score.passed
+                      ? t("practice.speaking.feedback")
+                      : t("practice.speaking.feedbackLow"),
+                    session?.target_language ?? "en-US",
+                  )
+                }
+                className="mt-3 inline-flex items-center gap-2 rounded-pill border border-line px-3 py-1.5 text-[12px] font-medium text-body transition hover:border-tangerine focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+              >
+                <SpeakerIcon size={14} />
+                {t("practice.speaking.hearFeedback")}
+              </button>
+              {score.ipa_expected || score.ipa_transcript ? (
+                <div className="mt-3 space-y-1 text-[13px] text-body">
+                  {score.ipa_expected ? (
+                    <p>
+                      <span className="font-semibold text-ink">
+                        {t("practice.speaking.ipaExpected")}:
+                      </span>{" "}
+                      <span className="font-mono">/{score.ipa_expected}/</span>
+                    </p>
+                  ) : null}
+                  {score.ipa_transcript ? (
+                    <p>
+                      <span className="font-semibold text-ink">
+                        {t("practice.speaking.ipaHeard")}:
+                      </span>{" "}
+                      <span className="font-mono">/{score.ipa_transcript}/</span>
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
 
               {wrongWords.length > 0 ? (
                 <div className="mt-5">

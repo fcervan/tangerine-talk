@@ -584,6 +584,9 @@ const ptBR = {
       typeInstead: "Digitar em vez de falar",
       modeHandsFree: "Mãos livres · para no silêncio",
       modePush: "Tocar para falar",
+      hearFeedback: "Ouvir o feedback",
+      ipaExpected: "Esperado",
+      ipaHeard: "Você disse",
       typedPlaceholder: "Digite a frase que você falou…",
     },
     listening: {

@@ -414,6 +414,8 @@ export interface WordScore {
   score?: number;
   /** Sílabas da palavra esperada (dica de pronúncia). */
   syllables?: string[];
+  /** Fonemas IPA da palavra, quando o idioma é suportado. */
+  ipa?: string | null;
 }
 
 export interface PronunciationScore {
@@ -421,6 +423,8 @@ export interface PronunciationScore {
   score: number;
   passed: boolean;
   threshold: number;
+  ipa_expected?: string | null;
+  ipa_transcript?: string | null;
   words: WordScore[];
 }
 

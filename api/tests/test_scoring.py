@@ -129,3 +129,13 @@ def test_pontuacao_por_palavra_distingue_certo_quase_e_errado() -> None:
     wrong = score_words("hola", "gato")
     assert wrong.words[0].status == WORD_WRONG
     assert wrong.words[0].score < 40
+
+
+def test_ipa_segue_o_idioma_e_degrada_sem_suporte() -> None:
+    from app.tutor.phonemes import ipa
+
+    result = ipa("Buenos días", "es-ES")
+    assert result
+    assert any(char in result for char in "ˈβð")
+    # Idioma sem mapeamento: sem IPA, sem erro.
+    assert ipa("hola", "xx-XX") is None

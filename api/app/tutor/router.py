@@ -6,6 +6,7 @@ Em caso de falha de todos os provedores, devolvemos status/aviso para a UI.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import difflib
 import json
@@ -23,6 +24,7 @@ from ..providers.client import (
     tts_with_fallback,
 )
 from .grounding import grounding_context
+from .phonemes import ipa
 from .schemas import (
     ChatIn,
     ChatOut,
@@ -372,21 +374,33 @@ async def score_pronunciation(
     o aluno ver quais palavras acertou.
     """
     result = score_words(payload.expected, payload.transcript)
-    return PronunciationScoreOut(
-        ok=True,
-        score=result.score,
-        passed=result.score >= payload.min_score,
-        threshold=payload.min_score,
-        words=[
+    # IPA é CPU-bound (espeak) e o backend não é thread-safe: roda em thread,
+    # uma consulta por vez, e pode faltar sem quebrar a correção.
+    expected_ipa = await asyncio.to_thread(ipa, payload.expected, payload.language)
+    transcript_ipa = await asyncio.to_thread(ipa, payload.transcript, payload.language)
+    words: list[WordScoreOut] = []
+    for word in result.words:
+        word_ipa = None
+        if word.expected and word.status != "ok" and len(words) < 8:
+            word_ipa = await asyncio.to_thread(ipa, word.expected, payload.language)
+        words.append(
             WordScoreOut(
                 expected=word.expected,
                 heard=word.heard,
                 status=word.status,
                 score=word.score,
                 syllables=list(word.syllables),
+                ipa=word_ipa,
             )
-            for word in result.words
-        ],
+        )
+    return PronunciationScoreOut(
+        ok=True,
+        score=result.score,
+        passed=result.score >= payload.min_score,
+        threshold=payload.min_score,
+        ipa_expected=expected_ipa,
+        ipa_transcript=transcript_ipa,
+        words=words,
     )
 
 

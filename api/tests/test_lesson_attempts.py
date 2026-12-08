@@ -71,6 +71,8 @@ async def test_nota_de_pronuncia_por_palavra(
     assert body["passed"] is True
     assert len(body["words"]) == 3
     assert all(word["status"] == "ok" for word in body["words"])
+    # Sem `language` não há IPA, mas a nota continua.
+    assert body["ipa_expected"] is None
 
 
 async def test_nota_de_pronuncia_aponta_a_palavra_que_falhou(
@@ -88,6 +90,30 @@ async def test_nota_de_pronuncia_aponta_a_palavra_que_falhou(
     assert body["score"] < 80
     assert body["passed"] is False
     assert any(word["status"] != "ok" for word in body["words"])
+
+
+async def test_nota_de_pronuncia_inclui_ipa_do_idioma(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    await prepared_user(session)
+    await login(client, "aluno@example.com")
+
+    response = await client.post(
+        "/tutor/score/pronunciation",
+        json={
+            "expected": "Buenos días",
+            "transcript": "buenos dia",
+            "language": "es-ES",
+            "min_score": 60,
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["ipa_expected"]
+    assert body["ipa_transcript"]
+    wrong = [word for word in body["words"] if word["status"] != "ok" and word["expected"]]
+    assert wrong and wrong[0]["ipa"]
+    assert wrong[0]["syllables"]
 
 
 async def test_comparacao_de_texto_ignora_acentos_e_pontuacao(

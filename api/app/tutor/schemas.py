@@ -103,6 +103,8 @@ class PronunciationScoreIn(BaseModel):
 
     expected: str = Field(min_length=1, max_length=500)
     transcript: str = Field(min_length=1, max_length=1000)
+    # Idioma estudado: decide a transcrição IPA (None = sem IPA).
+    language: str | None = Field(default=None, max_length=35)
     # Nota mínima para considerar a pronúncia suficiente (vem do `payload`).
     min_score: int = Field(default=60, ge=0, le=100)
 
@@ -114,6 +116,8 @@ class WordScoreOut(BaseModel):
     # 0–100 de semelhança e as sílabas da palavra esperada (dica de pronúncia).
     score: int = 0
     syllables: list[str] = Field(default_factory=list)
+    # Fonemas IPA da palavra (dica de pronúncia), quando o idioma é suportado.
+    ipa: str | None = None
 
 
 class PronunciationScoreOut(BaseModel):
@@ -121,6 +125,9 @@ class PronunciationScoreOut(BaseModel):
     score: int
     passed: bool
     threshold: int
+    # IPA da frase esperada e do que foi ouvido (None sem suporte ao idioma).
+    ipa_expected: str | None = None
+    ipa_transcript: str | None = None
     words: list[WordScoreOut]
 
 

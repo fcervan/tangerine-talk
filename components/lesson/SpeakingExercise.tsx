@@ -52,7 +52,12 @@ export default function SpeakingExercise({
     try {
       const result = await apiFetch<PronunciationScore>("/tutor/score/pronunciation", {
         method: "POST",
-        body: jsonBody({ expected, transcript, min_score: threshold }),
+        body: jsonBody({
+          expected,
+          transcript,
+          language: targetLanguage,
+          min_score: threshold,
+        }),
       });
       setScore(result);
       onChecked({

@@ -585,6 +585,9 @@ const enUS: Dictionary = {
       typeInstead: "Type instead of speaking",
       modeHandsFree: "Hands-free · stops on silence",
       modePush: "Tap to talk",
+      hearFeedback: "Hear the feedback",
+      ipaExpected: "Expected",
+      ipaHeard: "You said",
       typedPlaceholder: "Type the sentence you said…",
     },
     listening: {
