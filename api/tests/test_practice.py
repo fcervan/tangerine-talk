@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -331,3 +332,27 @@ async def test_sessao_marca_trilha_concluida_quando_nao_ha_exercicio_novo(
     assert body["completed"] is True
     assert body["exercises"]
     assert body["position"] == body["total"]
+
+
+@pytest.mark.parametrize(("language", "locale"), [("it", "it-IT"), ("pt", "pt-BR")])
+async def test_trilha_de_italiano_e_portugues_tem_as_quatro_habilidades(
+    client: AsyncClient, session: AsyncSession, language: str, locale: str
+) -> None:
+    """Idiomas novos entram no seed com conteúdo para fala, escuta, escrita e testes.
+
+    O seed grava o código base; a trilha acha o conteúdo mesmo com o locale
+    completo que o onboarding salva.
+    """
+    await seed_content(session, target_language=language)
+    user = await make_user(session, f"aluno-{language}@example.com", role="owner")
+    user.ui_language = "pt-BR"
+    user.target_language = locale
+    user.settings = {"level": "A1"}
+    user.onboarding_completed = True
+    await session.commit()
+    await login(client, f"aluno-{language}@example.com")
+
+    for skill in ("speaking", "listening", "writing", "testing"):
+        body = (await client.get("/me/session", params={"skill": skill})).json()
+        assert body["exercises"], (language, skill)
+        assert body["unit"]["title"]

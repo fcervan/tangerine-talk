@@ -203,6 +203,36 @@ class UserSRSItem(Base):
     updated_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow, onupdate=utcnow)
 
 
+class UserCardSRS(Base):
+    """Repetição espaçada das cartas de baralhos próprios.
+
+    Espelha o SM-2 de `UserSRSItem`, mas sobre `user_deck_cards` em vez de
+    `items` do currículo oficial.
+    """
+
+    __tablename__ = "user_card_srs"
+    __table_args__ = (
+        UniqueConstraint("user_id", "card_id", name="uq_card_srs_user_card"),
+        Index("ix_card_srs_user_due", "user_id", "due_date"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUIDBinary, primary_key=True, default=uuid7)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUIDBinary, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    card_id: Mapped[uuid.UUID] = mapped_column(
+        UUIDBinary, ForeignKey("user_deck_cards.id", ondelete="CASCADE"), index=True
+    )
+    interval_days: Mapped[int] = mapped_column(Integer, default=0)
+    ease_factor: Mapped[float] = mapped_column(default=2.5)
+    repetitions: Mapped[int] = mapped_column(Integer, default=0)
+    due_date: Mapped[date] = mapped_column(Date, index=True)
+    last_quality: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_reviewed_at: Mapped[datetime | None] = mapped_column(Timestamp, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow, onupdate=utcnow)
+
+
 class UserLeagueWeek(Base):
     """Snapshot semanal da liga — congelado no fim da semana para histórico."""
 

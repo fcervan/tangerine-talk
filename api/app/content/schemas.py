@@ -97,6 +97,13 @@ class CurriculumOut(BaseModel):
     units: list[UnitOut]
 
 
+class DeckCardOut(BaseModel):
+    id: uuid.UUID
+    front_text: str
+    back_text: str
+    example: str | None = None
+
+
 class DeckOut(BaseModel):
     id: uuid.UUID
     slug: str
@@ -104,7 +111,40 @@ class DeckOut(BaseModel):
     description: str | None
     level: str
     item_count: int
+    # Baralho oficial do currículo ou próprio do usuário.
+    official: bool = True
     items: list[ItemOut] = Field(default_factory=list)
+    cards: list[DeckCardOut] = Field(default_factory=list)
+
+
+class DeckCreateIn(BaseModel):
+    title: str = Field(min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=500)
+    level: str = Field(default="A1", max_length=2)
+
+
+class DeckUpdateIn(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=500)
+
+
+class DeckCardIn(BaseModel):
+    front_text: str = Field(min_length=1, max_length=200)
+    back_text: str = Field(min_length=1, max_length=300)
+    example: str | None = Field(default=None, max_length=300)
+
+
+class DeckImportIn(BaseModel):
+    """CSV ou JSON com as cartas, enviado como texto pelo front."""
+
+    format: Literal["csv", "json"]
+    content: str = Field(min_length=1, max_length=200_000)
+
+
+class DeckImportOut(BaseModel):
+    imported: int
+    skipped: int
+    deck: DeckOut
 
 
 class DeckListOut(BaseModel):
@@ -113,9 +153,13 @@ class DeckListOut(BaseModel):
 
 
 class DeckReviewIn(BaseModel):
-    """Resultado de uma carta: o aluno diz se acertou ou errou."""
+    """Resultado de uma carta: o aluno diz se acertou ou errou.
 
-    item_id: uuid.UUID
+    Baralho oficial usa `item_id`; baralho próprio usa `card_id`.
+    """
+
+    item_id: uuid.UUID | None = None
+    card_id: uuid.UUID | None = None
     correct: bool
     # Acertos seguidos nesta sessão (missão "acerte 10 cartas seguidas").
     streak: int = Field(default=0, ge=0)
@@ -123,7 +167,8 @@ class DeckReviewIn(BaseModel):
 
 class DeckReviewOut(BaseModel):
     ok: bool
-    item_id: uuid.UUID
+    item_id: uuid.UUID | None = None
+    card_id: uuid.UUID | None = None
     xp_earned: int
     cards_today: int
     cards_streak_max: int

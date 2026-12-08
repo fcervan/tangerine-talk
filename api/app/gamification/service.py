@@ -17,6 +17,7 @@ from ..models import (
     UserGamification,
     UserLeagueWeek,
     UserMission,
+    UserCardSRS,
     UserSRSItem,
     UserStreakDay,
 )
@@ -264,6 +265,46 @@ async def update_srs(
             id=uuid7(),
             user_id=user_id,
             item_id=item_id,
+            interval_days=interval,
+            ease_factor=ef,
+            repetitions=reps,
+            due_date=due,
+            last_quality=quality,
+            last_reviewed_at=utcnow(),
+        )
+        session.add(srs)
+        return srs
+
+    ef, interval, reps, due = sm2_next(
+        result.ease_factor, result.interval_days, result.repetitions, quality
+    )
+    result.ease_factor = ef
+    result.interval_days = interval
+    result.repetitions = reps
+    result.due_date = due
+    result.last_quality = quality
+    result.last_reviewed_at = utcnow()
+    return result
+
+
+async def update_card_srs(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    card_id: uuid.UUID,
+    quality: int,  # 0-5
+) -> UserCardSRS:
+    """Atualiza o SM-2 de uma carta de baralho próprio."""
+    result = await session.scalar(
+        select(UserCardSRS).where(
+            UserCardSRS.user_id == user_id, UserCardSRS.card_id == card_id
+        )
+    )
+    if result is None:
+        ef, interval, reps, due = sm2_next(2.5, 0, 0, quality)
+        srs = UserCardSRS(
+            id=uuid7(),
+            user_id=user_id,
+            card_id=card_id,
             interval_days=interval,
             ease_factor=ef,
             repetitions=reps,

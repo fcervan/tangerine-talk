@@ -218,6 +218,30 @@ class DeckItem(Base):
     )
 
 
+class UserDeckCard(Base):
+    """Carta de um baralho próprio: frente, verso e exemplo.
+
+    Baralhos próprios não entram no currículo, então a carta não é um `Item`
+    de lição: vive aqui, ligada só ao `Deck` do usuário (e cai em cascata com
+    ele). O SRS da carta fica em `UserCardSRS`.
+    """
+
+    __tablename__ = "user_deck_cards"
+    __table_args__ = (
+        UniqueConstraint("deck_id", "front_text", name="uq_user_card_front"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUIDBinary, primary_key=True, default=uuid7)
+    deck_id: Mapped[uuid.UUID] = mapped_column(
+        UUIDBinary, ForeignKey("decks.id", ondelete="CASCADE"), index=True
+    )
+    front_text: Mapped[str] = mapped_column(String(200))
+    back_text: Mapped[str] = mapped_column(String(300))
+    example: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow, onupdate=utcnow)
+
+
 class UserLessonProgress(Base):
     """Conclusão mínima por lição — alimenta o status da trilha."""
 

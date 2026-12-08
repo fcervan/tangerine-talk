@@ -289,6 +289,13 @@ export interface Curriculum {
   units: CurriculumUnit[];
 }
 
+export interface DeckCard {
+  id: string;
+  front_text: string;
+  back_text: string;
+  example: string | null;
+}
+
 export interface Deck {
   id: string;
   slug: string;
@@ -296,7 +303,16 @@ export interface Deck {
   description: string | null;
   level: string;
   item_count: number;
+  /** Baralho oficial do currículo ou próprio do usuário. */
+  official?: boolean;
   items?: CurriculumItem[];
+  cards?: DeckCard[];
+}
+
+export interface DeckImportResult {
+  imported: number;
+  skipped: number;
+  deck: Deck;
 }
 
 export interface DeckList {
@@ -345,7 +361,8 @@ export interface TutorCorrectionResult {
 
 export interface DeckReviewResult {
   ok: boolean;
-  item_id: string;
+  item_id: string | null;
+  card_id?: string | null;
   xp_earned: number;
   cards_today: number;
   cards_streak_max: number;

@@ -6,13 +6,18 @@ do usuário, com fallback por base BCP-47 e, por último, pt-BR — nunca inglê
 
 from __future__ import annotations
 
+import csv
+import io
+import json
+import re
+import unicodedata
 import uuid
 from collections import defaultdict
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth.deps import CurrentUser, SessionDep
@@ -30,11 +35,13 @@ from ..models import (
     Lesson,
     Unit,
     User,
+    UserCardSRS,
+    UserDeckCard,
     UserExerciseAttempt,
     UserLessonProgress,
 )
 from ..models.base import utcnow
-from ..models.constants import EXERCISE_SKILLS, EXERCISE_TYPE_TO_SKILL
+from ..models.constants import EXERCISE_SKILLS, EXERCISE_TYPE_TO_SKILL, LEVELS
 from ..providers.client import image_with_fallback, resolve_chain
 from .mastery import Mastery, lesson_mastery
 from .schemas import (
@@ -44,10 +51,16 @@ from .schemas import (
     CompleteOut,
     CurriculumLanguagesOut,
     CurriculumOut,
+    DeckCardIn,
+    DeckCardOut,
+    DeckCreateIn,
+    DeckImportIn,
+    DeckImportOut,
     DeckListOut,
     DeckOut,
     DeckReviewIn,
     DeckReviewOut,
+    DeckUpdateIn,
     ExerciseOut,
     ItemOut,
     LessonDetailOut,
@@ -201,17 +214,27 @@ async def _published_units(session: AsyncSession, target: str, user_id: uuid.UUI
     de isolamento da trilha.
     """
 
-    return list(
-        await session.scalars(
-            select(Unit)
-            .where(
-                Unit.target_language == target,
-                Unit.is_published.is_(True),
-                or_(Unit.owner_user_id.is_(None), Unit.owner_user_id == user_id),
+    async def rows(language: str) -> list[Unit]:
+        return list(
+            await session.scalars(
+                select(Unit)
+                .where(
+                    Unit.target_language == language,
+                    Unit.is_published.is_(True),
+                    or_(Unit.owner_user_id.is_(None), Unit.owner_user_id == user_id),
+                )
+                .order_by(Unit.order_index)
             )
-            .order_by(Unit.order_index)
         )
-    )
+
+    units = await rows(target)
+    if units:
+        return units
+    # O seed oficial nasce no código-base (`es`, `it`), enquanto o onboarding
+    # guarda o locale completo (`es-ES`, `it-IT`). Sem esse fallback a trilha
+    # oficial apareceria vazia para quem escolheu o idioma com região.
+    base = base_language(target)
+    return await rows(base) if base != target else units
 
 
 async def _completed_ids(
@@ -844,11 +867,7 @@ async def skill_session(
     # segue para a próxima lição com exercício novo, em vez de devolver sempre
     # o último exercício já tentado da lição ainda incompleta.
     chosen = next(
-        (
-            lesson
-            for lesson in candidates
-            if lesson.id not in completed and has_remaining(lesson)
-        ),
+        (lesson for lesson in candidates if lesson.id not in completed and has_remaining(lesson)),
         None,
     )
 
@@ -969,24 +988,46 @@ async def review_deck_card(
     user: CurrentUser,
     session: SessionDep,
 ) -> DeckReviewOut:
-    """Registra "Errei/Acertei" de uma carta e cria/atualiza o item SRS.
+    """Registra "Errei/Acertei" de uma carta e cria/atualiza o SRS.
 
-    A carta do baralho é um item de vocabulário; o SRS é do usuário, então a
+    Baralho oficial revisa um `item_id` do currículo; baralho próprio revisa um
+    `card_id` de `user_deck_cards`. Nos dois casos o SRS é do usuário: a
     primeira revisão cria o registro e as seguintes só reagendam.
     """
-    deck = await session.scalar(select(Deck).where(Deck.id == deck_id, Deck.is_official.is_(True)))
-    if deck is None:
+    deck = await session.get(Deck, deck_id)
+    if deck is None or (not deck.is_official and deck.user_id != user.id):
         raise HTTPException(status_code=404, detail="Baralho não encontrado.")
-    in_deck = await session.scalar(
-        select(DeckItem.item_id).where(
-            DeckItem.deck_id == deck.id, DeckItem.item_id == payload.item_id
-        )
-    )
-    if in_deck is None:
-        raise HTTPException(status_code=404, detail="Carta não encontrada.")
 
     quality = 5 if payload.correct else 2
-    srs = await gamification_service.update_srs(session, user.id, payload.item_id, quality)
+    if deck.is_official:
+        if payload.item_id is None:
+            raise HTTPException(status_code=422, detail="Informe o item da carta.")
+        in_deck = await session.scalar(
+            select(DeckItem.item_id).where(
+                DeckItem.deck_id == deck.id, DeckItem.item_id == payload.item_id
+            )
+        )
+        if in_deck is None:
+            raise HTTPException(status_code=404, detail="Carta não encontrada.")
+        due_date = (
+            await gamification_service.update_srs(session, user.id, payload.item_id, quality)
+        ).due_date
+    else:
+        if payload.card_id is None:
+            raise HTTPException(status_code=422, detail="Informe a carta.")
+        in_deck = await session.scalar(
+            select(UserDeckCard.id).where(
+                UserDeckCard.deck_id == deck.id, UserDeckCard.id == payload.card_id
+            )
+        )
+        if in_deck is None:
+            raise HTTPException(status_code=404, detail="Carta não encontrada.")
+        due_date = (
+            await gamification_service.update_card_srs(
+                session, user.id, payload.card_id, quality
+            )
+        ).due_date
+
     xp, stat, _badges = await gamification_service.record_card_result(
         session,
         user.id,
@@ -1000,13 +1041,14 @@ async def review_deck_card(
     return DeckReviewOut(
         ok=True,
         item_id=payload.item_id,
+        card_id=payload.card_id,
         xp_earned=xp,
         cards_today=stat.cards_reviewed,
         cards_streak_max=stat.cards_streak_max,
         daily_xp=stat.xp,
         daily_goal=gam.daily_goal_xp,
         streak=gam.current_streak,
-        due_date=srs.due_date,
+        due_date=due_date,
     )
 
 
@@ -1016,39 +1058,49 @@ async def list_decks(
     session: SessionDep,
     target_language: Annotated[str | None, Query()] = None,
 ) -> DeckListOut:
+    """Baralhos oficiais do idioma + os baralhos próprios do usuário."""
     target = _target_language(user, target_language)
-    decks = list(
+    base = base_language(target)
+
+    official = list(
         await session.scalars(
             select(Deck)
-            .where(Deck.target_language == target, Deck.is_official.is_(True))
+            .where(Deck.target_language.in_([target, base]), Deck.is_official.is_(True))
             .order_by(Deck.title)
         )
     )
-    # O onboarding guarda o locale completo (`es-ES`), mas os decks oficiais
-    # nascem no código-base (`es`). Sem esse fallback a tela de cartas fica
-    # vazia para quem escolheu o idioma com região.
-    if not decks:
-        base = base_language(target)
-        decks = list(
-            await session.scalars(
-                select(Deck)
-                .where(Deck.target_language == base, Deck.is_official.is_(True))
-                .order_by(Deck.title)
+    own = list(
+        await session.scalars(
+            select(Deck)
+            .where(
+                Deck.user_id == user.id,
+                Deck.is_official.is_(False),
+                Deck.target_language.in_([target, base]),
             )
+            .order_by(Deck.title)
         )
-        if decks:
-            target = base
-    deck_ids = [deck.id for deck in decks]
+    )
+
     counts: dict[uuid.UUID, int] = defaultdict(int)
-    if deck_ids:
+    official_ids = [deck.id for deck in official]
+    if official_ids:
         rows = await session.execute(
             select(DeckItem.deck_id, func.count())
-            .where(DeckItem.deck_id.in_(deck_ids))
+            .where(DeckItem.deck_id.in_(official_ids))
             .group_by(DeckItem.deck_id)
         )
-        counts = {deck_id: int(count) for deck_id, count in rows.all()}
+        counts.update({deck_id: int(count) for deck_id, count in rows.all()})
+    own_ids = [deck.id for deck in own]
+    if own_ids:
+        rows = await session.execute(
+            select(UserDeckCard.deck_id, func.count())
+            .where(UserDeckCard.deck_id.in_(own_ids))
+            .group_by(UserDeckCard.deck_id)
+        )
+        counts.update({deck_id: int(count) for deck_id, count in rows.all()})
+
     return DeckListOut(
-        target_language=target,
+        target_language=base if official else target,
         decks=[
             DeckOut(
                 id=deck.id,
@@ -1057,32 +1109,298 @@ async def list_decks(
                 description=deck.description,
                 level=deck.level,
                 item_count=counts.get(deck.id, 0),
+                official=deck.is_official,
             )
-            for deck in decks
+            for deck in [*official, *own]
         ],
     )
 
 
-@router.get("/decks/{deck_id}", response_model=DeckOut)
-async def deck_detail(deck_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> DeckOut:
-    deck = await session.scalar(select(Deck).where(Deck.id == deck_id, Deck.is_official.is_(True)))
-    if deck is None:
+def _slugify(value: str) -> str:
+    normalized = unicodedata.normalize("NFKD", value)
+    ascii_text = normalized.encode("ascii", "ignore").decode("ascii").lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_text).strip("-")
+    return slug[:60] or "baralho"
+
+
+async def _owned_deck(session: AsyncSession, deck_id: uuid.UUID, user_id: uuid.UUID) -> Deck:
+    """Baralho próprio do usuário; oficial ou de outro membro não é editável."""
+    deck = await session.get(Deck, deck_id)
+    if deck is None or deck.is_official or deck.user_id != user_id:
         raise HTTPException(status_code=404, detail="Baralho não encontrado.")
-    rows = await session.execute(
-        select(Item)
-        .join(DeckItem, DeckItem.item_id == Item.id)
-        .where(DeckItem.deck_id == deck.id)
-        .order_by(Item.order_index, Item.front_text)
+    return deck
+
+
+async def _deck_out(
+    session: AsyncSession, deck: Deck, user: User, *, with_content: bool = False
+) -> DeckOut:
+    if deck.is_official:
+        rows = await session.execute(
+            select(Item)
+            .join(DeckItem, DeckItem.item_id == Item.id)
+            .where(DeckItem.deck_id == deck.id)
+            .order_by(Item.order_index, Item.front_text)
+        )
+        items = list(rows.scalars())
+        locale = _locale(user)
+        translations = await _translations(session, [item.id for item in items])
+        return DeckOut(
+            id=deck.id,
+            slug=deck.slug,
+            title=deck.title,
+            description=deck.description,
+            level=deck.level,
+            item_count=len(items),
+            official=True,
+            items=(
+                [_item_out(item, translations, locale) for item in items] if with_content else []
+            ),
+        )
+
+    cards = list(
+        await session.scalars(
+            select(UserDeckCard)
+            .where(UserDeckCard.deck_id == deck.id)
+            .order_by(UserDeckCard.created_at)
+        )
     )
-    items = list(rows.scalars())
-    locale = _locale(user)
-    translations = await _translations(session, [item.id for item in items])
     return DeckOut(
         id=deck.id,
         slug=deck.slug,
         title=deck.title,
         description=deck.description,
         level=deck.level,
-        item_count=len(items),
-        items=[_item_out(item, translations, locale) for item in items],
+        item_count=len(cards),
+        official=False,
+        cards=(
+            [
+                DeckCardOut(
+                    id=card.id,
+                    front_text=card.front_text,
+                    back_text=card.back_text,
+                    example=card.example,
+                )
+                for card in cards
+            ]
+            if with_content
+            else []
+        ),
     )
+
+
+@router.post("/decks", response_model=DeckOut, status_code=201)
+async def create_deck(payload: DeckCreateIn, user: CurrentUser, session: SessionDep) -> DeckOut:
+    """Cria um baralho próprio do usuário no idioma estudado."""
+    if payload.level not in LEVELS:
+        raise HTTPException(status_code=422, detail="Nível inválido.")
+    target = base_language(_target_language(user, None))
+    base_slug = _slugify(payload.title)
+    slug = base_slug
+    suffix = 2
+    while await session.scalar(select(Deck.id).where(Deck.user_id == user.id, Deck.slug == slug)):
+        slug = f"{base_slug}-{suffix}"
+        suffix += 1
+        if suffix > 50:
+            raise HTTPException(status_code=409, detail="Escolha outro título.")
+    deck = Deck(
+        target_language=target,
+        level=payload.level,
+        slug=slug,
+        title=payload.title,
+        description=payload.description,
+        is_official=False,
+        user_id=user.id,
+    )
+    session.add(deck)
+    await session.commit()
+    return await _deck_out(session, deck, user)
+
+
+@router.patch("/decks/{deck_id}", response_model=DeckOut)
+async def update_deck(
+    deck_id: uuid.UUID, payload: DeckUpdateIn, user: CurrentUser, session: SessionDep
+) -> DeckOut:
+    deck = await _owned_deck(session, deck_id, user.id)
+    if payload.title is not None:
+        deck.title = payload.title
+    if payload.description is not None:
+        deck.description = payload.description
+    await session.commit()
+    return await _deck_out(session, deck, user)
+
+
+@router.delete("/decks/{deck_id}", status_code=204)
+async def delete_deck(deck_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> Response:
+    """Apaga o baralho próprio, as cartas e o SRS delas."""
+    deck = await _owned_deck(session, deck_id, user.id)
+    card_ids = select(UserDeckCard.id).where(UserDeckCard.deck_id == deck.id)
+    await session.execute(
+        delete(UserCardSRS).where(UserCardSRS.card_id.in_(card_ids))
+    )
+    await session.execute(delete(UserDeckCard).where(UserDeckCard.deck_id == deck.id))
+    await session.delete(deck)
+    await session.commit()
+    return Response(status_code=204)
+
+
+@router.get("/decks/{deck_id}", response_model=DeckOut)
+async def deck_detail(deck_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> DeckOut:
+    deck = await session.get(Deck, deck_id)
+    if deck is None or (not deck.is_official and deck.user_id != user.id):
+        raise HTTPException(status_code=404, detail="Baralho não encontrado.")
+    return await _deck_out(session, deck, user, with_content=True)
+
+
+async def _add_card(session: AsyncSession, deck: Deck, payload: DeckCardIn) -> UserDeckCard | None:
+    """Cria a carta; `None` quando a frente já existe no baralho (idempotente)."""
+    exists = await session.scalar(
+        select(UserDeckCard.id).where(
+            UserDeckCard.deck_id == deck.id,
+            UserDeckCard.front_text == payload.front_text.strip(),
+        )
+    )
+    if exists is not None:
+        return None
+    card = UserDeckCard(
+        deck_id=deck.id,
+        front_text=payload.front_text.strip(),
+        back_text=payload.back_text.strip(),
+        example=(payload.example or "").strip() or None,
+    )
+    session.add(card)
+    return card
+
+
+@router.post("/decks/{deck_id}/cards", response_model=DeckOut, status_code=201)
+async def add_deck_card(
+    deck_id: uuid.UUID, payload: DeckCardIn, user: CurrentUser, session: SessionDep
+) -> DeckOut:
+    deck = await _owned_deck(session, deck_id, user.id)
+    card = await _add_card(session, deck, payload)
+    if card is None:
+        raise HTTPException(status_code=409, detail="Essa carta já está no baralho.")
+    await session.commit()
+    return await _deck_out(session, deck, user, with_content=True)
+
+
+@router.delete("/decks/{deck_id}/cards/{card_id}", response_model=DeckOut)
+async def delete_deck_card(
+    deck_id: uuid.UUID, card_id: uuid.UUID, user: CurrentUser, session: SessionDep
+) -> DeckOut:
+    deck = await _owned_deck(session, deck_id, user.id)
+    card = await session.scalar(
+        select(UserDeckCard).where(UserDeckCard.id == card_id, UserDeckCard.deck_id == deck.id)
+    )
+    if card is None:
+        raise HTTPException(status_code=404, detail="Carta não encontrada.")
+    await session.delete(card)
+    await session.commit()
+    return await _deck_out(session, deck, user, with_content=True)
+
+
+def _parse_import(format: str, content: str) -> list[DeckCardIn]:
+    """Lê CSV (frente, verso[, exemplo]) ou JSON em lista de cartas."""
+    cards: list[DeckCardIn] = []
+    if format == "csv":
+        reader = csv.reader(io.StringIO(content))
+        for index, row in enumerate(reader):
+            cells = [cell.strip() for cell in row]
+            if not cells or not any(cells):
+                continue
+            head = cells[0].lower()
+            if index == 0 and head in {"front", "frente", "front_text"}:
+                continue
+            if len(cells) < 2:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Linha {index + 1}: esperado frente e verso.",
+                )
+            cards.append(
+                DeckCardIn(
+                    front_text=cells[0],
+                    back_text=cells[1],
+                    example=cells[2] if len(cells) > 2 and cells[2] else None,
+                )
+            )
+        return cards
+
+    try:
+        data = json.loads(content)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=422, detail="JSON inválido.") from exc
+    rows = data.get("cards", data) if isinstance(data, dict) else data
+    if not isinstance(rows, list):
+        raise HTTPException(status_code=422, detail="Envie uma lista de cartas.")
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            raise HTTPException(status_code=422, detail=f"Carta {index + 1} deve ser um objeto.")
+        front = row.get("front_text") or row.get("front") or row.get("frente")
+        back = row.get("back_text") or row.get("back") or row.get("verso")
+        if not front or not back:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Carta {index + 1}: informe frente e verso.",
+            )
+        cards.append(
+            DeckCardIn(
+                front_text=str(front),
+                back_text=str(back),
+                example=row.get("example") or row.get("exemplo"),
+            )
+        )
+    return cards
+
+
+@router.post("/decks/{deck_id}/import", response_model=DeckImportOut)
+async def import_deck_cards(
+    deck_id: uuid.UUID, payload: DeckImportIn, user: CurrentUser, session: SessionDep
+) -> DeckImportOut:
+    """Importa CSV/JSON de cartas; frentes repetidas são ignoradas."""
+    deck = await _owned_deck(session, deck_id, user.id)
+    parsed = _parse_import(payload.format, payload.content)
+    if len(parsed) > 500:
+        raise HTTPException(status_code=422, detail="Máximo de 500 cartas por importação.")
+
+    imported = 0
+    skipped = 0
+    for card in parsed:
+        created = await _add_card(session, deck, card)
+        if created is None:
+            skipped += 1
+        else:
+            imported += 1
+    await session.commit()
+    return DeckImportOut(
+        imported=imported,
+        skipped=skipped,
+        deck=await _deck_out(session, deck, user, with_content=True),
+    )
+
+
+@router.get("/decks/{deck_id}/due", response_model=list[DeckCardOut])
+async def due_deck_cards(
+    deck_id: uuid.UUID, user: CurrentUser, session: SessionDep
+) -> list[DeckCardOut]:
+    """Cartas próprias vencidas (ou nunca revisadas) para a sessão de revisão."""
+    deck = await _owned_deck(session, deck_id, user.id)
+    today = utcnow().date()
+    cards = list(
+        await session.scalars(
+            select(UserDeckCard)
+            .outerjoin(UserCardSRS, UserCardSRS.card_id == UserDeckCard.id)
+            .where(
+                UserDeckCard.deck_id == deck.id,
+                (UserCardSRS.id.is_(None)) | (UserCardSRS.due_date <= today),
+            )
+            .order_by(UserDeckCard.created_at)
+        )
+    )
+    return [
+        DeckCardOut(
+            id=card.id,
+            front_text=card.front_text,
+            back_text=card.back_text,
+            example=card.example,
+        )
+        for card in cards
+    ]

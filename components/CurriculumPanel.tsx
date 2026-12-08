@@ -16,6 +16,7 @@ import {
 import type { TranslationKey } from "@/lib/i18n";
 
 import { useI18n } from "./LocaleProvider";
+import UserDecks from "./UserDecks";
 import Stars from "./ui/Stars";
 
 interface Notice {
@@ -322,7 +323,7 @@ export default function CurriculumPanel() {
               <p className="mt-4 text-sm text-body">{t("curriculum.noDecks")}</p>
             ) : (
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                {decks.decks.map((deck) => (
+                {decks.decks.filter((deck) => deck.official !== false).map((deck) => (
                   <article key={deck.id} className="card p-5">
                     <p className="text-xs font-semibold uppercase tracking-wide text-tangerine-dark">
                       {deck.level} · {deck.item_count} {t("curriculum.cards")}
@@ -358,6 +359,8 @@ export default function CurriculumPanel() {
               </div>
             )}
           </section>
+
+          <UserDecks targetLanguage={selected} />
         </>
       )}
     </>

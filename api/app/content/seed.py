@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..models import Deck, DeckItem, Exercise, Item, ItemTranslation, Lesson, Unit
 from ..models.base import uuid7
 from ..models.constants import EXERCISE_TYPE_TO_SKILL
+from .seed_extra import IT_DECKS, IT_ITEMS, IT_UNITS, PT_DECKS, PT_ITEMS, PT_UNITS
 
 # Tipos com instrução localizada no front. O `prompt` do seed é literal em
 # pt-BR; quando o `payload` traz `instruction_key`, o front monta a
@@ -4986,6 +4987,8 @@ CONTENT_BY_LANG: dict[str, dict[str, list[Any]]] = {
     "fr": {"items": FR_ITEMS, "units": FR_UNITS, "decks": FR_DECKS},
     "ja": {"items": JA_ITEMS, "units": JA_UNITS, "decks": JA_DECKS},
     "zh": {"items": ZH_ITEMS, "units": ZH_UNITS, "decks": ZH_DECKS},
+    "it": {"items": IT_ITEMS, "units": IT_UNITS, "decks": IT_DECKS},
+    "pt": {"items": PT_ITEMS, "units": PT_UNITS, "decks": PT_DECKS},
 }
 
 TARGET_LANGUAGES = list(CONTENT_BY_LANG.keys())

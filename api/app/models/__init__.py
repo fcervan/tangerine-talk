@@ -11,10 +11,12 @@ from .content import (
     Lesson,
     OutboxEventType,
     Unit,
+    UserDeckCard,
     UserLessonProgress,
 )
 from .gamification import (
     UserBadge,
+    UserCardSRS,
     UserDailyStat,
     UserGamification,
     UserLeagueWeek,
@@ -50,6 +52,8 @@ __all__ = [
     "Unit",
     "User",
     "UserBadge",
+    "UserCardSRS",
+    "UserDeckCard",
     "UserDailyStat",
     "UserExerciseAttempt",
     "UserGamification",
