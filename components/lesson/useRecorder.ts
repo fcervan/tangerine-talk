@@ -6,6 +6,9 @@ import { apiFetch, jsonBody, type TutorSttResult } from "@/lib/api";
 
 export type RecorderState = "idle" | "recording" | "processing";
 
+/** Como a gravação termina: clique manual ou silêncio detectado. */
+export type RecorderMode = "push" | "hands-free";
+
 export interface Recorder {
   state: RecorderState;
   /** Transcrição do que o aluno falou. */
@@ -17,6 +20,63 @@ export interface Recorder {
   stop: () => Promise<void>;
   /** Limpa o estado para o próximo exercício. */
   reset: () => void;
+}
+
+/**
+ * Converte a gravação do navegador (webm/ogg) para WAV PCM mono 16 kHz.
+ *
+ * É o formato que os STT dedicados (Azure Speech) aceitam; se a decodificação
+ * falhar, o áudio original segue para o provedor.
+ */
+async function blobToWav(blob: Blob): Promise<Blob | null> {
+  try {
+    const context = new AudioContext();
+    const decoded = await context.decodeAudioData(await blob.arrayBuffer());
+    await context.close();
+
+    const rate = 16000;
+    const length = Math.ceil(decoded.duration * rate);
+    const source = decoded.getChannelData(0);
+    const pcm = new Float32Array(length);
+    for (let index = 0; index < length; index += 1) {
+      const position = (index * decoded.sampleRate) / rate;
+      const floor = Math.floor(position);
+      const fraction = position - floor;
+      const current = source[floor] ?? 0;
+      const next = source[floor + 1] ?? current;
+      pcm[index] = current + (next - current) * fraction;
+    }
+
+    const buffer = new ArrayBuffer(44 + pcm.length * 2);
+    const view = new DataView(buffer);
+    const write = (offset: number, text: string) => {
+      for (let index = 0; index < text.length; index += 1) {
+        view.setUint8(offset + index, text.charCodeAt(index));
+      }
+    };
+    write(0, "RIFF");
+    view.setUint32(4, 36 + pcm.length * 2, true);
+    write(8, "WAVE");
+    write(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    write(36, "data");
+    view.setUint32(40, pcm.length * 2, true);
+    let offset = 44;
+    for (const sample of pcm) {
+      const clamped = Math.max(-1, Math.min(1, sample));
+      view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+      offset += 2;
+    }
+    return new Blob([buffer], { type: "audio/wav" });
+  } catch {
+    return null;
+  }
 }
 
 function blobToBase64(blob: Blob): Promise<string> {
@@ -77,7 +137,10 @@ function browserRecognition(language: string): BrowserRecognition | null {
  * Ordem: STT do provedor configurado (Groq, por exemplo) e, se não houver
  * rota ou a chamada falhar, o reconhecimento de voz do navegador.
  */
-export function useRecorder(language: string): Recorder {
+export function useRecorder(
+  language: string,
+  { mode = "push" }: { mode?: RecorderMode } = {},
+): Recorder {
   const [state, setState] = useState<RecorderState>("idle");
   const [transcript, setTranscript] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -86,6 +149,14 @@ export function useRecorder(language: string): Recorder {
   const chunksRef = useRef<BlobPart[]>([]);
   const recognitionRef = useRef<BrowserRecognition | null>(null);
   const browserTextRef = useRef("");
+  // Detecção de fala no modo mãos livres (RMS do sinal do microfone).
+  const vadRef = useRef<{
+    context: AudioContext;
+    raf: number;
+    speechStarted: boolean;
+    silenceSince: number;
+  } | null>(null);
+  const stopRef = useRef<(() => Promise<void>) | null>(null);
 
   const stopBrowserRecognition = useCallback(() => {
     const recognition = recognitionRef.current;
@@ -160,7 +231,60 @@ export function useRecorder(language: string): Recorder {
     }
   }, [language]);
 
+  const stopVad = useCallback(() => {
+    const vad = vadRef.current;
+    vadRef.current = null;
+    if (!vad) return;
+    cancelAnimationFrame(vad.raf);
+    void vad.context.close().catch(() => undefined);
+  }, []);
+
+  /**
+   * Mãos livres: começa a gravar no clique e para sozinho depois de ~1,2 s de
+   * silêncio, desde que algo tenha sido dito. Só roda com stream real.
+   */
+  const startVad = useCallback(
+    (stream: MediaStream) => {
+      const scope = window as Window & { webkitAudioContext?: typeof AudioContext };
+      const Context = globalThis.AudioContext ?? scope.webkitAudioContext;
+      if (!Context) return;
+      const context = new Context();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 1024;
+      context.createMediaStreamSource(stream).connect(analyser);
+      const data = new Uint8Array(analyser.fftSize);
+      const vad = { context, raf: 0, speechStarted: false, silenceSince: 0 };
+      vadRef.current = vad;
+
+      const loop = () => {
+        if (vadRef.current !== vad) return;
+        analyser.getByteTimeDomainData(data);
+        let sum = 0;
+        for (const sample of data) {
+          const value = (sample - 128) / 128;
+          sum += value * value;
+        }
+        const rms = Math.sqrt(sum / data.length);
+        const now = performance.now();
+        if (rms > 0.03) {
+          vad.speechStarted = true;
+          vad.silenceSince = 0;
+        } else if (vad.speechStarted) {
+          if (vad.silenceSince === 0) vad.silenceSince = now;
+          else if (now - vad.silenceSince > 1200) {
+            void stopRef.current?.();
+            return;
+          }
+        }
+        vad.raf = requestAnimationFrame(loop);
+      };
+      vad.raf = requestAnimationFrame(loop);
+    },
+    [],
+  );
+
   const stop = useCallback(async () => {
+    stopVad();
     setState("processing");
     const recorder = recorderRef.current;
     recorderRef.current = null;
@@ -179,10 +303,13 @@ export function useRecorder(language: string): Recorder {
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
 
-    const blob = new Blob(chunksRef.current, {
+    const raw = new Blob(chunksRef.current, {
       type: recorder?.mimeType || "audio/webm",
     });
     chunksRef.current = [];
+    // WAV 16 kHz é o formato aceito pelos STT dedicados; se falhar, envia o
+    // original (os provedores compatíveis com OpenAI aceitam webm).
+    const blob = (await blobToWav(raw)) ?? raw;
 
     if (blob.size === 0) await finishBrowserRecognition();
     else stopBrowserRecognition();
@@ -222,7 +349,9 @@ export function useRecorder(language: string): Recorder {
       "Não foi possível transcrever o áudio. Verifique o microfone ou use o botão de digitar.",
     );
     setState("idle");
-  }, [language, stopBrowserRecognition, finishBrowserRecognition]);
+  }, [language, stopBrowserRecognition, finishBrowserRecognition, stopVad]);
+
+  stopRef.current = stop;
 
   const start = useCallback(async () => {
     setError(null);
@@ -249,6 +378,7 @@ export function useRecorder(language: string): Recorder {
         streamRef.current = stream;
         recorderRef.current = recorder;
         recorder.start();
+        if (mode === "hands-free") startVad(stream);
         // O navegador ouve junto: se o STT falhar, já temos o texto.
         startBrowserRecognition();
         setState("recording");
@@ -260,14 +390,15 @@ export function useRecorder(language: string): Recorder {
 
     if (!startBrowserRecognition()) return;
     setState("recording");
-  }, [language, startBrowserRecognition]);
+  }, [language, startBrowserRecognition, mode, startVad]);
 
   useEffect(() => {
     return () => {
       stopBrowserRecognition();
+      stopVad();
       streamRef.current?.getTracks().forEach((track) => track.stop());
     };
-  }, [stopBrowserRecognition]);
+  }, [stopBrowserRecognition, stopVad]);
 
   return { state, transcript, error, start, stop, reset };
 }

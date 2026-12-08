@@ -31,7 +31,7 @@ class ProviderCredential(Base):
     __table_args__ = (
         CheckConstraint(
             "provider IN "
-            "('anthropic','groq','nvidia','ollama_cloud','ollama','openai',"
+            "('anthropic','azure','groq','nvidia','ollama_cloud','ollama','openai',"
             "'openrouter','kokoro')",
             name="ck_provider_credentials_provider",
         ),

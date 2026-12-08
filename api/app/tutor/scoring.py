@@ -70,6 +70,10 @@ class WordResult:
     expected: str | None
     heard: str | None
     status: str
+    # 0–100: quão perto a palavra ouvida ficou da esperada.
+    score: int = 0
+    # Sílabas da palavra esperada (dica de pronúncia).
+    syllables: tuple[str, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -104,6 +108,85 @@ class PronunciationScore:
         return sum(1 for word in self.words if word.status == WORD_EXTRA)
 
 
+_VOWELS = frozenset("aeiouyáéíóúâêôãõàèìòùäëïöü")
+# Encontros que ficam juntos no início da sílaba seguinte (ma-cha-do, fi-lho).
+_ONSET_DIGRAPHS = frozenset({"ch", "lh", "nh", "qu", "gu"})
+# Encontros que se separam entre as sílabas (car-ro, pas-so, nas-cer).
+_SPLIT_DIGRAPHS = frozenset({"rr", "ss", "sc"})
+
+
+def split_syllables(word: str) -> tuple[str, ...]:
+    """Separa uma palavra em sílabas (heurística para escrita latina).
+
+    Não é transcrição fonética: serve de dica visual na correção da pronúncia.
+    Escritas sem vogais latinas (CJK, por exemplo) ficam inteiras.
+    """
+    text = word.strip()
+    if not text or not any(char.lower() in _VOWELS for char in text):
+        return (text,) if text else ()
+
+    syllables: list[str] = []
+    current = ""
+    index = 0
+    while index < len(text):
+        char = text[index]
+        current += char
+        if char.lower() not in _VOWELS:
+            index += 1
+            continue
+        # Grupo vocálico inteiro (ditongo/hiato) fica junto.
+        while index + 1 < len(text) and text[index + 1].lower() in _VOWELS:
+            index += 1
+            current += text[index]
+        # Consoantes depois da vogal.
+        following = index + 1
+        consonants = ""
+        while following < len(text) and text[following].lower() not in _VOWELS:
+            consonants += text[following]
+            following += 1
+        if following >= len(text) or not consonants:
+            index += 1
+            continue
+        pair = consonants[:2].lower()
+        if len(consonants) == 1 or pair in _ONSET_DIGRAPHS:
+            # Uma consoante (ou dígrafo de ataque) abre a sílaba seguinte.
+            syllables.append(current)
+            current = ""
+        else:
+            # Cluster de consoantes: a primeira fecha a sílaba (car-ro, pas-so).
+            keep = 1
+            current += consonants[:keep]
+            syllables.append(current)
+            current = ""
+            index += keep
+        index += 1
+
+    if current:
+        syllables.append(current)
+    return tuple(syllables)
+
+
+def _word_score(expected: str, heard: str | None, status: str) -> int:
+    if heard is None:
+        return 0
+    if status == WORD_OK:
+        return 100
+    ratio = difflib.SequenceMatcher(None, expected, heard).ratio()
+    return max(0, min(100, int(round(ratio * 100))))
+
+
+def _word_result(
+    expected: str | None, heard: str | None, status: str
+) -> WordResult:
+    return WordResult(
+        expected,
+        heard,
+        status,
+        score=_word_score(expected, heard, status) if expected else 0,
+        syllables=split_syllables(expected) if expected else (),
+    )
+
+
 def _is_close(expected: str, heard: str) -> bool:
     """A palavra heard é quase a expected? (erro pequeno de letra)"""
     if expected == heard:
@@ -136,17 +219,17 @@ def score_words(expected: str, transcript: str) -> PronunciationScore:
         if tag == "equal":
             for offset in range(i2 - i1):
                 results.append(
-                    WordResult(expected_words[i1 + offset], heard_words[j1 + offset], WORD_OK)
+                    _word_result(expected_words[i1 + offset], heard_words[j1 + offset], WORD_OK)
                 )
                 earned += 1.0
             continue
         if tag == "delete":
             for offset in range(i2 - i1):
-                results.append(WordResult(expected_words[i1 + offset], None, WORD_MISSING))
+                results.append(_word_result(expected_words[i1 + offset], None, WORD_MISSING))
             continue
         if tag == "insert":
             for offset in range(j2 - j1):
-                results.append(WordResult(None, heard_words[j1 + offset], WORD_EXTRA))
+                results.append(_word_result(None, heard_words[j1 + offset], WORD_EXTRA))
             continue
         # `replace`: as palavras divergem. Alinhar na ordem e comparar uma a uma.
         expected_slice = expected_words[i1:i2]
@@ -156,19 +239,19 @@ def score_words(expected: str, transcript: str) -> PronunciationScore:
             expected_word = expected_slice[offset] if offset < len(expected_slice) else None
             heard_word = heard_slice[offset] if offset < len(heard_slice) else None
             if expected_word is None:
-                results.append(WordResult(None, heard_word, WORD_EXTRA))
+                results.append(_word_result(None, heard_word, WORD_EXTRA))
                 continue
             if heard_word is None:
-                results.append(WordResult(expected_word, None, WORD_MISSING))
+                results.append(_word_result(expected_word, None, WORD_MISSING))
                 continue
             if expected_word == heard_word:
-                results.append(WordResult(expected_word, heard_word, WORD_OK))
+                results.append(_word_result(expected_word, heard_word, WORD_OK))
                 earned += 1.0
             elif _is_close(expected_word, heard_word):
-                results.append(WordResult(expected_word, heard_word, WORD_CLOSE))
+                results.append(_word_result(expected_word, heard_word, WORD_CLOSE))
                 earned += 0.5
             else:
-                results.append(WordResult(expected_word, heard_word, WORD_WRONG))
+                results.append(_word_result(expected_word, heard_word, WORD_WRONG))
 
     score = int(round(100 * earned / len(expected_words)))
     return PronunciationScore(score=max(0, min(100, score)), words=tuple(results))

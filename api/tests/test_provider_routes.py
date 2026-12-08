@@ -5,6 +5,7 @@ Cobre a gravação das rotas, a validação por papel e a ordem usada pelo tutor
 
 from __future__ import annotations
 
+import base64
 from typing import Any
 
 import httpx
@@ -268,3 +269,91 @@ async def test_anthropic_usa_o_formato_proprio(
     assert body["content"] == "olá"
     assert body["provider"] == "anthropic"
     assert body["model"] == "claude-sonnet-4-5"
+
+
+async def test_azure_fala_no_formato_proprio(
+    client: AsyncClient,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Azure Speech usa SSML e a chave no header próprio (não Bearer)."""
+    azure_key = "azure-chave-de-teste-123456"
+    await make_user(session, "azure@example.com")
+    await login(client, "azure@example.com")
+    await client.post("/me/providers", json={"provider": "azure", "api_key": azure_key})
+    await client.put(
+        "/me/providers/routes",
+        json={"routes": {"tts": [{"provider": "azure", "model": "azure-speech"}]}},
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "eastus.tts.speech.microsoft.com"
+        assert request.url.path == "/cognitiveservices/v1"
+        assert request.headers["Ocp-Apim-Subscription-Key"] == azure_key
+        assert "Authorization" not in request.headers
+        assert request.headers["X-Microsoft-OutputFormat"] == "audio-24khz-48kbitrate-mono-mp3"
+        body = request.content.decode("utf-8")
+        assert "<speak" in body and "es-ES-ElviraNeural" in body
+        return httpx.Response(
+            200, headers={"content-type": "audio/mpeg"}, content=b"ID3fake-audio"
+        )
+
+    real_client = httpx.AsyncClient
+
+    def fake_client(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        return real_client(transport=httpx.MockTransport(handler), timeout=5.0)
+
+    monkeypatch.setattr(provider_client.httpx, "AsyncClient", fake_client)
+
+    response = await client.post(
+        "/tutor/tts", json={"text": "Hola, ¿cómo estás?", "language": "es-ES"}
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["ok"] is True
+    assert body["provider"] == "azure"
+    assert body["audio_base64"]
+    assert body["content_type"] == "audio/mpeg"
+
+
+async def test_azure_transcreve_audio_wav(
+    client: AsyncClient,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    azure_key = "azure-chave-de-teste-123456"
+    await make_user(session, "azure-stt@example.com")
+    await login(client, "azure-stt@example.com")
+    await client.post("/me/providers", json={"provider": "azure", "api_key": azure_key})
+    await client.put(
+        "/me/providers/routes",
+        json={"routes": {"stt": [{"provider": "azure", "model": "azure-speech"}]}},
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "eastus.stt.speech.microsoft.com"
+        assert request.url.params["language"] == "es-ES"
+        assert request.headers["Ocp-Apim-Subscription-Key"] == azure_key
+        assert request.headers["content-type"] == "audio/wav"
+        assert request.content.startswith(b"RIFF")
+        return httpx.Response(
+            200, json={"DisplayText": "Hola mundo", "RecognitionStatus": "Success"}
+        )
+
+    real_client = httpx.AsyncClient
+
+    def fake_client(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        return real_client(transport=httpx.MockTransport(handler), timeout=5.0)
+
+    monkeypatch.setattr(provider_client.httpx, "AsyncClient", fake_client)
+
+    audio = base64.b64encode(b"RIFF....WAVEfmt ").decode()
+    response = await client.post(
+        "/tutor/stt",
+        json={"audio_base64": audio, "content_type": "audio/wav", "language": "es-ES"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["ok"] is True
+    assert body["text"] == "Hola mundo"
+    assert body["provider"] == "azure"

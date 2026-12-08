@@ -50,6 +50,7 @@ async def test_criar_e_listar_sem_expor_chave(client: AsyncClient, session: Asyn
     assert body["offline_mode"] is False
     assert {item["slug"] for item in body["catalog"]} == {
         "anthropic",
+        "azure",
         "groq",
         "kokoro",
         "nvidia",

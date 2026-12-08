@@ -583,6 +583,8 @@ const enUS: Dictionary = {
       wordsWrong: "Words to review",
       noSpeech: "We could not understand the recording. Try again.",
       typeInstead: "Type instead of speaking",
+      modeHandsFree: "Hands-free · stops on silence",
+      modePush: "Tap to talk",
       typedPlaceholder: "Type the sentence you said…",
     },
     listening: {

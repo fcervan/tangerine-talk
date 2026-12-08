@@ -582,6 +582,8 @@ const ptBR = {
       wordsWrong: "Palavras para revisar",
       noSpeech: "Não deu para entender a gravação. Tente de novo.",
       typeInstead: "Digitar em vez de falar",
+      modeHandsFree: "Mãos livres · para no silêncio",
+      modePush: "Tocar para falar",
       typedPlaceholder: "Digite a frase que você falou…",
     },
     listening: {

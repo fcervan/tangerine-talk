@@ -168,6 +168,11 @@ export default function SpeakingExercise({
                 }`}
               >
                 {word.expected ?? word.heard}
+                {word.syllables && word.syllables.length > 1 ? (
+                  <span className="ml-1 text-[11px] text-body">
+                    {word.syllables.join("-")}
+                  </span>
+                ) : null}
               </li>
             ))}
           </ul>

@@ -18,6 +18,7 @@ from ..i18n import SUPPORTED_TARGET_LANGUAGES
 
 ProviderSlug = Literal[
     "anthropic",
+    "azure",
     "groq",
     "nvidia",
     "ollama_cloud",
@@ -134,6 +135,21 @@ _KOKORO_VOICES: tuple[VoiceSpec, ...] = (
 
 
 PROVIDERS: dict[str, ProviderSpec] = {
+    "azure": ProviderSpec(
+        slug="azure",
+        label="Azure Speech",
+        # Endpoint REST de TTS da região; a chave é do recurso Speech.
+        default_base_url="https://eastus.api.cognitive.microsoft.com",
+        default_model="azure-speech",
+        capabilities=frozenset({"tts", "stt"}),
+        needs_key=True,
+        cloud=True,
+        fallback_order=7,
+        key_url="https://portal.azure.com/#create/Microsoft.CognitiveServicesSpeechServices",
+        tts_languages=_SUPPORTED_LANGUAGES,
+        stt_languages=_SUPPORTED_LANGUAGES,
+        role_models={"tts": "azure-speech", "stt": "azure-speech"},
+    ),
     "anthropic": ProviderSpec(
         slug="anthropic",
         label="Anthropic",

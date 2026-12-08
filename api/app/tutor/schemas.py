@@ -111,6 +111,9 @@ class WordScoreOut(BaseModel):
     expected: str | None
     heard: str | None
     status: str
+    # 0–100 de semelhança e as sílabas da palavra esperada (dica de pronúncia).
+    score: int = 0
+    syllables: list[str] = Field(default_factory=list)
 
 
 class PronunciationScoreOut(BaseModel):

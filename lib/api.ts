@@ -410,6 +410,10 @@ export interface WordScore {
   expected: string | null;
   heard: string | null;
   status: WordScoreStatus;
+  /** 0–100 de semelhança com a palavra esperada. */
+  score?: number;
+  /** Sílabas da palavra esperada (dica de pronúncia). */
+  syllables?: string[];
 }
 
 export interface PronunciationScore {

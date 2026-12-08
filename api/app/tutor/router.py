@@ -378,7 +378,13 @@ async def score_pronunciation(
         passed=result.score >= payload.min_score,
         threshold=payload.min_score,
         words=[
-            WordScoreOut(expected=word.expected, heard=word.heard, status=word.status)
+            WordScoreOut(
+                expected=word.expected,
+                heard=word.heard,
+                status=word.status,
+                score=word.score,
+                syllables=list(word.syllables),
+            )
             for word in result.words
         ],
     )

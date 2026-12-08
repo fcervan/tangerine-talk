@@ -103,3 +103,29 @@ def test_frase_vazia_nao_quebra() -> None:
     result = score_words("", "qualquer coisa")
     assert result.score == 0
     assert result.words == ()
+
+
+def test_silabas_dao_dica_de_pronuncia() -> None:
+    from app.tutor.scoring import split_syllables
+
+    assert split_syllables("cómo") == ("có", "mo")
+    assert split_syllables("estación") == ("es", "ta", "ción")
+    assert split_syllables("carro") == ("car", "ro")
+    assert split_syllables("machado") == ("ma", "cha", "do")
+    assert split_syllables("gracias") == ("gra", "cias")
+    # Sem vogais latinas (CJK): a palavra fica inteira.
+    assert split_syllables("こんにちは") == ("こんにちは",)
+
+
+def test_pontuacao_por_palavra_distingue_certo_quase_e_errado() -> None:
+    from app.tutor.scoring import WORD_CLOSE, WORD_WRONG, score_words
+
+    result = score_words("buongiorno", "buongiorne")
+    [word] = result.words
+    assert word.status == WORD_CLOSE
+    assert 75 <= word.score < 100
+    assert word.syllables == ("buon", "gior", "no")
+
+    wrong = score_words("hola", "gato")
+    assert wrong.words[0].status == WORD_WRONG
+    assert wrong.words[0].score < 40

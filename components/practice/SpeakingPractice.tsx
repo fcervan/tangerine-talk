@@ -32,7 +32,14 @@ export default function SpeakingPractice() {
   const { reload } = useDashboard();
   const { session, exercise, position, total, status, submit, next, retry, replay } =
     useSkillSession("speaking");
-  const recorder = useRecorder(session?.target_language ?? "en-US");
+  // Preferência de gravação: clique manual (padrão) ou mãos livres com VAD.
+  const [handsFree, setHandsFree] = useState(false);
+  useEffect(() => {
+    setHandsFree(window.localStorage.getItem("tt_speech_mode") === "hands-free");
+  }, []);
+  const recorder = useRecorder(session?.target_language ?? "en-US", {
+    mode: handsFree ? "hands-free" : "push",
+  });
   const tts = useTts(session?.target_language ?? "en-US");
   const [score, setScore] = useState<PronunciationScore | null>(null);
   const [busy, setBusy] = useState(false);
@@ -196,6 +203,11 @@ export default function SpeakingPractice() {
                         className="rounded-pill bg-tangerine-soft px-4 py-2 text-[14px] font-medium text-tangerine-darker"
                       >
                         {word.expected ?? word.heard}
+                        {word.syllables && word.syllables.length > 1 ? (
+                          <span className="ml-2 text-[12px] font-normal text-body">
+                            {word.syllables.join("-")}
+                          </span>
+                        ) : null}
                       </span>
                     ))}
                   </div>
@@ -256,6 +268,23 @@ export default function SpeakingPractice() {
                     ? t("practice.loading")
                     : t("practice.speaking.record")}
               </p>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !handsFree;
+                  setHandsFree(next);
+                  window.localStorage.setItem(
+                    "tt_speech_mode",
+                    next ? "hands-free" : "push",
+                  );
+                }}
+                aria-pressed={handsFree}
+                className="mt-3 inline-flex items-center gap-2 rounded-pill border border-line px-3 py-1.5 text-[12px] font-medium text-body transition hover:border-tangerine focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+              >
+                {handsFree
+                  ? t("practice.speaking.modeHandsFree")
+                  : t("practice.speaking.modePush")}
+              </button>
               <button
                 type="button"
                 onClick={() => setTypedOpen((value) => !value)}

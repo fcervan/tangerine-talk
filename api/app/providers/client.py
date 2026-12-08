@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from time import perf_counter
 from typing import Any
+from xml.sax.saxutils import escape
 
 import httpx
 from sqlalchemy import select
@@ -1074,6 +1075,248 @@ async def _local_tts_synthesize(
     )
 
 
+# Voz padrão do Azure por idioma (o catálogo é enxuto; a rota pode escolher outra).
+_AZURE_VOICES = {
+    "es": "es-ES-ElviraNeural",
+    "en": "en-US-JennyNeural",
+    "pt": "pt-BR-FranciscaNeural",
+    "fr": "fr-FR-DeniseNeural",
+    "it": "it-IT-ElsaNeural",
+    "ja": "ja-JP-NanamiNeural",
+    "zh": "zh-CN-XiaoxiaoNeural",
+}
+_AZURE_FORMATS = {
+    "mp3": "audio-24khz-48kbitrate-mono-mp3",
+    "wav": "riff-24khz-16bit-mono-pcm",
+    "opus": "ogg-24khz-16bit-mono-opus",
+}
+
+
+def _azure_region(base_url: str | None) -> str:
+    """Região do recurso Speech a partir da URL salva (ou `eastus`).
+
+    Aceita tanto `https://eastus.api.cognitive.microsoft.com` quanto uma URL
+    já apontada para `*.tts.speech.microsoft.com`.
+    """
+    host = (base_url or "").split("://", 1)[-1].split("/", 1)[0]
+    first = host.split(".", 1)[0]
+    return first or "eastus"
+
+
+async def _azure_stt_transcribe(
+    target: RouteTarget,
+    audio_bytes: bytes,
+    *,
+    file_name: str,
+    content_type: str,
+    language: str | None,
+) -> SttResult:
+    """STT pelo Azure Speech (REST de áudio curto).
+
+    O serviço aceita WAV/PCM mono (e OGG/OPUS). O front converte a gravação
+    para WAV 16 kHz antes de enviar.
+    """
+    row = target.credential
+    model = target.model
+    provider = row.provider if row is not None else target.provider
+    if row is None:
+        return SttResult(
+            ok=False,
+            status="provider_error",
+            text="",
+            provider=provider,
+            model=model,
+            latency_ms=None,
+            message="Este provedor não tem credencial cadastrada.",
+        )
+    try:
+        api_key = api_key_for(row)
+    except ProviderConnectionError as exc:
+        return SttResult(
+            ok=False,
+            status="invalid_key",
+            text="",
+            provider=row.provider,
+            model=model,
+            latency_ms=None,
+            message=str(exc),
+        )
+
+    language_code = language or "en-US"
+    region = _azure_region(row.base_url)
+    url = (
+        f"https://{region}.stt.speech.microsoft.com/speech/recognition/"
+        f"conversation/cognitiveservices/v1?language={language_code}"
+    )
+    headers = {
+        "Ocp-Apim-Subscription-Key": api_key,
+        "Content-Type": content_type or "audio/wav",
+        "Accept": "application/json",
+    }
+    started = perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=settings.provider_timeout_seconds) as http:
+            response = await http.post(url, headers=headers, content=audio_bytes)
+    except httpx.TimeoutException:
+        return SttResult(
+            ok=False,
+            status="network",
+            text="",
+            provider=row.provider,
+            model=model,
+            latency_ms=None,
+            message="Tempo limite ao contatar o provedor.",
+        )
+    except httpx.RequestError:
+        return SttResult(
+            ok=False,
+            status="network",
+            text="",
+            provider=row.provider,
+            model=model,
+            latency_ms=None,
+            message="Não foi possível contatar o provedor.",
+        )
+
+    latency = int((perf_counter() - started) * 1000)
+    if not (200 <= response.status_code < 300):
+        status_name, message = _describe(response.status_code)
+        return SttResult(
+            ok=False,
+            status=status_name,
+            text="",
+            provider=row.provider,
+            model=model,
+            latency_ms=latency,
+            message=message,
+        )
+    try:
+        data = response.json()
+    except ValueError:
+        data = {}
+    text = str(data.get("DisplayText") or "").strip()
+    recognized = data.get("RecognitionStatus") in {None, "Success"}
+    return SttResult(
+        ok=bool(text) and recognized,
+        status="ok" if text else "provider_error",
+        text=text,
+        provider=row.provider,
+        model=model,
+        latency_ms=latency,
+        message="OK" if text else "Não deu para entender o áudio.",
+    )
+
+
+async def _azure_tts_synthesize(
+    target: RouteTarget,
+    text: str,
+    *,
+    voice: str | None,
+    response_format: str,
+    language: str | None,
+) -> TtsResult:
+    """TTS pelo Azure Speech (REST, SSML).
+
+    Diferente dos provedores compatíveis com OpenAI, o Azure pede a chave no
+    header `Ocp-Apim-Subscription-Key` e devolve áudio direto.
+    """
+    row = target.credential
+    model = target.model
+    provider = row.provider if row is not None else target.provider
+    if row is None:
+        return TtsResult(
+            ok=False,
+            status="provider_error",
+            audio_base64=None,
+            content_type=None,
+            provider=provider,
+            model=model,
+            latency_ms=None,
+            message="Este provedor não tem credencial cadastrada.",
+        )
+    try:
+        api_key = api_key_for(row)
+    except ProviderConnectionError as exc:
+        return TtsResult(
+            ok=False,
+            status="invalid_key",
+            audio_base64=None,
+            content_type=None,
+            provider=row.provider,
+            model=model,
+            latency_ms=None,
+            message=str(exc),
+        )
+
+    lang = language or "en-US"
+    base = lang.split("-", 1)[0].lower()
+    chosen = voice or target.voice or _AZURE_VOICES.get(base, "en-US-JennyNeural")
+    region = _azure_region(row.base_url)
+    url = f"https://{region}.tts.speech.microsoft.com/cognitiveservices/v1"
+    ssml = (
+        f"<speak version='1.0' xml:lang='{lang}'>"
+        f"<voice xml:lang='{lang}' name='{chosen}'>{escape(text)}</voice></speak>"
+    )
+    headers = {
+        "Ocp-Apim-Subscription-Key": api_key,
+        "Content-Type": "application/ssml+xml",
+        "X-Microsoft-OutputFormat": _AZURE_FORMATS.get(
+            response_format, _AZURE_FORMATS["mp3"]
+        ),
+        "User-Agent": "tangerine-talk",
+    }
+    started = perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=settings.provider_timeout_seconds) as http:
+            response = await http.post(url, headers=headers, content=ssml.encode("utf-8"))
+    except httpx.TimeoutException:
+        return TtsResult(
+            ok=False,
+            status="network",
+            audio_base64=None,
+            content_type=None,
+            provider=row.provider,
+            model=model,
+            latency_ms=None,
+            message="Tempo limite ao contatar o provedor.",
+        )
+    except httpx.RequestError:
+        return TtsResult(
+            ok=False,
+            status="network",
+            audio_base64=None,
+            content_type=None,
+            provider=row.provider,
+            model=model,
+            latency_ms=None,
+            message="Não foi possível contatar o provedor.",
+        )
+
+    latency = int((perf_counter() - started) * 1000)
+    if not (200 <= response.status_code < 300):
+        status_name, message = _describe(response.status_code)
+        return TtsResult(
+            ok=False,
+            status=status_name,
+            audio_base64=None,
+            content_type=None,
+            provider=row.provider,
+            model=model,
+            latency_ms=latency,
+            message=message,
+        )
+    return TtsResult(
+        ok=True,
+        status="ok",
+        audio_base64=response.content,
+        content_type=response.headers.get("content-type", "audio/mpeg"),
+        provider=row.provider,
+        model=model,
+        latency_ms=latency,
+        message="OK",
+    )
+
+
 async def tts_synthesize(
     target: RouteTarget,
     text: str,
@@ -1102,6 +1345,15 @@ async def tts_synthesize(
     if spec.kind == "local_tts":
         return await _local_tts_synthesize(
             target, text, voice=voice, language=language
+        )
+
+    if spec.slug == "azure":
+        return await _azure_tts_synthesize(
+            target,
+            text,
+            voice=voice,
+            response_format=response_format,
+            language=language,
         )
 
     if row is None:
@@ -1229,6 +1481,15 @@ async def stt_transcribe(
             model=model,
             latency_ms=None,
             message="Este provedor não tem credencial cadastrada.",
+        )
+
+    if spec.slug == "azure":
+        return await _azure_stt_transcribe(
+            target,
+            audio_bytes,
+            file_name=file_name,
+            content_type=content_type,
+            language=language,
         )
 
     try:
