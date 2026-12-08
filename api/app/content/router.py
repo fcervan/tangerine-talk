@@ -36,6 +36,7 @@ from ..models import (
 from ..models.base import utcnow
 from ..models.constants import EXERCISE_SKILLS, EXERCISE_TYPE_TO_SKILL
 from ..providers.client import image_with_fallback, resolve_chain
+from .mastery import Mastery, lesson_mastery
 from .schemas import (
     AttemptIn,
     AttemptOut,
@@ -52,6 +53,7 @@ from .schemas import (
     LessonDetailOut,
     LessonOut,
     LessonStatus,
+    ReviewLessonOut,
     SessionOut,
     SessionUnitOut,
     UnitDetailOut,
@@ -249,7 +251,11 @@ def _unit_statuses(
 
 
 def _lesson_out(
-    lesson: Lesson, unit_status: LessonStatus, completed: set[uuid.UUID], count: int
+    lesson: Lesson,
+    unit_status: LessonStatus,
+    completed: set[uuid.UUID],
+    count: int,
+    mastery: Mastery | None = None,
 ) -> LessonOut:
     lesson_status: LessonStatus = (
         "completed"
@@ -265,6 +271,8 @@ def _lesson_out(
         xp_reward=lesson.xp_reward,
         status=lesson_status,
         exercise_count=count,
+        stars=mastery.stars if mastery else 0,
+        accuracy=mastery.accuracy if mastery else None,
     )
 
 
@@ -322,6 +330,7 @@ async def curriculum(
     completed = await _completed_ids(session, user.id, [lesson.id for lesson in lessons])
     counts = await _exercise_counts(session, [lesson.id for lesson in lessons])
     statuses = _unit_statuses(units, lessons_by_unit, completed)
+    mastery = await lesson_mastery(session, user.id, lessons, completed, counts)
 
     return CurriculumOut(
         target_language=target,
@@ -338,7 +347,13 @@ async def curriculum(
                 order_index=unit.order_index,
                 status=statuses[unit.id],
                 lessons=[
-                    _lesson_out(lesson, statuses[unit.id], completed, counts.get(lesson.id, 0))
+                    _lesson_out(
+                        lesson,
+                        statuses[unit.id],
+                        completed,
+                        counts.get(lesson.id, 0),
+                        mastery.get(lesson.id),
+                    )
                     for lesson in lessons_by_unit.get(unit.id, [])
                 ],
             )
@@ -579,6 +594,17 @@ async def record_exercise_attempt(
     # A habilidade vem do exercício (gravada no seed ou pelo gerador). Se o
     # conteúdo antigo ainda não tem `skill`, o tipo decide.
     skill = payload.skill or exercise.skill or EXERCISE_TYPE_TO_SKILL.get(exercise.type)
+    # Revisão: o exercício já foi tentado antes. A nova tentativa melhora a
+    # maestria (melhor resultado por exercício), mas não paga XP nem missão
+    # de novo — senão revisar viraria uma fonte infinita de XP.
+    is_replay = (
+        await session.scalar(
+            select(UserExerciseAttempt.id).where(
+                UserExerciseAttempt.user_id == user.id,
+                UserExerciseAttempt.exercise_id == exercise.id,
+            )
+        )
+    ) is not None
     attempt = UserExerciseAttempt(
         user_id=user.id,
         lesson_id=lesson.id,
@@ -592,7 +618,7 @@ async def record_exercise_attempt(
     session.add(attempt)
 
     xp_earned = 0
-    if payload.correct:
+    if payload.correct and not is_replay:
         xp_earned = XP_PER_CORRECT_EXERCISE
         gam = await gamification_service.get_or_create_gamification(session, user.id)
         await gamification_service.add_xp(session, gam, xp_earned)
@@ -600,16 +626,16 @@ async def record_exercise_attempt(
 
     # Contadores diários usados pelas missões da home.
     extra: dict[str, int] = {}
-    if skill == "speaking" and (payload.correct or (payload.score or 0) >= 80):
+    if not is_replay and skill == "speaking" and (payload.correct or (payload.score or 0) >= 80):
         extra["speaking_ok"] = 1
-    if skill == "writing" and payload.answer:
+    if not is_replay and skill == "writing" and payload.answer:
         extra["words"] = len(payload.answer.split())
     if extra:
         await gamification_service.bump_daily(session, user.id, **extra)
 
     missions_updated = 0
     mission_type = _skill_mission(skill)
-    if mission_type is not None:
+    if mission_type is not None and not is_replay:
         # As missões do dia podem ainda não existir: garante antes de avançar.
         await gamification_service.generate_daily_missions(session, user.id)
         updated, _badges = await gamification_service.update_mission_progress(
@@ -617,7 +643,8 @@ async def record_exercise_attempt(
         )
         missions_updated = 1 if updated else 0
 
-    missions_updated += await gamification_service.sync_counter_missions(session, user.id)
+    if not is_replay:
+        missions_updated += await gamification_service.sync_counter_missions(session, user.id)
 
     # Conclusão automática: todas as habilidades da lição foram tentadas.
     lesson_completed = False
@@ -660,6 +687,7 @@ async def record_exercise_attempt(
     return AttemptOut(
         ok=True,
         attempt_id=attempt.id,
+        replay=is_replay,
         xp_earned=xp_earned,
         missions_updated=missions_updated,
         lesson_completed=lesson_completed,
@@ -734,12 +762,18 @@ async def skill_session(
     user: CurrentUser,
     session: SessionDep,
     skill: Annotated[str, Query()],
+    replay: Annotated[uuid.UUID | None, Query()] = None,
 ) -> SessionOut:
     """Fila de exercícios de uma habilidade para as telas `/fala` etc.
 
     A lição continua sendo a unidade de progresso, mas cada tela mostra só os
     exercícios da sua habilidade. Quando a lição atual não tem exercícios
     daquela habilidade, a próxima lição com conteúdo é usada.
+
+    `replay=<lesson_id>` devolve uma lição **já concluída** para revisão:
+    todos os exercícios da habilidade voltam, do primeiro ao último, para
+    melhorar as estrelas. O XP e as missões não são pagos de novo (ver
+    `record_exercise_attempt`).
     """
     if skill not in EXERCISE_SKILLS:
         raise HTTPException(status_code=400, detail="Habilidade inválida.")
@@ -765,6 +799,7 @@ async def skill_session(
     completed = await _completed_ids(session, user.id, [lesson.id for lesson in lessons])
     counts = await _exercise_counts(session, [lesson.id for lesson in lessons])
     statuses = _unit_statuses(units, lessons_by_unit, completed)
+    mastery = await lesson_mastery(session, user.id, lessons, completed, counts)
 
     lesson_ids = [lesson.id for lesson in lessons]
     exercises = (
@@ -816,57 +851,49 @@ async def skill_session(
         ),
         None,
     )
-    if chosen is None:
+
+    is_replay = False
+    if replay is not None:
+        # Revisão explícita: a lição precisa estar concluída, liberada e ter
+        # exercício desta habilidade. Nada de revisar unidade trancada.
+        chosen = next(
+            (
+                lesson
+                for lesson in candidates
+                if lesson.id == replay and lesson.id in completed and matching(lesson)
+            ),
+            None,
+        )
+        if chosen is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Esta lição não está disponível para revisão nesta habilidade.",
+            )
+        is_replay = True
+
+    trail_completed = chosen is None
+    if trail_completed:
         # Sem exercício novo em nenhuma lição liberada: a trilha dessa
         # habilidade acabou. Devolvemos a última lição só como contexto para
         # a tela de conclusão (nada é repetido nem recontado).
-        last = next((lesson for lesson in reversed(candidates) if matching(lesson)), None)
-        if last is None:
+        chosen = next((lesson for lesson in reversed(candidates) if matching(lesson)), None)
+        if chosen is None:
             raise HTTPException(
                 status_code=404,
                 detail="Ainda não há exercícios desta habilidade para o seu idioma.",
             )
-        filtered = matching(last)
-        position = len(filtered)
-        item_list = list(
-            await session.scalars(
-                select(Item).where(Item.lesson_id == last.id).order_by(Item.order_index)
-            )
-        )
-        item_ids = [item.id for item in item_list] + [
-            exercise.item_id for exercise in filtered if exercise.item_id is not None
-        ]
-        locale = _locale(user)
-        translations = await _translations(session, item_ids)
-        image_route = bool(await resolve_chain(session, user.id, "image"))
-        unit = next(unit for unit in units if unit.id == last.unit_id)
-        return SessionOut(
-            lesson=_lesson_out(last, statuses[last.unit_id], completed, counts.get(last.id, 0)),
-            unit=SessionUnitOut(
-                id=unit.id,
-                title=unit.title,
-                level=unit.level,
-                number=next(
-                    index + 1 for index, candidate in enumerate(units) if candidate.id == unit.id
-                ),
-            ),
-            target_language=target,
-            skill=skill,
-            position=position,
-            total=len(filtered),
-            completed=True,
-            items=[_item_out(item, translations, locale) for item in item_list],
-            exercises=[
-                _exercise_out(exercise, translations, locale, image_available=image_route)
-                for exercise in filtered
-            ],
-        )
 
+    assert chosen is not None  # o ramo de trilha concluída garante ou dá 404
     filtered = matching(chosen)
-    position = next(
-        (index + 1 for index, exercise in enumerate(filtered) if exercise.id not in attempted),
-        len(filtered),
-    )
+    if is_replay:
+        position = 1
+    elif trail_completed:
+        position = len(filtered)
+    else:
+        position = next(
+            (index + 1 for index, exercise in enumerate(filtered) if exercise.id not in attempted),
+            len(filtered),
+        )
 
     item_list = list(
         await session.scalars(
@@ -880,21 +907,53 @@ async def skill_session(
     translations = await _translations(session, item_ids)
     has_image_route = bool(await resolve_chain(session, user.id, "image"))
     unit = next(unit for unit in units if unit.id == chosen.unit_id)
+    unit_index = next(index for index, candidate in enumerate(units) if candidate.id == unit.id)
+    unit_lessons = lessons_by_unit.get(unit.id, [])
+
+    # O que vem depois: a próxima unidade ainda trancada (o cadeado do mapa).
+    next_unit_title = next(
+        (row.title for row in units[unit_index + 1 :] if statuses.get(row.id) == "locked"),
+        None,
+    )
+
+    review_lessons = [
+        ReviewLessonOut(
+            id=lesson.id,
+            title=lesson.title,
+            unit_title=next(row.title for row in units if row.id == lesson.unit_id),
+            stars=mastery[lesson.id].stars,
+            accuracy=mastery[lesson.id].accuracy,
+        )
+        for lesson in candidates
+        if lesson.id in completed and matching(lesson)
+    ]
 
     return SessionOut(
-        lesson=_lesson_out(chosen, statuses[chosen.unit_id], completed, counts.get(chosen.id, 0)),
+        lesson=_lesson_out(
+            chosen,
+            statuses[chosen.unit_id],
+            completed,
+            counts.get(chosen.id, 0),
+            mastery.get(chosen.id),
+        ),
         unit=SessionUnitOut(
             id=unit.id,
             title=unit.title,
             level=unit.level,
-            number=next(
-                index + 1 for index, candidate in enumerate(units) if candidate.id == unit.id
-            ),
+            number=unit_index + 1,
         ),
         target_language=target,
         skill=skill,
         position=position,
         total=len(filtered),
+        completed=trail_completed,
+        replay=is_replay,
+        lesson_number=next(
+            (index + 1 for index, row in enumerate(unit_lessons) if row.id == chosen.id), 1
+        ),
+        lesson_count=len(unit_lessons),
+        next_unit_title=next_unit_title,
+        review_lessons=review_lessons,
         items=[_item_out(item, translations, locale) for item in item_list],
         exercises=[
             _exercise_out(exercise, translations, locale, image_available=has_image_route)

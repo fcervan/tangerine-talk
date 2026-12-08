@@ -30,7 +30,7 @@ const WORD_CLASS: Record<string, string> = {
 export default function SpeakingPractice() {
   const { t } = useI18n();
   const { reload } = useDashboard();
-  const { session, exercise, position, total, status, submit, next, retry } =
+  const { session, exercise, position, total, status, submit, next, retry, replay } =
     useSkillSession("speaking");
   const recorder = useRecorder(session?.target_language ?? "en-US");
   const tts = useTts(session?.target_language ?? "en-US");
@@ -114,7 +114,12 @@ export default function SpeakingPractice() {
   }
 
   if (status !== "ready" || !exercise || !session) {
-    return <PracticeState status={status === "ready" ? "loading" : status} onRetry={retry} />;
+    return <PracticeState
+      status={status === "ready" ? "loading" : status}
+      onRetry={retry}
+      session={session}
+      onReplay={replay}
+    />;
   }
 
   const recording = recorder.state === "recording";
@@ -129,6 +134,8 @@ export default function SpeakingPractice() {
         subtitle={t("practice.speaking.subtitle")}
         value={total > 0 ? (position - 1) / total : 0}
         progressLabel={t("practice.exerciseOf", { current: position, total })}
+        session={session}
+        onReplay={replay}
       />
 
       <div className="card mx-auto max-w-2xl p-6 text-center sm:p-10">

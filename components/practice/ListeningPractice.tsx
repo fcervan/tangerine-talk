@@ -29,7 +29,7 @@ const WAVE = [
 export default function ListeningPractice() {
   const { t } = useI18n();
   const { reload } = useDashboard();
-  const { session, exercise, position, total, status, submit, next, retry } =
+  const { session, exercise, position, total, status, submit, next, retry, replay } =
     useSkillSession("listening");
   const tts = useTts(session?.target_language ?? "en-US");
   const [answer, setAnswer] = useState("");
@@ -53,7 +53,12 @@ export default function ListeningPractice() {
   }, [exercise?.id, tts.stop]);
 
   if (status !== "ready" || !exercise || !session) {
-    return <PracticeState status={status === "ready" ? "loading" : status} onRetry={retry} />;
+    return <PracticeState
+      status={status === "ready" ? "loading" : status}
+      onRetry={retry}
+      session={session}
+      onReplay={replay}
+    />;
   }
 
   const options = exercise.options ?? [];
@@ -94,6 +99,8 @@ export default function ListeningPractice() {
         subtitle={t("practice.listening.subtitle")}
         value={total > 0 ? (position - 1) / total : 0}
         progressLabel={t("practice.exerciseOf", { current: position, total })}
+        session={session}
+        onReplay={replay}
       />
 
       <div className="grid gap-6 lg:grid-cols-2">

@@ -183,25 +183,61 @@ async def test_missao_de_fala_concede_xp_ao_atingir_a_meta(
     await prepared_user(session)
     await login(client, "aluno@example.com")
 
-    session_body = (await client.get("/me/session", params={"skill": "speaking"})).json()
-    exercise_id = session_body["exercises"][0]["id"]
-    for _ in range(5):
-        response = await client.post(
-            f"/curriculum/exercises/{exercise_id}/attempt",
-            json={"answer": "Hola", "correct": True, "score": 95, "duration_ms": 1000},
-        )
-        assert response.status_code == 200, response.text
-
+    # A home gera as missões do dia; aqui a meta de fala é reduzida para 1
+    # acerto para validar a recompensa sem depender de 5 exercícios distintos.
+    await client.get("/me/dashboard")
     mission = await session.scalar(select(UserMission).where(UserMission.type == "speaking_ok"))
     assert mission is not None
-    assert mission.progress == 5
+    mission.target = 1
+    await session.commit()
+
+    session_body = (await client.get("/me/session", params={"skill": "speaking"})).json()
+    exercise_id = session_body["exercises"][0]["id"]
+    response = await client.post(
+        f"/curriculum/exercises/{exercise_id}/attempt",
+        json={"answer": "Hola", "correct": True, "score": 95, "duration_ms": 1000},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["xp_earned"] == 10
+    assert body["missions_updated"] >= 1
+
+    await session.refresh(mission)
+    assert mission.progress == 1
     assert mission.completed is True
 
     gam = await session.scalar(select(UserGamification))
     assert gam is not None
-    assert gam.xp == 5 * 10 + 20
+    assert gam.xp == 10 + 20
     assert gam.league_xp_this_week == gam.xp
-    assert response.json()["daily_xp"] == gam.xp
+    assert body["daily_xp"] == gam.xp
+
+
+async def test_repetir_exercicio_conta_para_estrelas_sem_pagar_xp(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    await seed_content(session, target_language="es")
+    await prepared_user(session)
+    await login(client, "aluno@example.com")
+
+    session_body = (await client.get("/me/session", params={"skill": "speaking"})).json()
+    exercise_id = session_body["exercises"][0]["id"]
+    payload = {"answer": "Hola", "correct": True, "score": 95, "duration_ms": 1000}
+
+    first = (await client.post(f"/curriculum/exercises/{exercise_id}/attempt", json=payload)).json()
+    assert first["replay"] is False
+    assert first["xp_earned"] == 10
+
+    second = (
+        await client.post(f"/curriculum/exercises/{exercise_id}/attempt", json=payload)
+    ).json()
+    assert second["replay"] is True
+    assert second["xp_earned"] == 0
+    assert second["missions_updated"] == 0
+
+    gam = await session.scalar(select(UserGamification))
+    assert gam is not None
+    assert gam.xp == 10
 
 
 async def test_missao_de_sequencia_de_cartas_concede_xp_uma_vez(

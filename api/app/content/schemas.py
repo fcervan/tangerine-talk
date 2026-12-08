@@ -57,6 +57,10 @@ class LessonOut(BaseModel):
     xp_reward: int
     status: LessonStatus
     exercise_count: int
+    # Maestria: 0 (não concluída) a 3 estrelas; acerto em % pelo melhor
+    # resultado de cada exercício. `None` antes da primeira tentativa.
+    stars: int = 0
+    accuracy: int | None = None
 
 
 class LessonDetailOut(LessonOut):
@@ -154,6 +158,9 @@ class AttemptIn(BaseModel):
 class AttemptOut(BaseModel):
     ok: bool
     attempt_id: uuid.UUID
+    # Exercício já tentado antes (revisão): a tentativa conta para as
+    # estrelas, mas não paga XP nem avança missão de novo.
+    replay: bool = False
     xp_earned: int
     missions_updated: int
     # A lição fecha quando o último exercício dela é tentado (as telas são
@@ -173,6 +180,16 @@ class SessionUnitOut(BaseModel):
     number: int
 
 
+class ReviewLessonOut(BaseModel):
+    """Lição concluída que pode ser revisada na tela da habilidade."""
+
+    id: uuid.UUID
+    title: str
+    unit_title: str
+    stars: int
+    accuracy: int | None = None
+
+
 class SessionOut(BaseModel):
     """Uma fila de exercícios de uma habilidade (tela /fala, /escuta…)."""
 
@@ -187,5 +204,15 @@ class SessionOut(BaseModel):
     # com essa habilidade já foram tentadas. A tela mostra a trilha concluída
     # em vez de repetir o último exercício.
     completed: bool = False
+    # Revisão de uma lição já concluída (`?replay=<lesson_id>`): repete os
+    # exercícios para melhorar as estrelas, sem XP nem missões duplicados.
+    replay: bool = False
+    # Posição da lição dentro da unidade, para a barra "lição 2 de 4".
+    lesson_number: int = 0
+    lesson_count: int = 0
+    # Título da próxima unidade bloqueada (o que vem depois desta).
+    next_unit_title: str | None = None
+    # Lições concluídas desta habilidade, para revisar sem sair da tela.
+    review_lessons: list[ReviewLessonOut] = Field(default_factory=list)
     items: list[ItemOut]
     exercises: list[ExerciseOut]

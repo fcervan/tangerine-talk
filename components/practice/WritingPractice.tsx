@@ -22,7 +22,7 @@ import { useDashboard } from "../app/DashboardProvider";
 export default function WritingPractice() {
   const { t, locale } = useI18n();
   const { reload } = useDashboard();
-  const { session, exercise, position, total, status, submit, next, retry } =
+  const { session, exercise, position, total, status, submit, next, retry, replay } =
     useSkillSession("writing");
   const [text, setText] = useState("");
   const [correction, setCorrection] = useState<TutorCorrectionResult | null>(null);
@@ -51,7 +51,12 @@ export default function WritingPractice() {
   }, [exercise]);
 
   if (status !== "ready" || !exercise || !session) {
-    return <PracticeState status={status === "ready" ? "loading" : status} onRetry={retry} />;
+    return <PracticeState
+      status={status === "ready" ? "loading" : status}
+      onRetry={retry}
+      session={session}
+      onReplay={replay}
+    />;
   }
 
   const words = text.trim() ? text.trim().split(/\s+/).length : 0;
@@ -158,6 +163,8 @@ export default function WritingPractice() {
         subtitle={t("practice.writing.subtitle")}
         value={total > 0 ? (position - 1) / total : 0}
         progressLabel={t("practice.exerciseOf", { current: position, total })}
+        session={session}
+        onReplay={replay}
       />
 
       <div className="grid gap-6 lg:grid-cols-[1.1fr_0.9fr]">

@@ -304,6 +304,7 @@ const ptBR = {
     completed: "Concluída",
     lessons: "Lições",
     exercises: "exercícios",
+    accuracy: "{value}% de acerto",
     open: "Abrir lição",
     close: "Fechar",
     items: "Vocabulário",
@@ -556,6 +557,15 @@ const ptBR = {
       title: "Você concluiu esta trilha!",
       body: "Todos os exercícios desta habilidade nas lições liberadas já foram feitos. Volte ao início para praticar outra habilidade ou revisar suas cartas.",
       back: "Voltar para o início",
+      reviewTitle: "Revise para ganhar estrelas",
+      review: "Revisar",
+    },
+    trail: {
+      lesson: "Lição {number} de {count}",
+      stars: "Estrelas desta lição",
+      replay: "Revisão",
+      reviewLabel: "Revisar:",
+      next: "Depois: {title}",
     },
     speaking: {
       eyebrow: "Fala · Exercício {current} de {total}",

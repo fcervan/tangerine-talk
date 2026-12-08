@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth.deps import CurrentUser, SessionDep
+from ..content.mastery import lesson_mastery
 from ..content.router import (
     _completed_ids,
     _exercise_counts,
@@ -146,6 +147,7 @@ async def dashboard(user: CurrentUser, session: SessionDep) -> DashboardOut:
     counts = await _exercise_counts(session, [lesson.id for lesson in lessons])
     done_map = await _attempted_by_lesson(session, user.id)
     statuses = _unit_statuses(units, lessons_by_unit, completed)
+    mastery = await lesson_mastery(session, user.id, lessons, completed, counts)
 
     # Lição atual: a primeira lição não concluída de uma unidade aberta.
     current_id = None
@@ -184,6 +186,8 @@ async def dashboard(user: CurrentUser, session: SessionDep) -> DashboardOut:
                     status=status,
                     exercise_total=counts.get(lesson.id, 0),
                     exercise_done=min(done_map.get(lesson.id, 0), counts.get(lesson.id, 0)),
+                    stars=mastery[lesson.id].stars if lesson.id in mastery else 0,
+                    accuracy=mastery[lesson.id].accuracy if lesson.id in mastery else None,
                 )
             )
 

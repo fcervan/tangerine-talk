@@ -16,6 +16,7 @@ import {
 import type { TranslationKey } from "@/lib/i18n";
 
 import { useI18n } from "./LocaleProvider";
+import Stars from "./ui/Stars";
 
 interface Notice {
   text: string;
@@ -222,10 +223,18 @@ export default function CurriculumPanel() {
                         className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-mist px-4 py-3"
                       >
                         <div>
-                          <p className="text-sm font-medium text-ink">{item.title}</p>
+                          <p className="flex items-center gap-2 text-sm font-medium text-ink">
+                            {item.title}
+                            {item.status === "completed" ? (
+                              <Stars value={item.stars ?? 0} size={12} />
+                            ) : null}
+                          </p>
                           <p className="mt-0.5 text-xs text-body">
                             {item.exercise_count} {t("curriculum.exercises")} ·{" "}
                             {item.xp_reward} XP · {t(STATUS_KEY[item.status])}
+                            {item.accuracy != null
+                              ? ` · ${t("curriculum.accuracy", { value: item.accuracy })}`
+                              : ""}
                           </p>
                         </div>
                         <button

@@ -18,7 +18,7 @@ import { useDashboard } from "../app/DashboardProvider";
 export default function TestingPractice() {
   const { t, locale } = useI18n();
   const { reload } = useDashboard();
-  const { session, exercise, position, total, status, submit, next, retry } =
+  const { session, exercise, position, total, status, submit, next, retry, replay } =
     useSkillSession("testing");
   const [saved, setSaved] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -39,7 +39,12 @@ export default function TestingPractice() {
   }, [exercise?.id]);
 
   if (status !== "ready" || !exercise || !session) {
-    return <PracticeState status={status === "ready" ? "loading" : status} onRetry={retry} />;
+    return <PracticeState
+      status={status === "ready" ? "loading" : status}
+      onRetry={retry}
+      session={session}
+      onReplay={replay}
+    />;
   }
 
   const task =
@@ -72,6 +77,8 @@ export default function TestingPractice() {
         subtitle={t("practice.testing.subtitle")}
         value={total > 0 ? (position - 1) / total : 0}
         progressLabel={t("practice.exerciseOf", { current: position, total })}
+        session={session}
+        onReplay={replay}
       />
 
       <div className="card mx-auto max-w-3xl p-6 sm:p-8">

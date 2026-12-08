@@ -307,6 +307,7 @@ const enUS: Dictionary = {
     completed: "Completed",
     lessons: "Lessons",
     exercises: "exercises",
+    accuracy: "{value}% accuracy",
     open: "Open lesson",
     close: "Close",
     items: "Vocabulary",
@@ -557,6 +558,15 @@ const enUS: Dictionary = {
       title: "You finished this track!",
       body: "All exercises for this skill in the unlocked lessons are done. Go back home to practice another skill or review your cards.",
       back: "Back to home",
+      reviewTitle: "Review to earn stars",
+      review: "Review",
+    },
+    trail: {
+      lesson: "Lesson {number} of {count}",
+      stars: "Stars for this lesson",
+      replay: "Review",
+      reviewLabel: "Review:",
+      next: "Next: {title}",
     },
     speaking: {
       eyebrow: "Speaking · Exercise {current} of {total}",

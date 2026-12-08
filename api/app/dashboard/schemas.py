@@ -45,6 +45,9 @@ class DashboardLessonOut(BaseModel):
     status: str
     exercise_total: int
     exercise_done: int
+    # Maestria (0–3): o mapa da home mostra as estrelas conquistadas.
+    stars: int = 0
+    accuracy: int | None = None
 
 
 class DashboardNextLessonOut(BaseModel):

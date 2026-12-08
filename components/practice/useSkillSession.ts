@@ -32,6 +32,8 @@ interface SkillSessionValue {
   submit: (payload: AnswerPayload) => Promise<AttemptResult | null>;
   next: () => void;
   retry: () => Promise<void>;
+  /** Reabre uma lição concluída para melhorar as estrelas (sem XP). */
+  replay: (lessonId: string) => Promise<void>;
 }
 
 /**
@@ -48,12 +50,17 @@ export function useSkillSession(skill: string): SkillSessionValue {
   const [result, setResult] = useState<AttemptResult | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
+  // `null` = fila normal; id = revisão daquela lição concluída.
+  const replayId = useRef<string | null>(null);
 
   const load = useCallback(async () => {
     setStatus("loading");
     setResult(null);
     try {
-      const data = await apiFetch<SkillSession>(`/me/session?skill=${skill}`);
+      const query = replayId.current
+        ? `&replay=${encodeURIComponent(replayId.current)}`
+        : "";
+      const data = await apiFetch<SkillSession>(`/me/session?skill=${skill}${query}`);
       setSession(data);
       setIndex(Math.max(0, Math.min(data.position - 1, data.exercises.length - 1)));
       setStatus(
@@ -107,8 +114,18 @@ export function useSkillSession(skill: string): SkillSessionValue {
       setIndex((value) => value + 1);
       return;
     }
+    // Fim da revisão: volta para a fila normal.
+    replayId.current = null;
     void load();
   }, [session, index, load]);
+
+  const replay = useCallback(
+    async (lessonId: string) => {
+      replayId.current = lessonId;
+      await load();
+    },
+    [load],
+  );
 
   // `index` já começa em `position - 1`; somar os dois contava a retomada
   // duas vezes (a segunda questão pendente aparecia como terceira).
@@ -127,5 +144,6 @@ export function useSkillSession(skill: string): SkillSessionValue {
     submit,
     next,
     retry: load,
+    replay,
   };
 }

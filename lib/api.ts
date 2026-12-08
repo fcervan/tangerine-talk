@@ -257,6 +257,9 @@ export interface CurriculumLesson {
   xp_reward: number;
   status: LessonStatus;
   exercise_count: number;
+  /** Maestria (0–3) e acerto em %, calculados pelas tentativas. */
+  stars?: number;
+  accuracy?: number | null;
 }
 
 export interface CurriculumLessonDetail extends CurriculumLesson {
@@ -416,6 +419,14 @@ export interface SessionUnit {
   number: number;
 }
 
+export interface ReviewLesson {
+  id: string;
+  title: string;
+  unit_title: string;
+  stars: number;
+  accuracy: number | null;
+}
+
 export interface SkillSession {
   lesson: CurriculumLesson;
   unit: SessionUnit;
@@ -424,6 +435,11 @@ export interface SkillSession {
   position: number;
   total: number;
   completed?: boolean;
+  replay?: boolean;
+  lesson_number?: number;
+  lesson_count?: number;
+  next_unit_title?: string | null;
+  review_lessons?: ReviewLesson[];
   items: CurriculumItem[];
   exercises: CurriculumExercise[];
 }
@@ -469,6 +485,8 @@ export interface DashboardLesson {
   status: "completed" | "current" | "locked";
   exercise_total: number;
   exercise_done: number;
+  stars: number;
+  accuracy: number | null;
 }
 
 export interface Dashboard {

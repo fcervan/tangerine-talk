@@ -23,6 +23,7 @@ import type { TranslationKey } from "@/lib/i18n";
 
 import { useI18n } from "../LocaleProvider";
 import { useDashboard } from "../app/DashboardProvider";
+import Stars from "../ui/Stars";
 
 const TRAIL_INDENT = [0, 24, 40, 24, 0];
 
@@ -295,6 +296,11 @@ export default function HomeDashboard() {
                           {lesson.title}
                         </p>
                         <p className="text-[12px] text-body-light">{subtitle}</p>
+                        {state === "completed" ? (
+                          <span className="mt-1 block">
+                            <Stars value={lesson.stars ?? 0} />
+                          </span>
+                        ) : null}
                       </div>
                     </>
                   );
