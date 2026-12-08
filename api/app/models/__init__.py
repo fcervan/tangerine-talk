@@ -1,5 +1,6 @@
 """Modelos registrados na metadata (importados pelo Alembic)."""
 
+from .analytics import WebVital
 from .content import (
     ContentOutbox,
     Deck,
@@ -57,4 +58,5 @@ __all__ = [
     "UserMission",
     "UserSRSItem",
     "UserStreakDay",
+    "WebVital",
 ]

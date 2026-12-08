@@ -17,6 +17,7 @@ from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import Response
 
 from . import __version__
+from .analytics.router import router as analytics_router
 from .auth.deps import SessionDep
 from .auth.router import router as auth_router
 from .config import settings
@@ -94,3 +95,4 @@ app.include_router(media_router)
 app.include_router(gamification_router)
 app.include_router(dashboard_router)
 app.include_router(tutor_router)
+app.include_router(analytics_router)
