@@ -31,7 +31,7 @@ habilidade** (fala, escuta, escrita, testes) com pontuação determinística
 (sem LLM), progresso por tentativa e missões por habilidade; **enunciado do
 player bilíngue** (instrução montada no front a partir da glosa, `translation`
 como Escrita e "mostrar a resposta" só no flashcard).
-242 testes passam (incluindo isolamento entre usuários).
+246 testes passam (incluindo isolamento entre usuários).
 **Performance (Fase 9):** landing em 165 kB de First Load JS com GSAP/Lenis sob
 demanda, Web Vitals com opt-in (sem dados pessoais), copy da landing em
 `landing.*` (pt-BR/en-US) e 11 testes E2E.
@@ -73,7 +73,7 @@ npx tsc --noEmit                              # front
 
 cd api
 uv sync                                        # instala o backend
-uv run pytest -q                               # 242 testes
+uv run pytest -q                               # 246 testes
 uv run ruff check . && uv run mypy app
 uv run alembic upgrade head                    # aplica migrações no MySQL
 uv run python -m app.cli create-owner --help   # bootstrap do owner
@@ -421,7 +421,7 @@ Roadmap **sugerido** — o que ainda não está fechado:
    - endpoints: `/gamification`, `/streak`, `/badges`, `/srs/due`, `/srs/review`, `/missions`, `/league/*`, `/leaderboard`
    - selos: first_lesson, first_deck, streak_7/30/100, conversations_1/25/50, week_league_win
 6. ✅ **Conteúdo e trilha** — Fase 3 entregue
-   - seed idempotente multi-idioma (ES, EN, FR, JA, ZH, IT e PT A1-A2; DE e KO
+   - seed idempotente multi-idioma (ES, EN, FR, JA, ZH, IT e PT A1-B2; DE e KO
      fora do seed)
    - seed tolerante: item órfão (sem lição) é ignorado em vez de derrubar o seed
    - pré-requisito entre unidades, glossas resolvidas pelo `ui_language`, progresso por usuário em export/exclusão
@@ -458,10 +458,10 @@ Roadmap **sugerido** — o que ainda não está fechado:
    - ✅ Migração copy landing → i18n (pt-BR/en-US), incluindo mockups e `/privacy`
 
 10. ⬜ **Conteúdo expandido** (Fase 10)
-    - Mais idiomas/níveis no seed (ES, EN, FR, JA, ZH, IT e PT já existem em
-      A1-A2; expandir para B1-C2)
-    - Painel admin de conteúdo (owner)
-    - Importação de decks: ✅ CSV e JSON · ⬜ Anki
+    - Mais idiomas/níveis no seed: ES, EN, FR, JA, ZH em A1-B2; IT e PT em
+      A1-B2; ⬜ falta C1-C2
+    - Painel admin de conteúdo: ✅ resumo por idioma + reaplicar seed (owner)
+    - Importação de decks: ✅ CSV, JSON e Anki `.apkg` (SQLite legado)
     - Decks próprios do usuário: ✅ CRUD, cartas, SRS próprio e revisão
 
 11. ⬜ **Qdrant integração completa** (Fase 11)

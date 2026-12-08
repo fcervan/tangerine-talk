@@ -193,6 +193,9 @@ sem duplicar exercícios.
 | `POST /decks` · `PATCH/DELETE /decks/{id}` | cria, renomeia e apaga um baralho próprio (só o dono) |
 | `POST /decks/{id}/cards` · `DELETE /decks/{id}/cards/{card_id}` | cartas do baralho próprio (frente, verso e exemplo) |
 | `POST /decks/{id}/import` | importa cartas de CSV ou JSON; frentes repetidas são ignoradas |
+| `POST /decks/{id}/import/anki` | importa um `.apkg` do Anki (frente/verso em texto; cartas repetidas são puladas) |
+| `GET /admin/content/summary` | unidades, lições, itens e exercícios por idioma (só `owner`) |
+| `POST /admin/content/seed` | reaplica o seed oficial idempotente (só `owner`) |
 | `GET /decks/{id}/due` | cartas vencidas (ou nunca revisadas) do baralho próprio |
 | `GET /decks/{id}` | cartões com glosas no idioma da interface |
 | `POST /decks/{deck_id}/review` | "Errei/Acertei" de uma carta (`item_id` oficial ou `card_id` próprio): 5 XP, contadores do dia e SRS (SM-2) automático |
@@ -564,7 +567,7 @@ docker compose --profile web up -d --build   # http://localhost:3110
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (242 testes)
+cd api && uv run pytest -q            # backend (246 testes)
 cd api && uv run ruff check . && uv run mypy app
 npx playwright test                   # E2E (front :3000 + API :8010)
 ```
@@ -711,7 +714,7 @@ api/
                   0013 contadores diários + meta de XP ·
                   0014 web vitals anônimos ·
                   0015 cartas de baralhos próprios + SRS
-  tests/          242 testes, incluindo isolamento entre usuários
+  tests/          246 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote e pacote estático de imagens dos exercícios
@@ -908,12 +911,10 @@ dados pessoais) e verificação de segredos no CI.
 | 9 | **Testes unitários** lógica SRS/XP/streak/gamificação | 🟨 parcial: SM-2, nível, streak e liga | P1 |
 | 9 | **Migração copy landing → i18n** (pt-BR/en-US) | ✅ landing, mockups e `/privacy` nos dicionários (`landing.*`), visual inalterado | P1 |
 | 10 | **Conteúdo expandido** | ⬜ TODO | P1 |
-| 10 | Mais idiomas/níveis no seed | 🟨 ES, EN, FR, JA, ZH, IT e PT em A1-A2; falta expandir para B1-C2 | P1 |
+| 10 | Mais idiomas/níveis no seed | 🟨 ES, EN, FR, JA, ZH em A1-B2; IT e PT em A1-B2; falta C1-C2 | P1 |
 | 10 | Decks próprios do usuário (CRUD) | ✅ criar/renomear/apagar, cartas, SRS próprio e revisão | P1 |
-| 10 | Importação de decks (CSV/JSON/Anki) | 🟨 CSV e JSON prontos; Anki pendente | P2 |
-| 10 | Painel admin de conteúdo (owner) | ⬜ TODO | P1 |
-| 10 | Importação de decks (CSV/JSON/Anki) | ⬜ TODO | P2 |
-| 10 | Decks próprios do usuário (CRUD) | ⬜ TODO | P1 |
+| 10 | Painel admin de conteúdo (owner) | ✅ resumo por idioma e reaplicação do seed em `/curriculum` | P1 |
+| 10 | Importação de decks (CSV/JSON/Anki) | ✅ CSV, JSON e `.apkg` (SQLite legado); `.apkg` comprimido com zstd pede exportação legacy | P2 |
 | 11 | **Qdrant** (integração completa) | ⬜ TODO | P1 |
 | 11 | Worker outbox sync MySQL → Qdrant | ⬜ TODO | P1 |
 | 11 | Rotas `POST /search` e `POST /search/reindex` | ⬜ TODO | P1 |
