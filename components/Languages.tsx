@@ -1,12 +1,18 @@
+"use client";
+
+import { useI18n } from "./LocaleProvider";
+
+/* Nomes no próprio idioma: não se traduzem. */
 const LANGS = ["Español", "English", "Français", "Italiano", "日本語", "Português", "中文"];
 
 export default function Languages() {
+  const { t } = useI18n();
   const row = [...LANGS, ...LANGS];
   return (
     <section id="languages" className="overflow-hidden bg-white py-20">
       <div className="mx-auto mb-10 max-w-[1200px] px-5">
-        <p className="eyebrow mb-3">Idiomas</p>
-        <h2 className="h2">Sete idiomas, <span className="hl">um só</span> tutor.</h2>
+        <p className="eyebrow mb-3">{t("landing.languages.eyebrow")}</p>
+        <h2 className="h2">{t("landing.languages.titlePre")}<span className="hl">{t("landing.languages.titleHl")}</span>{t("landing.languages.titlePost")}</h2>
       </div>
       <div className="[mask-image:linear-gradient(90deg,transparent,#000_10%,#000_90%,transparent)]">
         <div className="marquee flex w-max gap-4">

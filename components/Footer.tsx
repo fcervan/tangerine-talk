@@ -1,6 +1,10 @@
+"use client";
+
 import Logo from "./Logo";
+import { useI18n } from "./LocaleProvider";
 
 export default function Footer() {
+  const { t } = useI18n();
   const year = new Date().getFullYear();
   return (
     <footer className="border-t border-line bg-white">
@@ -8,14 +12,14 @@ export default function Footer() {
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:gap-6 w-full">
           <Logo size={34} />
           <nav className="flex flex-wrap items-center gap-4 text-[13px] text-body">
-            <a href="/login" className="hover:text-tangerine">Entrar</a>
-            <a href="/cadastro" className="hover:text-tangerine">Cadastre-se</a>
-            <a href="/terms" className="hover:text-tangerine">Termos</a>
-            <a href="/privacy" className="hover:text-tangerine">Privacidade</a>
+            <a href="/login" className="hover:text-tangerine">{t("landing.footer.login")}</a>
+            <a href="/cadastro" className="hover:text-tangerine">{t("landing.footer.signup")}</a>
+            <a href="/terms" className="hover:text-tangerine">{t("landing.footer.terms")}</a>
+            <a href="/privacy" className="hover:text-tangerine">{t("landing.footer.privacy")}</a>
             <a href="https://github.com/fcervan/tangerine-talk" target="_blank" rel="noopener noreferrer" className="hover:text-tangerine">GitHub</a>
           </nav>
         </div>
-        <p className="text-[13px] text-body">© {year} Tangerine Talk. Fale livremente.</p>
+        <p className="text-[13px] text-body">© {year} Tangerine Talk. {t("landing.footer.tagline")}</p>
       </div>
     </footer>
   );

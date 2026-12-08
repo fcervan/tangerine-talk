@@ -10,6 +10,20 @@ test.describe("fluxo público", () => {
     await expectNoOverflow(page, "landing 390px");
   });
 
+  test("a landing segue o idioma da interface", async ({ page, context }) => {
+    const baseURL = test.info().project.use.baseURL ?? "http://localhost:3000";
+    await context.addCookies([{ name: "tt_locale", value: "en-US", url: baseURL }]);
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("naturally.");
+    await expect(
+      page.getByRole("link", { name: "Start for free" }).first(),
+    ).toBeVisible();
+
+    await page.goto("/privacy");
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("no fine print");
+    await expectNoOverflow(page, "privacidade em inglês");
+  });
+
   test("rota autenticada sem sessão volta para o login", async ({ page }) => {
     await page.goto("/app");
     await expect(page).toHaveURL(/\/login/);

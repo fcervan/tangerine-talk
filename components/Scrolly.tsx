@@ -10,15 +10,18 @@ import Speaking from "./mockups/Speaking";
 import Listening from "./mockups/Listening";
 import Writing from "./mockups/Writing";
 import Testing from "./mockups/Testing";
+import { useI18n } from "./LocaleProvider";
+import type { TranslationKey } from "@/lib/i18n";
 
-const STEPS = [
-  { icon: MicIcon, k: "01 · Fala", title: "Fale desde o primeiro dia", body: "Converse com seu tutor de IA e veja a pronúncia ser pontuada palavra por palavra, na hora.", Screen: Speaking },
-  { icon: EarIcon, k: "02 · Escuta", title: "Treine seu ouvido", body: "Áudio em velocidade nativa, com velocidade ajustável e testes de compreensão que se adaptam a você.", Screen: Listening },
-  { icon: PenIcon, k: "03 · Escrita", title: "Monte frases, peça por peça", body: "Peças de palavras táteis se encaixam no lugar para a gramática virar memória muscular.", Screen: Writing },
-  { icon: TestIcon, k: "04 · Testes", title: "Fixe de vez", body: "Flashcards que você mesmo monta, retomados bem antes de você esquecer.", Screen: Testing },
+const STEPS: { icon: typeof MicIcon; kKey: TranslationKey; titleKey: TranslationKey; bodyKey: TranslationKey; Screen: typeof Speaking }[] = [
+  { icon: MicIcon, kKey: "landing.scrolly.steps.speaking.k", titleKey: "landing.scrolly.steps.speaking.title", bodyKey: "landing.scrolly.steps.speaking.body", Screen: Speaking },
+  { icon: EarIcon, kKey: "landing.scrolly.steps.listening.k", titleKey: "landing.scrolly.steps.listening.title", bodyKey: "landing.scrolly.steps.listening.body", Screen: Listening },
+  { icon: PenIcon, kKey: "landing.scrolly.steps.writing.k", titleKey: "landing.scrolly.steps.writing.title", bodyKey: "landing.scrolly.steps.writing.body", Screen: Writing },
+  { icon: TestIcon, kKey: "landing.scrolly.steps.testing.k", titleKey: "landing.scrolly.steps.testing.title", bodyKey: "landing.scrolly.steps.testing.body", Screen: Testing },
 ];
 
 export default function Scrolly() {
+  const { t } = useI18n();
   const root = useRef<HTMLElement>(null);
   const pin = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
@@ -59,23 +62,23 @@ export default function Scrolly() {
         <div className="mx-auto grid w-full max-w-[1200px] items-center gap-8 px-5 lg:grid-cols-[1fr_380px] lg:gap-16">
           {/* left */}
           <div className="order-2 lg:order-1 lg:col-span-1">
-            <p className="eyebrow mb-3">O ciclo central de aprendizado</p>
-            <h2 className="h2 mb-8">Aprenda do jeito que você <span className="hl">realmente</span> vai usar.</h2>
+            <p className="eyebrow mb-3">{t("landing.scrolly.eyebrow")}</p>
+            <h2 className="h2 mb-8">{t("landing.scrolly.titlePre")}<span className="hl">{t("landing.scrolly.titleHl")}</span>{t("landing.scrolly.titlePost")}</h2>
             <div className="relative pl-7">
               <div className="absolute bottom-1 left-0 top-1 w-[3px] rounded-full bg-tangerine-tint">
                 <div ref={bar} className="h-full w-full origin-top rounded-full bg-tangerine" style={{ transform: "scaleY(0)" }} />
               </div>
-              {STEPS.map(({ icon: Icon, k, title, body }, i) => (
-                <button key={k} onClick={() => goTo(i)} className="group mb-2 block w-full rounded-2xl p-3 text-left transition-colors duration-500 hover:bg-white/70">
+              {STEPS.map(({ icon: Icon, kKey, titleKey, bodyKey }, i) => (
+                <button key={kKey} onClick={() => goTo(i)} className="group mb-2 block w-full rounded-2xl p-3 text-left transition-colors duration-500 hover:bg-white/70">
                   <div className="flex items-center gap-3">
                     <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors duration-500 ${i === active ? "bg-tangerine text-white" : "bg-white text-tangerine"}`}><Icon size={18} /></span>
                     <div>
-                      <p className={`text-[11px] font-semibold uppercase tracking-[0.12em] transition-colors duration-500 ${i === active ? "text-tangerine" : "text-body/60"}`}>{k}</p>
-                      <p className={`text-[17px] font-semibold transition-colors duration-500 ${i === active ? "text-ink" : "text-ink/45"}`}>{title}</p>
+                      <p className={`text-[11px] font-semibold uppercase tracking-[0.12em] transition-colors duration-500 ${i === active ? "text-tangerine" : "text-body/60"}`}>{t(kKey)}</p>
+                      <p className={`text-[17px] font-semibold transition-colors duration-500 ${i === active ? "text-ink" : "text-ink/45"}`}>{t(titleKey)}</p>
                     </div>
                   </div>
                   <motion.div initial={false} animate={{ height: i === active ? "auto" : 0, opacity: i === active ? 1 : 0 }} transition={{ duration: 0.5, ease: EASE }} className="overflow-hidden">
-                    <p className="pl-12 pt-2 text-[14px] leading-relaxed text-body">{body}</p>
+                    <p className="pl-12 pt-2 text-[14px] leading-relaxed text-body">{t(bodyKey)}</p>
                   </motion.div>
                 </button>
               ))}

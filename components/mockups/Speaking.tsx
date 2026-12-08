@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import Waveform from "./Waveform";
 import { MicIcon } from "../icons";
 import { EASE } from "@/lib/ease";
+import { useI18n } from "../LocaleProvider";
 
 const WORDS = [
   { w: "Buenos", s: 98 },
@@ -17,6 +18,7 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * 20;
 type Phase = "idle" | "listening" | "feedback";
 
 export default function Speaking() {
+  const { t } = useI18n();
   const [phase, setPhase] = useState<Phase>("idle");
   const level = useRef(0.08);
   const target = useRef(0.08);
@@ -49,8 +51,8 @@ export default function Speaking() {
 
   return (
     <div className="flex h-full flex-col px-5 pb-5 pt-12">
-      <p className="eyebrow">Fala · Espanhol</p>
-      <p className="mt-1 text-[13px] text-body">Diga isto em voz alta</p>
+      <p className="eyebrow">{t("landing.mockups.speaking.eyebrow")}</p>
+      <p className="mt-1 text-[13px] text-body">{t("landing.mockups.speaking.instruction")}</p>
 
       <p className="mt-4 flex flex-wrap gap-x-2 text-[26px] font-bold leading-tight">
         {WORDS.map(({ w, s }) => (
@@ -97,21 +99,21 @@ export default function Speaking() {
                   <span className="absolute inset-0 flex items-center justify-center text-[14px] font-bold text-ink">{AVG}%</span>
                 </div>
                 <div>
-                  <p className="text-[15px] font-semibold text-ink">Ótima pronúncia!</p>
-                  <p className="text-[12px] leading-snug text-body">Suavize o <b className="text-tangerine">“ó”</b> em <i>cómo</i> — deixe curto e aberto.</p>
+                  <p className="text-[15px] font-semibold text-ink">{t("landing.mockups.speaking.great")}</p>
+                  <p className="text-[12px] leading-snug text-body">{t("landing.mockups.speaking.tipPre")}<b className="text-tangerine">{t("landing.mockups.speaking.tipVowel")}</b>{t("landing.mockups.speaking.tipMid")}<i>cómo</i>{t("landing.mockups.speaking.tipPost")}</p>
                 </div>
               </div>
             </motion.div>
           ) : (
             <motion.p key="hint" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="pt-6 text-center text-[13px] text-body">
-              {phase === "listening" ? "Ouvindo…" : "Toque no microfone para tentar de novo"}
+              {phase === "listening" ? t("landing.mockups.speaking.listening") : t("landing.mockups.speaking.retry")}
             </motion.p>
           )}
         </AnimatePresence>
       </div>
 
       <div className="mt-auto flex justify-center">
-        <motion.button onClick={run} whileTap={{ scale: 0.9 }} whileHover={{ scale: 1.06 }} transition={{ type: "spring", stiffness: 400, damping: 18 }} className="relative flex h-16 w-16 items-center justify-center rounded-full bg-tangerine text-white shadow-cta" aria-label="Gravar">
+        <motion.button onClick={run} whileTap={{ scale: 0.9 }} whileHover={{ scale: 1.06 }} transition={{ type: "spring", stiffness: 400, damping: 18 }} className="relative flex h-16 w-16 items-center justify-center rounded-full bg-tangerine text-white shadow-cta" aria-label={t("landing.mockups.speaking.record")}>
           {phase === "listening" && <span className="absolute inset-0 animate-ping rounded-full bg-tangerine/40" />}
           <MicIcon size={26} className="relative" />
         </motion.button>

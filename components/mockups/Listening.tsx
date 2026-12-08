@@ -5,14 +5,17 @@ import { AnimatePresence, motion } from "framer-motion";
 import Waveform from "./Waveform";
 import { CheckIcon, PauseIcon, PlayIcon } from "../icons";
 import { EASE } from "@/lib/ease";
+import { useI18n } from "../LocaleProvider";
+import type { TranslationKey } from "@/lib/i18n";
 
-const OPTS = [
-  { t: "Onde fica a padaria?" },
-  { t: "Onde fica a estação?", ok: true },
-  { t: "Onde fica o hotel?" },
+const OPTS: { key: TranslationKey; ok?: boolean }[] = [
+  { key: "landing.mockups.listening.options.bakery" },
+  { key: "landing.mockups.listening.options.station", ok: true },
+  { key: "landing.mockups.listening.options.hotel" },
 ];
 
 export default function Listening() {
+  const { t } = useI18n();
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [pick, setPick] = useState<number | null>(null);
@@ -48,8 +51,8 @@ export default function Listening() {
 
   return (
     <div className="flex h-full flex-col px-5 pb-5 pt-12">
-      <p className="eyebrow">Escuta · Espanhol</p>
-      <p className="mt-1 text-[13px] text-body">O que você ouviu?</p>
+      <p className="eyebrow">{t("landing.mockups.listening.eyebrow")}</p>
+      <p className="mt-1 text-[13px] text-body">{t("landing.mockups.listening.instruction")}</p>
 
       <div className="mt-5 rounded-[22px] bg-tangerine-soft p-4">
         <Waveform level={level} bars={30} height={72} />
@@ -57,7 +60,7 @@ export default function Listening() {
           <div ref={barRef} className="h-full origin-left rounded-full bg-tangerine" style={{ transform: "scaleX(0)" }} />
         </div>
         <div className="mt-4 flex items-center justify-between">
-          <motion.button whileTap={{ scale: 0.9 }} onClick={() => setPlaying((p) => !p)} className="flex h-11 w-11 items-center justify-center rounded-full bg-tangerine text-white shadow-cta" aria-label={playing ? "Pausar" : "Reproduzir"}>
+          <motion.button whileTap={{ scale: 0.9 }} onClick={() => setPlaying((p) => !p)} className="flex h-11 w-11 items-center justify-center rounded-full bg-tangerine text-white shadow-cta" aria-label={playing ? t("landing.mockups.listening.pause") : t("landing.mockups.listening.play")}>
             {playing ? <PauseIcon size={20} /> : <PlayIcon size={20} />}
           </motion.button>
           <div className="flex gap-1 rounded-pill bg-white p-1">
@@ -74,7 +77,7 @@ export default function Listening() {
           const right = chosen && o.ok;
           return (
             <motion.button
-              key={o.t}
+              key={o.key}
               onClick={() => setPick(i)}
               whileHover={{ y: -2 }}
               whileTap={{ scale: 0.97 }}
@@ -84,7 +87,7 @@ export default function Listening() {
                 right ? "border-tangerine bg-tangerine text-white" : chosen ? "border-ink bg-white text-ink" : "border-line bg-white text-ink hover:border-tangerine"
               }`}
             >
-              {o.t}
+              {t(o.key)}
               <AnimatePresence>{right && <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 500, damping: 18 }}><CheckIcon size={18} /></motion.span>}</AnimatePresence>
             </motion.button>
           );

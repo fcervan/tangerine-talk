@@ -4,12 +4,14 @@ import { useState } from "react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { CheckIcon } from "../icons";
 import { EASE } from "@/lib/ease";
+import { useI18n } from "../LocaleProvider";
 
 const ANSWER = ["I", "would", "like", "a", "coffee,", "please"];
 const START = ["coffee,", "a", "please", "I", "like", "would"];
 const SPRING = { type: "spring", stiffness: 520, damping: 32 } as const;
 
 export default function Writing() {
+  const { t } = useI18n();
   const [placed, setPlaced] = useState<string[]>([]);
   const [result, setResult] = useState<null | "ok" | "no">(null);
   const bank = START.filter((w) => !placed.includes(w));
@@ -35,9 +37,9 @@ export default function Writing() {
 
   return (
     <div className="flex h-full flex-col bg-tangerine-soft px-5 pb-5 pt-12">
-      <p className="eyebrow">Escrita · Inglês</p>
-      <p className="mt-1 text-[13px] text-body">Traduza esta frase</p>
-      <p className="mt-3 rounded-2xl bg-white p-4 text-[17px] font-semibold leading-snug text-ink shadow-card">“Eu gostaria de um café, por favor.”</p>
+      <p className="eyebrow">{t("landing.mockups.writing.eyebrow")}</p>
+      <p className="mt-1 text-[13px] text-body">{t("landing.mockups.writing.instruction")}</p>
+      <p className="mt-3 rounded-2xl bg-white p-4 text-[17px] font-semibold leading-snug text-ink shadow-card">{t("landing.mockups.writing.source")}</p>
 
       <LayoutGroup>
         <motion.div
@@ -46,7 +48,7 @@ export default function Writing() {
           className={`mt-5 flex min-h-[112px] flex-wrap content-start gap-2 rounded-2xl border-2 border-dashed p-3 transition-colors duration-300 ${result === "ok" ? "border-tangerine bg-white" : "border-tangerine-tint bg-white/60"}`}
         >
           {placed.map((w) => tile(w, true))}
-          {placed.length === 0 && <span className="m-auto text-[13px] text-body/70">Toque nas palavras para montar a frase</span>}
+          {placed.length === 0 && <span className="m-auto text-[13px] text-body/70">{t("landing.mockups.writing.placeholder")}</span>}
         </motion.div>
         <div className="mt-5 flex min-h-[110px] flex-wrap content-start justify-center gap-2.5">{bank.map((w) => tile(w, false))}</div>
       </LayoutGroup>
@@ -55,8 +57,8 @@ export default function Writing() {
         <AnimatePresence mode="wait">
           {result === "ok" ? (
             <motion.div key="ok" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="flex items-center justify-between rounded-2xl bg-tangerine px-4 py-3 text-white">
-              <span className="flex items-center gap-2 text-[14px] font-semibold"><CheckIcon size={18} /> Perfeito! +15 XP</span>
-              <button onClick={() => { setPlaced([]); setResult(null); }} className="text-[12px] font-medium underline">De novo</button>
+              <span className="flex items-center gap-2 text-[14px] font-semibold"><CheckIcon size={18} /> {t("landing.mockups.writing.correct")}</span>
+              <button onClick={() => { setPlaced([]); setResult(null); }} className="text-[12px] font-medium underline">{t("landing.mockups.writing.again")}</button>
             </motion.div>
           ) : (
             <motion.button
@@ -66,7 +68,7 @@ export default function Writing() {
               whileTap={{ scale: 0.97 }}
               className="w-full rounded-pill bg-tangerine py-3 text-[15px] font-semibold text-white shadow-cta transition-opacity duration-300 disabled:bg-tangerine-tint disabled:text-tangerine disabled:shadow-none"
             >
-              {result === "no" ? "Quase — tente de novo" : "Verificar"}
+              {result === "no" ? t("landing.mockups.writing.almost") : t("landing.mockups.writing.check")}
             </motion.button>
           )}
         </AnimatePresence>
