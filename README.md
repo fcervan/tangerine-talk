@@ -910,8 +910,8 @@ dados pessoais) e verificação de segredos no CI.
 | 9 | Login → onboarding → lição → progresso → gamificação | ✅ coberto por `e2e/onboarding.spec.ts` e `e2e/lesson.spec.ts` (XP e conclusão) | P0 |
 | 9 | **Testes unitários** lógica SRS/XP/streak/gamificação | 🟨 parcial: SM-2, nível, streak e liga | P1 |
 | 9 | **Migração copy landing → i18n** (pt-BR/en-US) | ✅ landing, mockups e `/privacy` nos dicionários (`landing.*`), visual inalterado | P1 |
-| 10 | **Conteúdo expandido** | ⬜ TODO | P1 |
-| 10 | Mais idiomas/níveis no seed | 🟨 ES, EN, FR, JA, ZH em A1-B2; IT e PT em A1-B2; falta C1-C2 | P1 |
+| 10 | **Conteúdo expandido** | ✅ entregue | P1 |
+| 10 | Mais idiomas/níveis no seed | ✅ 7 idiomas no seed (ES, EN, FR, JA, ZH, IT e PT até B2); C1-C2 vem do programa gerado pelo LLM | P1 |
 | 10 | Decks próprios do usuário (CRUD) | ✅ criar/renomear/apagar, cartas, SRS próprio e revisão | P1 |
 | 10 | Painel admin de conteúdo (owner) | ✅ resumo por idioma e reaplicação do seed em `/curriculum` | P1 |
 | 10 | Importação de decks (CSV/JSON/Anki) | ✅ CSV, JSON e `.apkg` (SQLite legado); `.apkg` comprimido com zstd pede exportação legacy | P2 |

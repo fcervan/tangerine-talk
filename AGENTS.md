@@ -457,9 +457,9 @@ Roadmap **sugerido** — o que ainda não está fechado:
    - ✅ Testes unitários de SM-2, nível, streak e liga (`tests/test_gamification.py`)
    - ✅ Migração copy landing → i18n (pt-BR/en-US), incluindo mockups e `/privacy`
 
-10. ⬜ **Conteúdo expandido** (Fase 10)
-    - Mais idiomas/níveis no seed: ES, EN, FR, JA, ZH em A1-B2; IT e PT em
-      A1-B2; ⬜ falta C1-C2
+10. ✅ **Conteúdo expandido** — Fase 10 entregue
+    - Mais idiomas/níveis: seed oficial em A1-B2 para os 7 idiomas; C1-C2
+      é gerado pelo LLM (blueprints por nível em `app/generation/blueprints.py`)
     - Painel admin de conteúdo: ✅ resumo por idioma + reaplicar seed (owner)
     - Importação de decks: ✅ CSV, JSON e Anki `.apkg` (SQLite legado)
     - Decks próprios do usuário: ✅ CRUD, cartas, SRS próprio e revisão
