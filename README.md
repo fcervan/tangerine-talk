@@ -52,8 +52,9 @@ npm install
 npm run dev     # http://localhost:3000
 ```
 
-Rotas: `/` (landing), `/login`, `/cadastro`, `/convite/{token}`, `/onboarding`,
-`/app`, `/fala`, `/escuta`, `/escrita`, `/cartas`, `/curriculum` e `/providers`.
+Rotas: `/` (landing), `/privacy`, `/login`, `/cadastro`, `/convite/{token}`,
+`/onboarding`, `/app`, `/fala`, `/escuta`, `/escrita`, `/cartas`, `/curriculum`
+e `/providers`.
 Todas as rotas autenticadas exigem sessão; o middleware redireciona para o
 login.
 
@@ -191,6 +192,8 @@ sem duplicar exercícios.
 | `POST /decks/{deck_id}/review` | "Errei/Acertei" de uma carta: 5 XP, contadores do dia e SRS (SM-2) automático |
 | `GET /me/session?skill=speaking` | fila de exercícios de uma habilidade; avança de lição e devolve `completed: true` quando não há exercício novo |
 | `GET /me/dashboard` | tudo o que a home mostra: streak, XP do dia/semana, trilha, missões, selos e liga |
+| `POST /analytics/vitals` | métrica anônima de Web Vitals (só com opt-in): métrica, valor, classificação e rota normalizada |
+| `GET /analytics/vitals/summary` | p75/média por métrica nos últimos dias (só `owner`) |
 
 O progresso de lição e as tentativas por habilidade entram em `GET /me/export` e
 são apagados em `DELETE /me`.
@@ -557,8 +560,24 @@ Lighthouse e desktop no preset `--preset=desktop`:
 | `/app` mobile | 96 | 2,4 s | 0,002 | 0 ms |
 | `/app` desktop | 100 | 0,7 s | 0 | 0 ms |
 
-INP não é medido em laboratório; o TBT zero é o proxy disponível até o
-analytics opt-in entrar.
+INP não é medido em laboratório; em campo ele vem do analytics opt-in.
+
+### Analytics opcional (LGPD)
+
+O padrão é **não coletar nada**. O banner de consentimento pergunta uma vez e
+guarda a decisão em `localStorage` (`tt_analytics_consent_v1`). Só com o aceite
+o navegador carrega a biblioteca [web-vitals](https://github.com/GoogleChrome/web-vitals)
+(~2 KB, importada sob demanda) e envia LCP, INP, CLS, FCP e TTFB para
+`POST /analytics/vitals`.
+
+O que a tabela `web_vitals` guarda: métrica, valor, classificação e rota
+normalizada (ids viram `:id`, query string descartada). O que **não** guarda:
+usuário, IP, cookie ou user-agent. O resumo agregado fica em
+`GET /analytics/vitals/summary`, restrito ao `owner`.
+
+A recusa também é definitiva até você mudar de ideia: o banner não volta a
+incomodar e nenhum pacote de medição é baixado. Para revisar, use
+**Preferências de privacidade** no menu da conta ou a página `/privacy`.
 
 O E2E usa o usuário criado por `scripts/seed-player-teste.py`
 (`player-teste@example.com` / `senha-forte-de-teste`); dá para trocar com
@@ -576,6 +595,7 @@ Cobre:
 | `e2e/app.spec.ts` | landing em 390px, proteção de rota, login, home, as quatro telas de prática, abas de `/cartas` e overflow horizontal |
 | `e2e/onboarding.spec.ts` | cadastro público, wizard completo com Ollama Local (sem chave), redirect para `/app` e configuração persistida em `/me`; apaga a conta no fim |
 | `e2e/lesson.spec.ts` | responde a trilha de escuta com a pontuação determinística, confere feedback, XP, conclusão da habilidade e persistência na home |
+| `e2e/analytics.spec.ts` | banner de consentimento, recusa lembrada, aceite liberando a medição e revisão da preferência em `/privacy` |
 
 Validação manual com a API rodando (`:8010`) e o front em `:3000`:
 
@@ -622,10 +642,13 @@ app/
   layout.tsx      locale vindo do cookie + LocaleProvider
 middleware.ts     portão de UX para /app, /onboarding, /curriculum e /providers
 components/       landing, formulários, LocaleSwitcher, wizard, Provider/CurriculumPanel,
-                  ProviderSelect (combobox), ModelRoutesPanel (papéis) e ícones
+                  ProviderSelect (combobox), ModelRoutesPanel (papéis), banner de
+                  analytics/privacidade e ícones
 lib/i18n/         dicionários pt-BR/en-US e resolução com fallback
 lib/api.ts        fetch same-origin com refresh automático
+lib/analytics.ts  consentimento (localStorage) e envio anônimo de Web Vitals
 api/
+  app/analytics/  ingestão anônima de Web Vitals e resumo p75 (owner)
   app/auth/       login, refresh, logout, convites, cookies e dependências
   app/users/      perfil, onboarding, membros, convites, export e exclusão
   app/i18n.py     normalização BCP-47, cobertura de idiomas e modo monolingual/bilingual
@@ -645,14 +668,15 @@ api/
                   0010 imagens nos exercícios · 0011 programa personalizado
                   (nível unitário, currículo, jobs e tentativas) ·
                   0012 último provedor/modelo usado na geração ·
-                  0013 contadores diários + meta de XP
-  tests/          227 testes, incluindo isolamento entre usuários
+                  0013 contadores diários + meta de XP ·
+                  0014 web vitals anônimos
+  tests/          230 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote e pacote estático de imagens dos exercícios
 scripts/          validação no browser (papéis, exercício de imagem, overflow)
 e2e/              Playwright: landing, login, home, práticas, cartas,
-                  onboarding e lição (com seed automático)
+                  onboarding, lição e consentimento de analytics
 playwright.config.ts  runner E2E (baseURL, trace, chromium, global setup)
 docker-compose.yml
 web.Dockerfile
@@ -824,18 +848,19 @@ Sincronização pela tabela `content_outbox` do MySQL.
 
 ## Segurança e privacidade
 
-Leia o [`SECURITY.md`](./SECURITY.md). Em resumo: nenhum segredo no repositório,
-chaves criptografadas em repouso, áudio descartado por padrão, sem telemetria e
-verificação de segredos no CI.
+Leia o [`SECURITY.md`](./SECURITY.md) e a página `/privacy`. Em resumo: nenhum
+segredo no repositório, chaves criptografadas em repouso, áudio descartado por
+padrão, **sem telemetria por padrão** (Web Vitals só com opt-in explícito e sem
+dados pessoais) e verificação de segredos no CI.
 
 ## Próximos passos (TODO / Fases 9+)
 
 | Fase | Item | Status | Prioridade |
 |------|------|--------|------------|
 | 9 | **Performance & Core Web Vitals** | 🟨 parcial: metas de lab atingidas | P0 |
-| 9 | LCP < 2.5s, CLS < 0.1, INP < 200ms | ✅ LCP 2,3–2,4s; CLS ≤0,005; TBT 0 (proxy de INP) | P0 |
+| 9 | LCP < 2.5s, CLS < 0.1, INP < 200ms | ✅ LCP 2,3–2,4s; CLS ≤0,005; TBT 0 (lab); INP em campo no analytics opt-in | P0 |
 | 9 | Bundle optimization, lazy loading, caching | 🟨 parcial: mascote WebP (279→33 KB), cache de assets, home SSR | P1 |
-| 9 | **Analytics opt-in** (LGPD-compliant) | ⬜ TODO | P1 |
+| 9 | **Analytics opt-in** (LGPD-compliant) | ✅ banner, web-vitals sob demanda, `/analytics/vitals` anônimo e `/privacy` | P1 |
 | 9 | **Testes E2E** (Playwright/Cypress) fluxos críticos | ✅ landing, login, home, práticas, cartas, onboarding e lição | P0 |
 | 9 | Login → onboarding → lição → progresso → gamificação | ✅ coberto por `e2e/onboarding.spec.ts` e `e2e/lesson.spec.ts` (XP e conclusão) | P0 |
 | 9 | **Testes unitários** lógica SRS/XP/streak/gamificação | 🟨 parcial: SM-2, nível, streak e liga | P1 |

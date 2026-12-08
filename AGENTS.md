@@ -31,7 +31,7 @@ habilidade** (fala, escuta, escrita, testes) com pontuação determinística
 (sem LLM), progresso por tentativa e missões por habilidade; **enunciado do
 player bilíngue** (instrução montada no front a partir da glosa, `translation`
 como Escrita e "mostrar a resposta" só no flashcard).
-227 testes passam (incluindo isolamento entre usuários).
+230 testes passam (incluindo isolamento entre usuários).
 **Próximas fases:** conteúdo expandido (mais idiomas/níveis — falta seed de
 pt-BR e it-IT —, decks próprios), performance e qualidade. Ver seção 10.
 
@@ -70,7 +70,7 @@ npx tsc --noEmit                              # front
 
 cd api
 uv sync                                        # instala o backend
-uv run pytest -q                               # 227 testes
+uv run pytest -q                               # 230 testes
 uv run ruff check . && uv run mypy app
 uv run alembic upgrade head                    # aplica migrações no MySQL
 uv run python -m app.cli create-owner --help   # bootstrap do owner
@@ -143,6 +143,8 @@ components/
   Languages.tsx         # marquee de idiomas
   CtaStats.tsx          # CTA final + stats com count-up
   Footer.tsx
+  Analytics.tsx         # banner de opt-in + início da coleta de Web Vitals
+  ConsentPreferences.tsx  # estado do consentimento na página /privacy
   PillButton.tsx        # CTA com efeito magnético
   Logo.tsx, icons.tsx
   LenisProvider.tsx     # provider de smooth scroll
@@ -156,6 +158,7 @@ lib/
   i18n/                 # locales/pt-BR.ts (tipa), en-US.ts, fallback pt-BR
   api.ts                # fetch /api/* com refresh automático
   lesson.ts             # payload do exercício por habilidade (skill, tiles, pares)
+  analytics.ts          # consentimento em localStorage + envio anônimo de vitals
   lenis.ts              # singleton + scrollToId
   gsap.ts               # registro do ScrollTrigger
   ease.ts               # curvas compartilhadas
@@ -179,6 +182,7 @@ api/
   app/dashboard/        # GET /me/dashboard (home em uma chamada)
   app/tutor/            # chat, correção estruturada, TTS/STT e pontuação
   app/gamification/     # XP, streak, selos, SRS (SM-2), ligas, missões
+  app/analytics/        # POST /analytics/vitals (anônimo) e resumo p75 (owner)
   app/qdrant/           # client, embed (BGE-M3 híbrido denso+esparso), sync por outbox
                          # — grounding no tutor, worker contínuo e testes ainda pendentes
                          # (torch + sentence-transformers são extra opcional: uv sync --extra qdrant)
@@ -189,13 +193,15 @@ api/
                          # 0010 imagens nos exercícios · 0011 programa personalizado ·
                          # 0012 último provedor/modelo da geração
                          # 0013 contadores diários + daily_goal_xp
+                         # 0014 web vitals anônimos (opt-in)
   tests/                # SQLite em memória + httpx assíncrono
   scripts/              # e2e_imagem.py (fluxo HTTP do papel `image`)
 scripts/                # validação no browser (papéis, exercício de imagem, overflow,
                          # player por habilidade, seed oficial bilíngue) + limpeza
                          # do Docker + seed de teste
 e2e/                    # Playwright: landing 390px, login, home, práticas, abas,
-                        # onboarding (conta nova + Ollama Local) e lição de escuta
+                        # onboarding (conta nova + Ollama Local), lição de escuta
+                        # e consentimento de analytics
 playwright.config.ts    # runner E2E (baseURL, locale pt-BR, chromium, global setup)
 docker-compose.yml      # mysql :3310, api :8010, web (profile) :3110
 models/kokoro/          # modelo do motor de voz local (fora do Git)
@@ -358,7 +364,15 @@ A home **nunca** cita o motor — só os idiomas.
     o seed recria a unidade `player-teste` e as tentativas antigas somem de
     propósito. Sem isso o player abriria na tela de conclusão. O teste de
     onboarding usa Ollama Local (sem chave) e apaga a conta no fim.
-27. **Texto crítico do Hero fica estático:** o parágrafo do Hero não entra em
+27. **Banner de analytics nos E2E:** o banner de consentimento fica fixo no
+    rodapé e pode cobrir botões. Os specs que não testam o banner chamam
+    `disableAnalytics(page)` (`e2e/helpers.ts`), que grava "denied" no
+    `localStorage` antes da primeira navegação. Não remova isso sem conferir
+    os cliques no wizard e no player.
+28. **Analytics não pode bloquear o app:** `web-vitals` é importado só depois
+    do aceite (`lib/analytics.ts`); sem consentimento o pacote nem é baixado.
+    Nenhum dado pessoal vai para `web_vitals` — mantenha assim.
+29. **Texto crítico do Hero fica estático:** o parágrafo do Hero não entra em
     `motion.p`; animar opacidade atrasava o LCP mobile até o JS hidratar
     (3,4 s → 2,3 s). Mantenha o texto visível no SSR.
 
@@ -421,10 +435,10 @@ Roadmap **sugerido** — o que ainda não está fechado:
    - Paleta atualizada: tangerine dark/darker/lightBg, body/bodyLight
 
 9. 🟨 **Performance & Core Web Vitals** (Fase 9, parcial)
-   - ✅ LCP 2,3–2,4s, CLS ≤0,005 e TBT 0 no Lighthouse 12 (lab); INP fica para o analytics
+   - ✅ LCP 2,3–2,4s, CLS ≤0,005 e TBT 0 no Lighthouse 12 (lab); INP em campo vem do RUM
    - ⬜ lazy loading e bundle
    - ✅ mascote em WebP (279 KB → 33 KB), dimensões no Hero e cache dos assets
-   - ⬜ Analytics opt-in (LGPD-compliant)
+   - ✅ Analytics opt-in (LGPD): banner, `web-vitals` sob demanda, endpoint anônimo, `/privacy`
    - ✅ Testes E2E (Playwright): landing, login, home, práticas, cartas,
      onboarding e lição (XP, conclusão e persistência)
    - ✅ Testes unitários de SM-2, nível, streak e liga (`tests/test_gamification.py`)
