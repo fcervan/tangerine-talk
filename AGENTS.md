@@ -31,7 +31,7 @@ habilidade** (fala, escuta, escrita, testes) com pontuação determinística
 (sem LLM), progresso por tentativa e missões por habilidade; **enunciado do
 player bilíngue** (instrução montada no front a partir da glosa, `translation`
 como Escrita e "mostrar a resposta" só no flashcard).
-230 testes passam (incluindo isolamento entre usuários).
+235 testes passam (incluindo isolamento entre usuários).
 **Performance (Fase 9):** landing em 165 kB de First Load JS com GSAP/Lenis sob
 demanda, Web Vitals com opt-in (sem dados pessoais), copy da landing em
 `landing.*` (pt-BR/en-US) e 10 testes E2E.
@@ -73,7 +73,7 @@ npx tsc --noEmit                              # front
 
 cd api
 uv sync                                        # instala o backend
-uv run pytest -q                               # 230 testes
+uv run pytest -q                               # 235 testes
 uv run ruff check . && uv run mypy app
 uv run alembic upgrade head                    # aplica migrações no MySQL
 uv run python -m app.cli create-owner --help   # bootstrap do owner
@@ -357,27 +357,34 @@ A home **nunca** cita o motor — só os idiomas.
     `completed: true` e o front mostra a tela de conclusão em vez de repetir o
     último exercício. Não volte a devolver a última lição tentada como se fosse
     conteúdo pendente: isso fazia a tela parecer travada.
-24. **Missões por contador:** `speaking_ok`, `cards_streak` e `write_words` são
+24. **Maestria e revisão:** as estrelas (0–3) são calculadas, não gravadas:
+    `content/mastery.py` agrega `user_exercise_attempts` pelo **melhor**
+    resultado de cada exercício (≥60% = 2, ≥90% = 3; concluir = no mínimo 1).
+    Repetir exercício (`replay`) conta para as estrelas, mas **não paga XP nem
+    missão** — `record_exercise_attempt` detecta a tentativa anterior. Não
+    volte a pagar XP em repetição: vira fonte infinita de XP. Concluir a lição
+    continua sendo o que desbloqueia a próxima; estrela nunca é portão.
+25. **Missões por contador:** `speaking_ok`, `cards_streak` e `write_words` são
     reconciliadas por `sync_counter_missions` depois de cada tentativa/carta e
     pagam o XP uma única vez. O bônus de conclusão de lição também entra na liga.
-25. **Home não pode carregar vazia:** `app/(learn)/layout.tsx` busca
+26. **Home não pode carregar vazia:** `app/(learn)/layout.tsx` busca
     `/me/dashboard` no servidor com o cookie e passa `initialDashboard` ao
     `DashboardProvider`. Sem isso as listas de missões/liga/selos cresciam
     depois do fetch e o `/app` estourava o CLS (0,137 no desktop).
-26. **Seed do E2E apaga tentativas:** `e2e/global-setup.ts` roda
+27. **Seed do E2E apaga tentativas:** `e2e/global-setup.ts` roda
     `scripts/seed-player-teste.py` dentro do container da API antes da suíte;
     o seed recria a unidade `player-teste` e as tentativas antigas somem de
     propósito. Sem isso o player abriria na tela de conclusão. O teste de
     onboarding usa Ollama Local (sem chave) e apaga a conta no fim.
-27. **Banner de analytics nos E2E:** o banner de consentimento fica fixo no
+28. **Banner de analytics nos E2E:** o banner de consentimento fica fixo no
     rodapé e pode cobrir botões. Os specs que não testam o banner chamam
     `disableAnalytics(page)` (`e2e/helpers.ts`), que grava "denied" no
     `localStorage` antes da primeira navegação. Não remova isso sem conferir
     os cliques no wizard e no player.
-28. **Analytics não pode bloquear o app:** `web-vitals` é importado só depois
+29. **Analytics não pode bloquear o app:** `web-vitals` é importado só depois
     do aceite (`lib/analytics.ts`); sem consentimento o pacote nem é baixado.
     Nenhum dado pessoal vai para `web_vitals` — mantenha assim.
-29. **Texto crítico do Hero fica estático:** o parágrafo do Hero não entra em
+30. **Texto crítico do Hero fica estático:** o parágrafo do Hero não entra em
     `motion.p`; animar opacidade atrasava o LCP mobile até o JS hidratar
     (3,4 s → 2,3 s). Mantenha o texto visível no SSR.
 

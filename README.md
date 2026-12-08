@@ -193,6 +193,7 @@ sem duplicar exercícios.
 | `GET /decks/{id}` | cartões com glosas no idioma da interface |
 | `POST /decks/{deck_id}/review` | "Errei/Acertei" de uma carta: 5 XP, contadores do dia e SRS (SM-2) automático |
 | `GET /me/session?skill=speaking` | fila de exercícios de uma habilidade; avança de lição e devolve `completed: true` quando não há exercício novo |
+| `GET /me/session?skill=speaking&replay={lesson_id}` | revisão de uma lição concluída (estrelas), sem XP nem missão |
 | `GET /me/dashboard` | tudo o que a home mostra: streak, XP do dia/semana, trilha, missões, selos e liga |
 | `POST /analytics/vitals` | métrica anônima de Web Vitals (só com opt-in): métrica, valor, classificação e rota normalizada |
 | `GET /analytics/vitals/summary` | p75/média por métrica nos últimos dias (só `owner`) |
@@ -231,6 +232,14 @@ Decisões que valem para as quatro telas:
 - ao acabar os exercícios de uma habilidade nas lições liberadas, `GET /me/session`
   devolve `completed: true` e a tela mostra a conclusão em vez de repetir o
   último exercício;
+- **maestria por lição**: 1 a 3 estrelas calculadas das tentativas (vale o
+  melhor resultado de cada exercício; ≥60% = 2, ≥90% = 3). Concluir libera a
+  próxima lição como antes — as estrelas incentivam revisar, não travam;
+- **revisão** (`replay`): refazer uma lição concluída conta para as estrelas,
+  mas não paga XP nem missão de novo (evita farm). A tela da habilidade mostra
+  as lições revisáveis com as estrelas atuais;
+- a barra da tela de prática mostra unidade, "lição N de M", estrelas e a
+  próxima unidade bloqueada; a home mostra as estrelas em cada lição concluída;
 - missões por contador (`speaking_ok`, `cards_streak`, `write_words`) são
   reconciliadas no backend a cada tentativa/carta e pagam o XP uma única vez;
 - a correção de escrita chama `/tutor/correct` com `task`/`min_words`; sem
@@ -551,7 +560,7 @@ docker compose --profile web up -d --build   # http://localhost:3110
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (230 testes)
+cd api && uv run pytest -q            # backend (235 testes)
 cd api && uv run ruff check . && uv run mypy app
 npx playwright test                   # E2E (front :3000 + API :8010)
 ```
@@ -697,7 +706,7 @@ api/
                   0012 último provedor/modelo usado na geração ·
                   0013 contadores diários + meta de XP ·
                   0014 web vitals anônimos
-  tests/          230 testes, incluindo isolamento entre usuários
+  tests/          235 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote e pacote estático de imagens dos exercícios
