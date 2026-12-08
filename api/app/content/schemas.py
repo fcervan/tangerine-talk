@@ -200,6 +200,71 @@ class AttemptIn(BaseModel):
     skill: str | None = Field(default=None, max_length=16)
 
 
+class ErrorNoteOut(BaseModel):
+    """Um exercício errado no caderno, com o contexto da lição."""
+
+    id: uuid.UUID
+    exercise_id: uuid.UUID
+    lesson_id: uuid.UUID
+    lesson_title: str
+    unit_title: str
+    skill: str | None
+    exercise_type: str
+    prompt: str
+    answer: str
+    last_answer: str | None
+    wrong_count: int
+    resolved: bool
+    updated_at: datetime
+
+
+class ErrorListOut(BaseModel):
+    notes: list[ErrorNoteOut]
+    open_count: int
+
+
+class SkillProgressOut(BaseModel):
+    skill: str
+    attempts: int
+    correct: int
+    accuracy: int
+    avg_seconds: float
+
+
+class ProgressOut(BaseModel):
+    total_attempts: int
+    accuracy: int
+    total_seconds: int
+    skills: list[SkillProgressOut]
+
+
+class PlacementQuestionOut(BaseModel):
+    """Pergunta do nivelamento: sem a resposta, só opções."""
+
+    exercise_id: uuid.UUID
+    level: str
+    type: str
+    prompt: str
+    options: list[str]
+
+
+class PlacementAnswerIn(BaseModel):
+    exercise_id: uuid.UUID
+    answer: str = Field(max_length=200)
+
+
+class PlacementIn(BaseModel):
+    answers: list[PlacementAnswerIn] = Field(min_length=1, max_length=40)
+
+
+class PlacementOut(BaseModel):
+    level: str
+    applied: bool
+    correct: int
+    total: int
+    by_level: dict[str, int]
+
+
 class AttemptOut(BaseModel):
     ok: bool
     attempt_id: uuid.UUID

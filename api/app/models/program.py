@@ -20,6 +20,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.dialects import mysql
 from sqlalchemy.orm import Mapped, mapped_column
@@ -151,6 +152,37 @@ class GenerationJob(Base):
     started_at: Mapped[datetime | None] = mapped_column(Timestamp, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(Timestamp, nullable=True)
     heartbeat_at: Mapped[datetime | None] = mapped_column(Timestamp, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow, onupdate=utcnow)
+
+
+class UserErrorNote(Base):
+    """Caderno de erros: um registro por exercício errado.
+
+    `resolved_at` é preenchido quando o aluno acerta o exercício de novo; a
+    linha fica para o histórico e para a contagem de erros.
+    """
+
+    __tablename__ = "user_error_notes"
+    __table_args__ = (
+        UniqueConstraint("user_id", "exercise_id", name="uq_error_note_user_exercise"),
+        Index("ix_error_note_user_open", "user_id", "resolved_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUIDBinary, primary_key=True, default=uuid7)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUIDBinary, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    exercise_id: Mapped[uuid.UUID] = mapped_column(
+        UUIDBinary, ForeignKey("exercises.id", ondelete="CASCADE"), index=True
+    )
+    lesson_id: Mapped[uuid.UUID] = mapped_column(
+        UUIDBinary, ForeignKey("lessons.id", ondelete="CASCADE"), index=True
+    )
+    skill: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    wrong_count: Mapped[int] = mapped_column(Integer, default=1)
+    last_answer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(Timestamp, nullable=True)
     created_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow, onupdate=utcnow)
 

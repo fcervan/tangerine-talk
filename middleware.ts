@@ -26,5 +26,9 @@ export const config = {
     "/escuta",
     "/escrita",
     "/cartas",
+    "/revisao",
+    "/progresso",
+    "/placement",
+    "/roleplay",
   ],
 };

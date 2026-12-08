@@ -40,6 +40,7 @@ from ..models import (
     ProviderCredential,
     ProviderRoute,
     User,
+    UserErrorNote,
     UserExerciseAttempt,
     UserLessonProgress,
 )
@@ -500,6 +501,7 @@ async def delete_me(payload: DeleteMeIn, user: CurrentUser, session: SessionDep)
     await session.execute(
         delete(UserExerciseAttempt).where(UserExerciseAttempt.user_id == user.id)
     )
+    await session.execute(delete(UserErrorNote).where(UserErrorNote.user_id == user.id))
     await session.execute(delete(LearningProgram).where(LearningProgram.user_id == user.id))
     await session.execute(
         delete(CurriculumDocument).where(CurriculumDocument.user_id == user.id)

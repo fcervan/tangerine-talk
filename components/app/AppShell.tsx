@@ -126,6 +126,30 @@ export default function AppShell({ children }: { children: ReactNode }) {
                 {t("nav.curriculum")}
               </Link>
               <Link
+                href="/roleplay"
+                className="block rounded-xl px-3 py-2 text-[14px] text-body hover:bg-mist hover:text-ink"
+              >
+                {t("nav.roleplay")}
+              </Link>
+              <Link
+                href="/revisao"
+                className="block rounded-xl px-3 py-2 text-[14px] text-body hover:bg-mist hover:text-ink"
+              >
+                {t("nav.review")}
+              </Link>
+              <Link
+                href="/progresso"
+                className="block rounded-xl px-3 py-2 text-[14px] text-body hover:bg-mist hover:text-ink"
+              >
+                {t("nav.progress")}
+              </Link>
+              <Link
+                href="/placement"
+                className="block rounded-xl px-3 py-2 text-[14px] text-body hover:bg-mist hover:text-ink"
+              >
+                {t("nav.placement")}
+              </Link>
+              <Link
                 href="/onboarding"
                 className="block rounded-xl px-3 py-2 text-[14px] text-body hover:bg-mist hover:text-ink"
               >

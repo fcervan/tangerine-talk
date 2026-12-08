@@ -12,7 +12,7 @@ import difflib
 import json
 from typing import Any
 
-from fastapi import APIRouter, UploadFile
+from fastapi import APIRouter, HTTPException, UploadFile
 
 from ..auth.deps import CurrentUser, SessionDep
 from ..gamification import service as gamification_service
@@ -25,6 +25,7 @@ from ..providers.client import (
 )
 from .grounding import grounding_context
 from .phonemes import ipa
+from .roleplay import BY_SLUG, SCENARIOS, system_prompt
 from .schemas import (
     ChatIn,
     ChatOut,
@@ -33,6 +34,8 @@ from .schemas import (
     CorrectionOut,
     PronunciationScoreIn,
     PronunciationScoreOut,
+    RoleplayIn,
+    RoleplayScenarioOut,
     SttIn,
     SttOut,
     TextScoreIn,
@@ -74,6 +77,75 @@ async def tutor_chat(payload: ChatIn, user: CurrentUser, session: SessionDep) ->
         payload.task,
         messages,
         temperature=payload.temperature,
+        max_tokens=payload.max_tokens,
+    )
+    if result.ok:
+        await gamification_service.record_conversation(session, user.id)
+    return ChatOut(
+        ok=result.ok,
+        content=result.content,
+        provider=result.provider,
+        model=result.model,
+        status=result.status,
+        message=result.message,
+        tried=tried,
+    )
+
+
+@router.get("/roleplay/scenarios", response_model=list[RoleplayScenarioOut])
+async def roleplay_scenarios(user: CurrentUser) -> list[RoleplayScenarioOut]:
+    """Catálogo de cenários; os textos são chaves do dicionário do front."""
+    return [
+        RoleplayScenarioOut(
+            slug=scenario.slug,
+            level=scenario.level,
+            title_key=scenario.title_key,
+            description_key=scenario.description_key,
+        )
+        for scenario in SCENARIOS
+    ]
+
+
+@router.post("/roleplay/{slug}", response_model=ChatOut)
+async def roleplay(
+    slug: str, payload: RoleplayIn, user: CurrentUser, session: SessionDep
+) -> ChatOut:
+    """Responde dentro do cenário, mantendo a persona do servidor."""
+    scenario = BY_SLUG.get(slug)
+    if scenario is None:
+        raise HTTPException(status_code=404, detail="Cenário não encontrado.")
+
+    target = user.target_language or ""
+    messages: list[dict[str, str]] = [
+        {
+            "role": "system",
+            "content": system_prompt(scenario, target, user.ui_language),
+        }
+    ]
+    last_user = next(
+        (
+            message.content
+            for message in reversed(payload.messages)
+            if message.role == "user"
+        ),
+        "",
+    )
+    context = await grounding_context(user, last_user)
+    if context:
+        messages.append({"role": "system", "content": context})
+    # O cliente não manda system: a persona acima é a única.
+    messages.extend(
+        message.model_dump()
+        for message in payload.messages
+        if message.role != "system"
+    )
+
+    result, tried = await chat_with_fallback(
+        session,
+        user.id,
+        "chat",
+        messages,
+        temperature=0.7,
         max_tokens=payload.max_tokens,
     )
     if result.ok:

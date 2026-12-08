@@ -28,6 +28,7 @@ from .program import (
     CurriculumDocument,
     GenerationJob,
     LearningProgram,
+    UserErrorNote,
     UserExerciseAttempt,
 )
 from .provider import ProviderCredential, ProviderRoute
@@ -54,6 +55,7 @@ __all__ = [
     "UserBadge",
     "UserCardSRS",
     "UserDeckCard",
+    "UserErrorNote",
     "UserDailyStat",
     "UserExerciseAttempt",
     "UserGamification",

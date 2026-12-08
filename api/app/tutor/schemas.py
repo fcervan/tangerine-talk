@@ -27,6 +27,20 @@ class ChatOut(BaseModel):
     tried: list[str]
 
 
+class RoleplayScenarioOut(BaseModel):
+    slug: str
+    level: str
+    title_key: str
+    description_key: str
+
+
+class RoleplayIn(BaseModel):
+    """Histórico da conversa do cenário (o system é sempre do servidor)."""
+
+    messages: list[ChatMessage] = Field(min_length=1, max_length=30)
+    max_tokens: int = Field(default=300, ge=1, le=800)
+
+
 class CorrectionIn(BaseModel):
     target_language: str | None = None
     ui_language: str | None = None

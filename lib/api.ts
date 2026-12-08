@@ -309,6 +309,65 @@ export interface Deck {
   cards?: DeckCard[];
 }
 
+export interface ErrorNote {
+  id: string;
+  exercise_id: string;
+  lesson_id: string;
+  lesson_title: string;
+  unit_title: string;
+  skill: string | null;
+  exercise_type: string;
+  prompt: string;
+  answer: string;
+  last_answer: string | null;
+  wrong_count: number;
+  resolved: boolean;
+  updated_at: string;
+}
+
+export interface ErrorList {
+  notes: ErrorNote[];
+  open_count: number;
+}
+
+export interface SkillProgress {
+  skill: string;
+  attempts: number;
+  correct: number;
+  accuracy: number;
+  avg_seconds: number;
+}
+
+export interface ProgressSummary {
+  total_attempts: number;
+  accuracy: number;
+  total_seconds: number;
+  skills: SkillProgress[];
+}
+
+export interface PlacementQuestion {
+  exercise_id: string;
+  level: string;
+  type: string;
+  prompt: string;
+  options: string[];
+}
+
+export interface PlacementResult {
+  level: string;
+  applied: boolean;
+  correct: number;
+  total: number;
+  by_level: Record<string, number>;
+}
+
+export interface RoleplayScenario {
+  slug: string;
+  level: string;
+  title_key: string;
+  description_key: string;
+}
+
 export interface ContentSummary {
   languages: {
     target_language: string;

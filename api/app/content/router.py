@@ -16,7 +16,7 @@ import unicodedata
 import uuid
 import zipfile
 from collections import defaultdict
-from typing import Annotated
+from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
@@ -40,12 +40,14 @@ from ..models import (
     User,
     UserCardSRS,
     UserDeckCard,
+    UserErrorNote,
     UserExerciseAttempt,
     UserLessonProgress,
 )
 from ..models.base import utcnow
 from ..models.constants import EXERCISE_SKILLS, EXERCISE_TYPE_TO_SKILL, LEVELS
 from ..providers.client import image_with_fallback, resolve_chain
+from ..tutor.scoring import normalize as normalize_answer
 from .mastery import Mastery, lesson_mastery
 from .schemas import (
     AttemptIn,
@@ -64,14 +66,21 @@ from .schemas import (
     DeckReviewIn,
     DeckReviewOut,
     DeckUpdateIn,
+    ErrorListOut,
+    ErrorNoteOut,
     ExerciseOut,
     ItemOut,
     LessonDetailOut,
     LessonOut,
     LessonStatus,
+    PlacementIn,
+    PlacementOut,
+    PlacementQuestionOut,
+    ProgressOut,
     ReviewLessonOut,
     SessionOut,
     SessionUnitOut,
+    SkillProgressOut,
     UnitDetailOut,
     UnitOut,
 )
@@ -642,6 +651,33 @@ async def record_exercise_attempt(
         duration_ms=payload.duration_ms,
     )
     session.add(attempt)
+
+    # Caderno de erros: erro explícito abre (ou incrementa) a nota; acerto
+    # depois marca como resolvida, sem apagar o histórico.
+    note = await session.scalar(
+        select(UserErrorNote).where(
+            UserErrorNote.user_id == user.id,
+            UserErrorNote.exercise_id == exercise.id,
+        )
+    )
+    if payload.correct is False:
+        if note is None:
+            session.add(
+                UserErrorNote(
+                    user_id=user.id,
+                    exercise_id=exercise.id,
+                    lesson_id=lesson.id,
+                    skill=skill,
+                    wrong_count=1,
+                    last_answer=(payload.answer or "")[:1000] or None,
+                )
+            )
+        else:
+            note.wrong_count += 1
+            note.last_answer = (payload.answer or "")[:1000] or note.last_answer
+            note.resolved_at = None
+    elif payload.correct is True and note is not None and note.resolved_at is None:
+        note.resolved_at = utcnow()
 
     xp_earned = 0
     if payload.correct and not is_replay:
@@ -1497,3 +1533,224 @@ async def due_deck_cards(
         )
         for card in cards
     ]
+
+
+@router.get("/me/errors", response_model=ErrorListOut)
+async def list_errors(
+    user: CurrentUser,
+    session: SessionDep,
+    include_resolved: bool = False,
+) -> ErrorListOut:
+    """Caderno de erros: exercícios errados, com o contexto da lição."""
+    query = (
+        select(UserErrorNote, Exercise, Lesson, Unit)
+        .join(Exercise, Exercise.id == UserErrorNote.exercise_id)
+        .join(Lesson, Lesson.id == UserErrorNote.lesson_id)
+        .join(Unit, Unit.id == Lesson.unit_id)
+        .where(UserErrorNote.user_id == user.id)
+        .order_by(UserErrorNote.resolved_at.is_(None).desc(), UserErrorNote.updated_at.desc())
+    )
+    if not include_resolved:
+        query = query.where(UserErrorNote.resolved_at.is_(None))
+    rows = (await session.execute(query)).all()
+    open_count = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(UserErrorNote)
+            .where(UserErrorNote.user_id == user.id, UserErrorNote.resolved_at.is_(None))
+        )
+        or 0
+    )
+    return ErrorListOut(
+        open_count=open_count,
+        notes=[
+            ErrorNoteOut(
+                id=note.id,
+                exercise_id=exercise.id,
+                lesson_id=lesson.id,
+                lesson_title=lesson.title,
+                unit_title=unit.title,
+                skill=note.skill,
+                exercise_type=exercise.type,
+                prompt=exercise.prompt,
+                answer=exercise.answer,
+                last_answer=note.last_answer,
+                wrong_count=note.wrong_count,
+                resolved=note.resolved_at is not None,
+                updated_at=note.updated_at,
+            )
+            for note, exercise, lesson, unit in rows
+        ],
+    )
+
+
+@router.post("/me/errors/{note_id}/resolve", response_model=ErrorNoteOut)
+async def resolve_error(note_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> ErrorNoteOut:
+    """Marca a nota como resolvida sem depender de refazer o exercício."""
+    note = await session.scalar(
+        select(UserErrorNote).where(UserErrorNote.id == note_id, UserErrorNote.user_id == user.id)
+    )
+    if note is None:
+        raise HTTPException(status_code=404, detail="Anotação não encontrada.")
+    note.resolved_at = utcnow()
+    exercise = await session.get(Exercise, note.exercise_id)
+    lesson = await session.get(Lesson, note.lesson_id)
+    unit = await session.get(Unit, lesson.unit_id) if lesson else None
+    if exercise is None or lesson is None or unit is None:
+        raise HTTPException(status_code=404, detail="Exercício não encontrado.")
+    await session.commit()
+    return ErrorNoteOut(
+        id=note.id,
+        exercise_id=exercise.id,
+        lesson_id=lesson.id,
+        lesson_title=lesson.title,
+        unit_title=unit.title,
+        skill=note.skill,
+        exercise_type=exercise.type,
+        prompt=exercise.prompt,
+        answer=exercise.answer,
+        last_answer=note.last_answer,
+        wrong_count=note.wrong_count,
+        resolved=True,
+        updated_at=note.updated_at,
+    )
+
+
+@router.get("/me/progress", response_model=ProgressOut)
+async def my_progress(user: CurrentUser, session: SessionDep) -> ProgressOut:
+    """Acerto, tentativas e tempo médio por habilidade (todas as tentativas)."""
+    rows = (
+        await session.execute(
+            select(
+                UserExerciseAttempt.skill,
+                func.count(),
+                func.sum(func.coalesce(UserExerciseAttempt.is_correct, False)),
+                func.avg(UserExerciseAttempt.duration_ms),
+                func.sum(func.coalesce(UserExerciseAttempt.duration_ms, 0)),
+            )
+            .where(UserExerciseAttempt.user_id == user.id)
+            .group_by(UserExerciseAttempt.skill)
+        )
+    ).all()
+
+    skills: list[SkillProgressOut] = []
+    total_attempts = 0
+    total_correct = 0
+    total_ms = 0
+    for skill, attempts, correct, avg_ms, summed_ms in rows:
+        attempt_count = int(cast(Any, attempts))
+        correct_count = int(cast(Any, correct) or 0)
+        average_ms = float(cast(Any, avg_ms) or 0)
+        total_attempts += attempt_count
+        total_correct += correct_count
+        total_ms += int(cast(Any, summed_ms) or 0)
+        skills.append(
+            SkillProgressOut(
+                skill=str(skill) if skill else "other",
+                attempts=attempt_count,
+                correct=correct_count,
+                accuracy=(
+                    round(100 * correct_count / attempt_count) if attempt_count else 0
+                ),
+                avg_seconds=round(average_ms / 1000, 1),
+            )
+        )
+    skills.sort(key=lambda item: item.skill)
+    return ProgressOut(
+        total_attempts=total_attempts,
+        accuracy=round(100 * total_correct / total_attempts) if total_attempts else 0,
+        total_seconds=round(total_ms / 1000),
+        skills=skills,
+    )
+
+
+@router.get("/placement", response_model=list[PlacementQuestionOut])
+async def placement_questions(user: CurrentUser, session: SessionDep) -> list[PlacementQuestionOut]:
+    """Nivelamento: até 2 exercícios de escolha por nível, do seed oficial."""
+    target = _target_language(user, None)
+    units = await _published_units(session, target, user.id)
+    if not units:
+        return []
+    rows = (
+        await session.execute(
+            select(Exercise, Unit.level)
+            .join(Lesson, Lesson.id == Exercise.lesson_id)
+            .join(Unit, Unit.id == Lesson.unit_id)
+            .where(
+                Unit.id.in_([unit.id for unit in units]),
+                Lesson.is_published.is_(True),
+                Exercise.options.is_not(None),
+            )
+            .order_by(Unit.order_index, Lesson.order_index, Exercise.order_index)
+        )
+    ).all()
+    by_level: dict[str, list[Exercise]] = defaultdict(list)
+    for exercise, level in rows:
+        # `options` pode existir vazio: só serve pergunta com alternativas.
+        if exercise.options:
+            by_level[level].append(exercise)
+    questions: list[PlacementQuestionOut] = []
+    for level in ("A1", "A2", "B1", "B2", "C1", "C2"):
+        for exercise in by_level.get(level, [])[:2]:
+            questions.append(
+                PlacementQuestionOut(
+                    exercise_id=exercise.id,
+                    level=level,
+                    type=exercise.type,
+                    prompt=exercise.prompt,
+                    options=list(exercise.options or []),
+                )
+            )
+    return questions
+
+
+@router.post("/placement", response_model=PlacementOut)
+async def placement_result(
+    payload: PlacementIn, user: CurrentUser, session: SessionDep
+) -> PlacementOut:
+    """Corrige o nivelamento e grava o nível estimado no perfil."""
+    ids = [answer.exercise_id for answer in payload.answers]
+    rows = (
+        await session.execute(
+            select(Exercise, Unit.level)
+            .join(Lesson, Lesson.id == Exercise.lesson_id)
+            .join(Unit, Unit.id == Lesson.unit_id)
+            .where(Exercise.id.in_(ids))
+        )
+    ).all()
+    by_id = {exercise.id: (exercise, level) for exercise, level in rows}
+
+    hits: dict[str, list[bool]] = defaultdict(list)
+    correct = 0
+    for answer in payload.answers:
+        found = by_id.get(answer.exercise_id)
+        if found is None:
+            continue
+        exercise, level = found
+        ok = normalize_answer(answer.answer) == normalize_answer(exercise.answer)
+        hits[level].append(ok)
+        correct += 1 if ok else 0
+
+    by_level = {
+        level: round(100 * sum(values) / len(values)) for level, values in hits.items() if values
+    }
+    order = ["A1", "A2", "B1", "B2", "C1", "C2"]
+    level = "ZERO"
+    for candidate in order:
+        if by_level.get(candidate, 0) >= 50:
+            level = candidate
+        else:
+            break
+
+    user.level = level
+    settings = dict(user.settings or {})
+    settings["level"] = level
+    user.settings = settings
+    await session.commit()
+    return PlacementOut(
+        level=level,
+        applied=True,
+        correct=correct,
+        total=sum(len(values) for values in hits.values()),
+        by_level=by_level,
+    )
