@@ -64,3 +64,8 @@ Thumbs.db
 
 # deploy
 .vercel
+
+# Playwright
+/test-results/
+/playwright-report/
+/blob-report/

@@ -54,7 +54,7 @@ Versões **instaladas** (verificadas em `node_modules`):
 
 Ambiente usado: Node v20.18.2, npm 10.8.2.
 
-**Não há:** ESLint, Prettier, Jest/Vitest/Playwright, Tailwind plugins, biblioteca de estado, i18n.
+**Não há:** ESLint, Prettier, Jest/Vitest, Tailwind plugins, biblioteca de estado, i18n. O Playwright entra só como runner E2E (`npx playwright test`), fora do bundle.
 
 ---
 
@@ -74,6 +74,10 @@ uv run pytest -q                               # 227 testes
 uv run ruff check . && uv run mypy app
 uv run alembic upgrade head                    # aplica migrações no MySQL
 uv run python -m app.cli create-owner --help   # bootstrap do owner
+```
+
+```bash
+npx playwright test      # E2E: front :3000 + API :8010 + seed-player-teste
 ```
 
 ### ⚠️ Armadilha crítica: `build` e `dev` ao mesmo tempo
@@ -188,6 +192,8 @@ api/
 scripts/                # validação no browser (papéis, exercício de imagem, overflow,
                          # player por habilidade, seed oficial bilíngue) + limpeza
                          # do Docker + seed de teste
+e2e/                    # Playwright: landing 390px, login, home, práticas e abas
+playwright.config.ts    # runner E2E (baseURL, locale pt-BR, chromium)
 docker-compose.yml      # mysql :3310, api :8010, web (profile) :3110
 models/kokoro/          # modelo do motor de voz local (fora do Git)
 next.config.mjs         # rewrite /api/* → FastAPI
@@ -329,14 +335,15 @@ A home **nunca** cita o motor — só os idiomas.
     correto vale 10 (`XP_PER_CARD`/`XP_PER_EXERCISE`), e a lição fecha quando
     todos os exercícios dela foram tentados.
 20. **Imagem do mascote:** o Hero e o Logo usam `mascot.webp` (33 KB) com `width`/`height` e `fetchPriority="high"`. Não volte para o PNG de 279 KB sem medir o LCP.
-21. **Provedor exibido ≠ provedor configurado:** `generation_jobs.last_provider` / `last_model` (migração `0012`) guardam quem **realmente** respondeu a última lição; `ProgramOut.provider_chain` é só a rota `text` configurada. Em cota estourada com fallback, os dois divergem — mostre o `last_*` como "gerando/gerado com" e a cadeia como "fallbacks".
+21. **`<main>` é único no layout raiz:** `app/layout.tsx` já envolve tudo em `<main id="main-content">`. O `AppShell` usa `<div>` para o conteúdo; não volte a colocar outro `<main>` ali (landmark aninhado quebra leitores de tela e o `getByRole('main')`).
+22. **Provedor exibido ≠ provedor configurado:** `generation_jobs.last_provider` / `last_model` (migração `0012`) guardam quem **realmente** respondeu a última lição; `ProgramOut.provider_chain` é só a rota `text` configurada. Em cota estourada com fallback, os dois divergem — mostre o `last_*` como "gerando/gerado com" e a cadeia como "fallbacks".
 
-22. **Conclusão de trilha por habilidade:** quando não há mais exercícios
+23. **Conclusão de trilha por habilidade:** quando não há mais exercícios
     novos de uma habilidade nas lições liberadas, `GET /me/session` devolve
     `completed: true` e o front mostra a tela de conclusão em vez de repetir o
     último exercício. Não volte a devolver a última lição tentada como se fosse
     conteúdo pendente: isso fazia a tela parecer travada.
-23. **Missões por contador:** `speaking_ok`, `cards_streak` e `write_words` são
+24. **Missões por contador:** `speaking_ok`, `cards_streak` e `write_words` são
     reconciliadas por `sync_counter_missions` depois de cada tentativa/carta e
     pagam o XP uma única vez. O bônus de conclusão de lição também entra na liga.
 
@@ -402,7 +409,8 @@ Roadmap **sugerido** — o que ainda não está fechado:
    - ⬜ LCP < 2.5s, CLS < 0.1, INP < 200ms; lazy loading e bundle
    - ✅ mascote em WebP (279 KB → 33 KB), dimensões no Hero e cache dos assets
    - ⬜ Analytics opt-in (LGPD-compliant)
-   - ⬜ Testes E2E (Playwright): login → onboarding → lição → progresso → gamificação
+   - 🟨 Testes E2E (Playwright): login → home → práticas e abas de cartas;
+     faltam onboarding, lição e progresso/gamificação
    - ✅ Testes unitários de SM-2, nível, streak e liga (`tests/test_gamification.py`)
    - ⬜ Migração copy landing → i18n (pt-BR/en-US)
 
