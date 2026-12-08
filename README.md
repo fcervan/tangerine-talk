@@ -563,8 +563,19 @@ analytics opt-in entrar.
 O E2E usa o usuário criado por `scripts/seed-player-teste.py`
 (`player-teste@example.com` / `senha-forte-de-teste`); dá para trocar com
 `E2E_EMAIL`/`E2E_PASSWORD` e apontar outro host com `E2E_BASE_URL`.
-Cobre landing em 390px, proteção de rota, login, home, as quatro telas de
-prática e a troca de abas de `/cartas`, incluindo overflow horizontal.
+
+Antes da suíte, `e2e/global-setup.ts` roda o seed **dentro do container da API**
+(`docker compose exec api python`) para recriar a unidade de teste e apagar as
+tentativas antigas — sem isso o player abriria na tela de conclusão. Para usar
+um seed feito à mão, rode com `E2E_SEED=0`.
+
+Cobre:
+
+| Spec | O que valida |
+|---|---|
+| `e2e/app.spec.ts` | landing em 390px, proteção de rota, login, home, as quatro telas de prática, abas de `/cartas` e overflow horizontal |
+| `e2e/onboarding.spec.ts` | cadastro público, wizard completo com Ollama Local (sem chave), redirect para `/app` e configuração persistida em `/me`; apaga a conta no fim |
+| `e2e/lesson.spec.ts` | responde a trilha de escuta com a pontuação determinística, confere feedback, XP, conclusão da habilidade e persistência na home |
 
 Validação manual com a API rodando (`:8010`) e o front em `:3000`:
 
@@ -640,8 +651,9 @@ api/
 docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote e pacote estático de imagens dos exercícios
 scripts/          validação no browser (papéis, exercício de imagem, overflow)
-e2e/              testes Playwright dos fluxos críticos
-playwright.config.ts  runner E2E (baseURL, trace, chromium)
+e2e/              Playwright: landing, login, home, práticas, cartas,
+                  onboarding e lição (com seed automático)
+playwright.config.ts  runner E2E (baseURL, trace, chromium, global setup)
 docker-compose.yml
 web.Dockerfile
 models/kokoro/    modelo de voz local (baixado, fora do Git)
@@ -824,8 +836,8 @@ verificação de segredos no CI.
 | 9 | LCP < 2.5s, CLS < 0.1, INP < 200ms | ✅ LCP 2,3–2,4s; CLS ≤0,005; TBT 0 (proxy de INP) | P0 |
 | 9 | Bundle optimization, lazy loading, caching | 🟨 parcial: mascote WebP (279→33 KB), cache de assets, home SSR | P1 |
 | 9 | **Analytics opt-in** (LGPD-compliant) | ⬜ TODO | P1 |
-| 9 | **Testes E2E** (Playwright/Cypress) fluxos críticos | 🟨 parcial: login, home, práticas e abas de cartas | P0 |
-| 9 | Login → onboarding → lição → progresso → gamificação | 🟨 login → home → práticas coberto; onboarding/lição faltam | P0 |
+| 9 | **Testes E2E** (Playwright/Cypress) fluxos críticos | ✅ landing, login, home, práticas, cartas, onboarding e lição | P0 |
+| 9 | Login → onboarding → lição → progresso → gamificação | ✅ coberto por `e2e/onboarding.spec.ts` e `e2e/lesson.spec.ts` (XP e conclusão) | P0 |
 | 9 | **Testes unitários** lógica SRS/XP/streak/gamificação | 🟨 parcial: SM-2, nível, streak e liga | P1 |
 | 9 | **Migração copy landing → i18n** (pt-BR/en-US) | ⬜ TODO | P1 |
 | 10 | **Conteúdo expandido** | ⬜ TODO | P1 |

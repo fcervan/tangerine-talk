@@ -77,7 +77,8 @@ uv run python -m app.cli create-owner --help   # bootstrap do owner
 ```
 
 ```bash
-npx playwright test      # E2E: front :3000 + API :8010 + seed-player-teste
+npx playwright test      # E2E: front :3000 + API :8010 + seed automático
+E2E_SEED=0 npx playwright test   # usa um seed feito à mão
 ```
 
 ### ⚠️ Armadilha crítica: `build` e `dev` ao mesmo tempo
@@ -193,8 +194,9 @@ api/
 scripts/                # validação no browser (papéis, exercício de imagem, overflow,
                          # player por habilidade, seed oficial bilíngue) + limpeza
                          # do Docker + seed de teste
-e2e/                    # Playwright: landing 390px, login, home, práticas e abas
-playwright.config.ts    # runner E2E (baseURL, locale pt-BR, chromium)
+e2e/                    # Playwright: landing 390px, login, home, práticas, abas,
+                        # onboarding (conta nova + Ollama Local) e lição de escuta
+playwright.config.ts    # runner E2E (baseURL, locale pt-BR, chromium, global setup)
 docker-compose.yml      # mysql :3310, api :8010, web (profile) :3110
 models/kokoro/          # modelo do motor de voz local (fora do Git)
 next.config.mjs         # rewrite /api/* → FastAPI
@@ -351,7 +353,12 @@ A home **nunca** cita o motor — só os idiomas.
     `/me/dashboard` no servidor com o cookie e passa `initialDashboard` ao
     `DashboardProvider`. Sem isso as listas de missões/liga/selos cresciam
     depois do fetch e o `/app` estourava o CLS (0,137 no desktop).
-26. **Texto crítico do Hero fica estático:** o parágrafo do Hero não entra em
+26. **Seed do E2E apaga tentativas:** `e2e/global-setup.ts` roda
+    `scripts/seed-player-teste.py` dentro do container da API antes da suíte;
+    o seed recria a unidade `player-teste` e as tentativas antigas somem de
+    propósito. Sem isso o player abriria na tela de conclusão. O teste de
+    onboarding usa Ollama Local (sem chave) e apaga a conta no fim.
+27. **Texto crítico do Hero fica estático:** o parágrafo do Hero não entra em
     `motion.p`; animar opacidade atrasava o LCP mobile até o JS hidratar
     (3,4 s → 2,3 s). Mantenha o texto visível no SSR.
 
@@ -418,8 +425,8 @@ Roadmap **sugerido** — o que ainda não está fechado:
    - ⬜ lazy loading e bundle
    - ✅ mascote em WebP (279 KB → 33 KB), dimensões no Hero e cache dos assets
    - ⬜ Analytics opt-in (LGPD-compliant)
-   - 🟨 Testes E2E (Playwright): login → home → práticas e abas de cartas;
-     faltam onboarding, lição e progresso/gamificação
+   - ✅ Testes E2E (Playwright): landing, login, home, práticas, cartas,
+     onboarding e lição (XP, conclusão e persistência)
    - ✅ Testes unitários de SM-2, nível, streak e liga (`tests/test_gamification.py`)
    - ⬜ Migração copy landing → i18n (pt-BR/en-US)
 

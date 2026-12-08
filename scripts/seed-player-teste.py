@@ -10,11 +10,15 @@ Uso (com a API rodando em :8010):
 O script imprime o id da lição criada — use-o em `E2E_LESSON_ID`.
 A credencial do usuário de teste é `player-teste@example.com` /
 `senha-forte-de-teste` (apenas para desenvolvimento local).
+
+Rodando dentro do container da API (`SEED_API_URL=http://localhost:8000`),
+o Playwright usa este script como preparação do E2E (`e2e/global-setup.ts`).
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
 import uuid
 
 import httpx
@@ -23,7 +27,7 @@ from sqlalchemy import delete, select
 from app.db import dispose_engine, get_session_factory
 from app.models import Exercise, Item, Lesson, Unit, User
 
-BASE = "http://localhost:8010"
+BASE = os.environ.get("SEED_API_URL", "http://localhost:8010")
 EMAIL = "player-teste@example.com"
 PASSWORD = "senha-forte-de-teste"
 TARGET_LANGUAGE = "es-ES"
