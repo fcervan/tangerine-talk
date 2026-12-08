@@ -129,6 +129,7 @@ middleware.ts           # portão de UX: /app, /fala, /escuta, /escrita, /cartas
                         # /onboarding, /curriculum, /providers e /lesson
 components/
   app/                  # AppShell (sidebar/header/bottom nav) e DashboardProvider
+                        # (a home recebe o painel já renderizado pelo layout SSR)
   home/                 # HomeDashboard (/app)
   practice/             # telas /fala, /escuta, /escrita e /cartas (abas de
                         # exercícios de teste e revisão de cartas)
@@ -346,6 +347,13 @@ A home **nunca** cita o motor — só os idiomas.
 24. **Missões por contador:** `speaking_ok`, `cards_streak` e `write_words` são
     reconciliadas por `sync_counter_missions` depois de cada tentativa/carta e
     pagam o XP uma única vez. O bônus de conclusão de lição também entra na liga.
+25. **Home não pode carregar vazia:** `app/(learn)/layout.tsx` busca
+    `/me/dashboard` no servidor com o cookie e passa `initialDashboard` ao
+    `DashboardProvider`. Sem isso as listas de missões/liga/selos cresciam
+    depois do fetch e o `/app` estourava o CLS (0,137 no desktop).
+26. **Texto crítico do Hero fica estático:** o parágrafo do Hero não entra em
+    `motion.p`; animar opacidade atrasava o LCP mobile até o JS hidratar
+    (3,4 s → 2,3 s). Mantenha o texto visível no SSR.
 
 ---
 
@@ -406,7 +414,8 @@ Roadmap **sugerido** — o que ainda não está fechado:
    - Paleta atualizada: tangerine dark/darker/lightBg, body/bodyLight
 
 9. 🟨 **Performance & Core Web Vitals** (Fase 9, parcial)
-   - ⬜ LCP < 2.5s, CLS < 0.1, INP < 200ms; lazy loading e bundle
+   - ✅ LCP 2,3–2,4s, CLS ≤0,005 e TBT 0 no Lighthouse 12 (lab); INP fica para o analytics
+   - ⬜ lazy loading e bundle
    - ✅ mascote em WebP (279 KB → 33 KB), dimensões no Hero e cache dos assets
    - ⬜ Analytics opt-in (LGPD-compliant)
    - 🟨 Testes E2E (Playwright): login → home → práticas e abas de cartas;

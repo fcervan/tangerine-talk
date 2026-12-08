@@ -21,16 +21,28 @@ interface DashboardValue {
 
 const DashboardContext = createContext<DashboardValue | null>(null);
 
-/** Busca `/me/dashboard` uma vez e compartilha entre o shell e a home. */
-export default function DashboardProvider({ children }: { children: ReactNode }) {
-  const [dashboard, setDashboard] = useState<Dashboard | null>(null);
-  const [loading, setLoading] = useState(true);
+/**
+ * Busca `/me/dashboard` uma vez e compartilha entre o shell e a home.
+ * O layout entrega o painel já renderizado no servidor; nesse caso o primeiro
+ * fetch no cliente é pulado e só `reload()` busca de novo.
+ */
+export default function DashboardProvider({
+  children,
+  initialDashboard = null,
+}: {
+  children: ReactNode;
+  initialDashboard?: Dashboard | null;
+}) {
+  const [dashboard, setDashboard] = useState<Dashboard | null>(initialDashboard);
+  const [loading, setLoading] = useState(initialDashboard === null);
   const [failed, setFailed] = useState(false);
   const [nonce, setNonce] = useState(0);
 
   const reload = useCallback(() => setNonce((value) => value + 1), []);
 
   useEffect(() => {
+    // O layout já trouxe o painel do servidor no primeiro carregamento.
+    if (nonce === 0 && initialDashboard !== null) return;
     let active = true;
     setLoading(true);
     setFailed(false);
@@ -47,7 +59,7 @@ export default function DashboardProvider({ children }: { children: ReactNode })
     return () => {
       active = false;
     };
-  }, [nonce]);
+  }, [nonce, initialDashboard]);
 
   const value = useMemo(
     () => ({ dashboard, loading, failed, reload }),

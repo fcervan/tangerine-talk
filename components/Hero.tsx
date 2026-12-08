@@ -89,9 +89,11 @@ export default function Hero() {
               </span>
             ))}
           </h1>
-          <motion.p initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.8, ease: EASE, delay: 0.55 }} className="mt-6 max-w-[460px] text-[17px] leading-relaxed text-body">
+          {/* Texto crítico do Hero fica estático: animar a opacidade adiava o
+              LCP no mobile até o JS hidratar. O restante segue animado. */}
+          <p className="mt-6 max-w-[460px] text-[17px] leading-relaxed text-body">
             Converse com um tutor de IA que escuta, corrige e torce por você em tempo real. Construa fluência de verdade em poucos minutos por dia — falando, ouvindo, escrevendo e brincando.
-          </motion.p>
+          </p>
           <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.8, ease: EASE, delay: 0.7 }} className="mt-9 flex flex-wrap items-center gap-5">
             <PillButton magnetic href="/cadastro">Começar a aprender</PillButton>
             <div className="flex items-center gap-2 text-[14px] text-body">
