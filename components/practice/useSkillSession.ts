@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
+  ApiError,
   apiFetch,
   jsonBody,
   type AttemptResult,
@@ -17,7 +18,7 @@ export interface AnswerPayload {
   durationMs: number;
 }
 
-type Status = "loading" | "ready" | "empty" | "error";
+type Status = "loading" | "ready" | "empty" | "completed" | "error";
 
 interface SkillSessionValue {
   session: SkillSession | null;
@@ -28,7 +29,7 @@ interface SkillSessionValue {
   status: Status;
   result: AttemptResult | null;
   submitting: boolean;
-  submit: (payload: AnswerPayload) => Promise<void>;
+  submit: (payload: AnswerPayload) => Promise<AttemptResult | null>;
   next: () => void;
   retry: () => Promise<void>;
 }
@@ -46,6 +47,7 @@ export function useSkillSession(skill: string): SkillSessionValue {
   const [status, setStatus] = useState<Status>("loading");
   const [result, setResult] = useState<AttemptResult | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
 
   const load = useCallback(async () => {
     setStatus("loading");
@@ -54,9 +56,11 @@ export function useSkillSession(skill: string): SkillSessionValue {
       const data = await apiFetch<SkillSession>(`/me/session?skill=${skill}`);
       setSession(data);
       setIndex(Math.max(0, Math.min(data.position - 1, data.exercises.length - 1)));
-      setStatus(data.exercises.length > 0 ? "ready" : "empty");
-    } catch {
-      setStatus("error");
+      setStatus(
+        data.completed ? "completed" : data.exercises.length > 0 ? "ready" : "empty",
+      );
+    } catch (error) {
+      setStatus(error instanceof ApiError && error.status === 404 ? "empty" : "error");
     }
   }, [skill]);
 
@@ -66,9 +70,12 @@ export function useSkillSession(skill: string): SkillSessionValue {
 
   const submit = useCallback(
     async (payload: AnswerPayload) => {
-      if (!session) return;
+      if (!session || submittingRef.current) return null;
       const exercise = session.exercises[index];
-      if (!exercise) return;
+      if (!exercise) return null;
+      // O ref bloqueia o segundo clique antes mesmo do React renderizar o
+      // estado `submitting`; assim uma resposta nunca vira duas tentativas.
+      submittingRef.current = true;
       setSubmitting(true);
       try {
         const attempt = await apiFetch<AttemptResult>(
@@ -84,10 +91,9 @@ export function useSkillSession(skill: string): SkillSessionValue {
           },
         );
         setResult(attempt);
-      } catch {
-        // Sem registro a tela ainda pode seguir; o resultado fica visível.
-        setResult(null);
+        return attempt;
       } finally {
+        submittingRef.current = false;
         setSubmitting(false);
       }
     },
@@ -95,7 +101,7 @@ export function useSkillSession(skill: string): SkillSessionValue {
   );
 
   const next = useCallback(() => {
-    if (!session) return;
+    if (!session || submittingRef.current) return;
     setResult(null);
     if (index + 1 < session.exercises.length) {
       setIndex((value) => value + 1);
@@ -104,7 +110,9 @@ export function useSkillSession(skill: string): SkillSessionValue {
     void load();
   }, [session, index, load]);
 
-  const position = session ? Math.min(session.position + index, session.total || 1) : 1;
+  // `index` já começa em `position - 1`; somar os dois contava a retomada
+  // duas vezes (a segunda questão pendente aparecia como terceira).
+  const position = session ? index + 1 : 1;
   const exercise = session?.exercises[index] ?? null;
 
   return {

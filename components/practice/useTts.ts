@@ -18,10 +18,12 @@ interface TtsValue {
  */
 export function useTts(language: string): TtsValue {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const requestRef = useRef(0);
   const [playing, setPlaying] = useState(false);
   const [duration, setDuration] = useState(0);
 
   const stop = useCallback(() => {
+    requestRef.current += 1;
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current = null;
@@ -30,6 +32,7 @@ export function useTts(language: string): TtsValue {
       window.speechSynthesis.cancel();
     }
     setPlaying(false);
+    setDuration(0);
   }, []);
 
   useEffect(() => stop, [stop]);
@@ -56,31 +59,41 @@ export function useTts(language: string): TtsValue {
     async (text: string, lang: string, rate = 1) => {
       if (!text.trim()) return;
       stop();
+      const request = requestRef.current;
       try {
         const result = await apiFetch<TutorTtsResult>("/tutor/tts", {
           method: "POST",
           body: jsonBody({ text, language: lang }),
         });
+        // A resposta de um exercício antigo não pode começar a tocar depois
+        // que o aluno trocou de exercício ou pediu outra reprodução.
+        if (request !== requestRef.current) return;
         if (result.ok && result.audio_base64) {
           const source = `data:${result.content_type ?? "audio/mpeg"};base64,${result.audio_base64}`;
           const audio = new Audio(source);
           audio.playbackRate = rate;
           audio.onloadedmetadata = () => {
+            if (request !== requestRef.current) return;
             const seconds = Number.isFinite(audio.duration) ? audio.duration : 0;
             if (seconds > 0) setDuration(Math.round(seconds / rate));
           };
           audio.onended = () => {
+            if (request !== requestRef.current) return;
             setPlaying(false);
             audioRef.current = null;
           };
           audioRef.current = audio;
           await audio.play();
+          if (request !== requestRef.current) {
+            audio.pause();
+            return;
+          }
           setPlaying(true);
           return;
         }
         speakWithBrowser(text, rate);
       } catch {
-        speakWithBrowser(text, rate);
+        if (request === requestRef.current) speakWithBrowser(text, rate);
       }
     },
     [stop, speakWithBrowser],

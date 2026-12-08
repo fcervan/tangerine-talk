@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useI18n } from "@/components/LocaleProvider";
 import { ArrowIcon, CheckIcon, RotateIcon } from "@/components/icons";
@@ -11,9 +11,10 @@ import { useSkillSession } from "@/components/practice/useSkillSession";
 import {
   apiFetch,
   jsonBody,
+  type TextScore,
   type TutorCorrectionResult,
 } from "@/lib/api";
-import { instructionOf, minWords, shuffle, tilesOf } from "@/lib/lesson";
+import { expectedText, instructionOf, minWords, shuffle, tilesOf } from "@/lib/lesson";
 import { languageNameInSentence } from "@/lib/i18n";
 
 import { useDashboard } from "../app/DashboardProvider";
@@ -27,6 +28,11 @@ export default function WritingPractice() {
   const [correction, setCorrection] = useState<TutorCorrectionResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const taskRef = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    taskRef.current?.focus();
+  }, [exercise?.id]);
   const [pool, setPool] = useState<string[]>([]);
   const [picked, setPicked] = useState<number[]>([]);
   const [tileResult, setTileResult] = useState<boolean | null>(null);
@@ -49,7 +55,9 @@ export default function WritingPractice() {
   }
 
   const words = text.trim() ? text.trim().split(/\s+/).length : 0;
-  const target = minWords(exercise);
+  const openWriting = exercise.type === "free_write";
+  const expectedWords = expectedText(exercise).trim().split(/\s+/).filter(Boolean).length;
+  const target = openWriting ? minWords(exercise) : Math.max(1, expectedWords);
   const task =
     instructionOf(exercise, session.items, session.target_language, locale, t) ??
     exercise.prompt;
@@ -58,6 +66,7 @@ export default function WritingPractice() {
   async function verifyTiles() {
     if (!exercise || isTiles === false || picked.length === 0 || busy) return;
     setBusy(true);
+    setFailed(false);
     const answer = picked.map((index) => pool[index]).join(" ");
     const normalize = (value: string) =>
       value
@@ -69,10 +78,12 @@ export default function WritingPractice() {
         .trim();
     const ok = normalize(answer) === normalize(exercise.answer);
     try {
+      await submit({ answer, correct: ok, score: ok ? 100 : 40, durationMs: 0 });
       setPicked([]);
       setTileResult(ok);
-      await submit({ answer, correct: ok, score: ok ? 100 : 40, durationMs: 0 });
       reload();
+    } catch {
+      setFailed(true);
     } finally {
       setBusy(false);
     }
@@ -83,24 +94,52 @@ export default function WritingPractice() {
     setBusy(true);
     setFailed(false);
     try {
-      const result = await apiFetch<TutorCorrectionResult>("/tutor/correct", {
-        method: "POST",
-        body: jsonBody({
-          expected: exercise.answer,
-          answer: text,
-          task,
-          min_words: target,
-          ui_language: locale,
-          target_language: session?.target_language,
-        }),
-      });
-      setCorrection(result);
+      // Tradução e lacuna têm gabarito fechado: a comparação determinística
+      // decide o acerto (inclusive offline). O tutor entra para explicar o
+      // erro, não para mudar a nota por variação de modelo.
+      const scored = openWriting
+        ? null
+        : await apiFetch<TextScore>("/tutor/score/text", {
+            method: "POST",
+            body: jsonBody({ expected: exercise.answer, answer: text }),
+          });
+      let result: TutorCorrectionResult;
+      if (scored?.correct) {
+        result = {
+          ok: true,
+          correct: true,
+          feedback: "",
+          score: 100,
+          summary: t("practice.writing.correctSummary"),
+          items: [],
+          corrected_text: text,
+          provider: null,
+          model: null,
+          status: "ok",
+          message: "",
+          tried: [],
+        };
+      } else {
+        result = await apiFetch<TutorCorrectionResult>("/tutor/correct", {
+          method: "POST",
+          body: jsonBody({
+            expected: exercise.answer,
+            answer: text,
+            task,
+            min_words: target,
+            ui_language: locale,
+            target_language: session?.target_language,
+          }),
+        });
+      }
+      const correct = openWriting ? result.score >= 60 : Boolean(scored?.correct);
       await submit({
         answer: text,
-        correct: result.score >= 60,
-        score: result.score,
+        correct,
+        score: correct ? 100 : result.score,
         durationMs: 0,
       });
+      setCorrection({ ...result, correct });
       reload();
     } catch {
       setFailed(true);
@@ -125,7 +164,11 @@ export default function WritingPractice() {
         <div className="card p-6">
           <div className="mb-6 flex items-start gap-3">
             <Mascot size={44} className="shrink-0" />
-            <p className="bubble rounded-[20px] px-5 py-4 text-[16px] font-medium text-ink">
+            <p
+              ref={taskRef}
+              tabIndex={-1}
+              className="bubble rounded-[20px] px-5 py-4 text-[16px] font-medium text-ink outline-none"
+            >
               {task}
             </p>
           </div>
@@ -146,6 +189,7 @@ export default function WritingPractice() {
                       <button
                         key={`picked-${index}`}
                         type="button"
+                        disabled={tileResult !== null}
                         onClick={() =>
                           setPicked((current) => current.filter((entry) => entry !== index))
                         }
@@ -163,6 +207,7 @@ export default function WritingPractice() {
                     <button
                       key={`tile-${index}`}
                       type="button"
+                      disabled={tileResult !== null}
                       onClick={() => setPicked((current) => [...current, index])}
                       className="rounded-xl border border-line bg-white px-3 py-2 text-[15px] font-medium text-ink shadow-card transition-transform hover:scale-[1.03] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
                     >
@@ -185,6 +230,7 @@ export default function WritingPractice() {
                   setCorrection(null);
                 }}
                 rows={7}
+                maxLength={1000}
                 placeholder={t("practice.writing.placeholder", {
                   language: languageNameInSentence(locale, session.target_language),
                 })}
@@ -208,7 +254,11 @@ export default function WritingPractice() {
             <button
               type="button"
               onClick={() => void (isTiles ? verifyTiles() : verify())}
-              disabled={isTiles ? picked.length === 0 || busy : words === 0 || busy}
+              disabled={
+                isTiles
+                  ? picked.length === 0 || busy || tileResult !== null
+                  : words === 0 || busy || correction !== null
+              }
               className="inline-flex items-center gap-3 rounded-pill bg-tangerine-dark py-2 pl-6 pr-2 text-[15px] font-semibold text-white shadow-cta transition-transform hover:scale-[1.04] active:scale-[0.96] disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
             >
               {busy ? t("practice.writing.checking") : t("practice.writing.check")}
@@ -237,18 +287,37 @@ export default function WritingPractice() {
               <p className="mt-2 max-w-[260px] text-[14px] text-body">
                 {t("practice.writing.tilesExpected", { answer: exercise.answer })}
               </p>
-              <button
-                type="button"
-                onClick={next}
-                className="mt-6 inline-flex items-center gap-2 rounded-pill bg-tangerine-dark px-5 py-2.5 text-[14px] font-semibold text-white shadow-cta"
-              >
-                {t("practice.continue")}
-                <ArrowIcon size={15} />
-              </button>
+              {failed ? (
+                <p role="alert" className="mt-3 text-[13px] text-body">
+                  {t("practice.saveFailed")}
+                </p>
+              ) : null}
+              <div className="mt-6 flex flex-wrap justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTileResult(null);
+                    setPicked([]);
+                    setFailed(false);
+                  }}
+                  className="inline-flex items-center gap-2 rounded-pill bg-tangerine-soft px-5 py-2.5 text-[14px] font-semibold text-tangerine-darker"
+                >
+                  <RotateIcon size={15} />
+                  {t("practice.retry")}
+                </button>
+                <button
+                  type="button"
+                  onClick={next}
+                  className="inline-flex items-center gap-2 rounded-pill bg-tangerine-dark px-5 py-2.5 text-[14px] font-semibold text-white shadow-cta"
+                >
+                  {t("practice.continue")}
+                  <ArrowIcon size={15} />
+                </button>
+              </div>
             </div>
           ) : correction ? (
             <div>
-              <div className="mb-5 flex items-center justify-between">
+              <div aria-live="polite" className="mb-5 flex items-center justify-between">
                 <p className="eyebrow">{t("practice.writing.correctionTitle")}</p>
                 <span className="text-[28px] font-bold leading-none text-tangerine-darker">
                   {correction.score}%
@@ -257,6 +326,11 @@ export default function WritingPractice() {
               <p className="text-[15px] leading-relaxed text-body">
                 {correction.summary || correction.feedback || t("practice.writing.summaryFallback")}
               </p>
+              {failed ? (
+                <p role="alert" className="mt-3 text-[13px] text-body">
+                  {t("practice.saveFailed")}
+                </p>
+              ) : null}
 
               {items.length > 0 ? (
                 <ul className="mt-4 space-y-3">

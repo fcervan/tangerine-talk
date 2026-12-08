@@ -183,5 +183,9 @@ class SessionOut(BaseModel):
     # Exercício atual (1-based) dentro dos exercícios daquela habilidade.
     position: int
     total: int
+    # `True` quando não há mais exercícios novos: todas as lições liberadas
+    # com essa habilidade já foram tentadas. A tela mostra a trilha concluída
+    # em vez de repetir o último exercício.
+    completed: bool = False
     items: list[ItemOut]
     exercises: list[ExerciseOut]

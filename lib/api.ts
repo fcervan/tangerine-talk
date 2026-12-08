@@ -423,6 +423,7 @@ export interface SkillSession {
   skill: string;
   position: number;
   total: number;
+  completed?: boolean;
   items: CurriculumItem[];
   exercises: CurriculumExercise[];
 }
@@ -493,6 +494,26 @@ export interface Dashboard {
     entries: DashboardLeagueEntry[];
   };
 }
+// O refresh token é rotacionado: duas respostas 401 simultâneas precisam
+// compartilhar a mesma renovação, senão a segunda tenta usar um token já
+// revogado pela primeira e derruba uma das telas sem necessidade.
+let refreshPromise: Promise<boolean> | null = null;
+
+function refreshSession(): Promise<boolean> {
+  if (!refreshPromise) {
+    refreshPromise = fetch("/api/auth/refresh", {
+      method: "POST",
+      credentials: "same-origin",
+    })
+      .then((response) => response.ok)
+      .catch(() => false)
+      .finally(() => {
+        refreshPromise = null;
+      });
+  }
+  return refreshPromise;
+}
+
 export async function apiFetch<T>(
   path: string,
   init: RequestInit = {},
@@ -514,11 +535,7 @@ export async function apiFetch<T>(
   });
 
   if (response.status === 401 && allowRefresh && !path.startsWith("/auth/")) {
-    const refreshed = await fetch("/api/auth/refresh", {
-      method: "POST",
-      credentials: "same-origin",
-    });
-    if (refreshed.ok) return apiFetch<T>(path, init, false);
+    if (await refreshSession()) return apiFetch<T>(path, init, false);
   }
 
   if (!response.ok) {

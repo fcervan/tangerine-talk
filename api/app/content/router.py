@@ -617,6 +617,8 @@ async def record_exercise_attempt(
         )
         missions_updated = 1 if updated else 0
 
+    missions_updated += await gamification_service.sync_counter_missions(session, user.id)
+
     # Conclusão automática: todas as habilidades da lição foram tentadas.
     lesson_completed = False
     lesson_xp = 0
@@ -790,28 +792,77 @@ async def skill_session(
             if effective_skill(exercise) == skill
         ]
 
+    attempted = set(
+        await session.scalars(
+            select(UserExerciseAttempt.exercise_id).where(
+                UserExerciseAttempt.user_id == user.id,
+                UserExerciseAttempt.lesson_id.in_(lesson_ids),
+            )
+        )
+    )
+
+    def has_remaining(lesson: Lesson) -> bool:
+        return any(exercise.id not in attempted for exercise in matching(lesson))
+
     candidates = [lesson for lesson in ordered_lessons if statuses.get(lesson.unit_id) != "locked"]
+    # Uma habilidade pode terminar antes da lição inteira. Nesse caso a fila
+    # segue para a próxima lição com exercício novo, em vez de devolver sempre
+    # o último exercício já tentado da lição ainda incompleta.
     chosen = next(
-        (lesson for lesson in candidates if lesson.id not in completed and matching(lesson)),
+        (
+            lesson
+            for lesson in candidates
+            if lesson.id not in completed and has_remaining(lesson)
+        ),
         None,
     )
     if chosen is None:
-        chosen = next(
-            (lesson for lesson in reversed(candidates) if matching(lesson)),
-            None,
+        # Sem exercício novo em nenhuma lição liberada: a trilha dessa
+        # habilidade acabou. Devolvemos a última lição só como contexto para
+        # a tela de conclusão (nada é repetido nem recontado).
+        last = next((lesson for lesson in reversed(candidates) if matching(lesson)), None)
+        if last is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Ainda não há exercícios desta habilidade para o seu idioma.",
+            )
+        filtered = matching(last)
+        position = len(filtered)
+        item_list = list(
+            await session.scalars(
+                select(Item).where(Item.lesson_id == last.id).order_by(Item.order_index)
+            )
         )
-    if chosen is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Ainda não há exercícios desta habilidade para o seu idioma.",
+        item_ids = [item.id for item in item_list] + [
+            exercise.item_id for exercise in filtered if exercise.item_id is not None
+        ]
+        locale = _locale(user)
+        translations = await _translations(session, item_ids)
+        image_route = bool(await resolve_chain(session, user.id, "image"))
+        unit = next(unit for unit in units if unit.id == last.unit_id)
+        return SessionOut(
+            lesson=_lesson_out(last, statuses[last.unit_id], completed, counts.get(last.id, 0)),
+            unit=SessionUnitOut(
+                id=unit.id,
+                title=unit.title,
+                level=unit.level,
+                number=next(
+                    index + 1 for index, candidate in enumerate(units) if candidate.id == unit.id
+                ),
+            ),
+            target_language=target,
+            skill=skill,
+            position=position,
+            total=len(filtered),
+            completed=True,
+            items=[_item_out(item, translations, locale) for item in item_list],
+            exercises=[
+                _exercise_out(exercise, translations, locale, image_available=image_route)
+                for exercise in filtered
+            ],
         )
 
     filtered = matching(chosen)
-    attempted = set(
-        await session.scalars(
-            select(UserExerciseAttempt.exercise_id).where(UserExerciseAttempt.user_id == user.id)
-        )
-    )
     position = next(
         (index + 1 for index, exercise in enumerate(filtered) if exercise.id not in attempted),
         len(filtered),
@@ -885,6 +936,7 @@ async def review_deck_card(
     )
     gam = await gamification_service.get_or_create_gamification(session, user.id)
     await gamification_service.add_league_xp(session, gam, xp)
+    await gamification_service.sync_counter_missions(session, user.id)
     await session.commit()
     return DeckReviewOut(
         ok=True,

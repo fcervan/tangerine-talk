@@ -31,7 +31,7 @@ habilidade** (fala, escuta, escrita, testes) com pontuação determinística
 (sem LLM), progresso por tentativa e missões por habilidade; **enunciado do
 player bilíngue** (instrução montada no front a partir da glosa, `translation`
 como Escrita e "mostrar a resposta" só no flashcard).
-214 testes passam (incluindo isolamento entre usuários).
+219 testes passam (incluindo isolamento entre usuários).
 **Próximas fases:** conteúdo expandido (mais idiomas/níveis — falta seed de
 pt-BR e it-IT —, decks próprios), performance e qualidade. Ver seção 10.
 
@@ -70,7 +70,7 @@ npx tsc --noEmit                              # front
 
 cd api
 uv sync                                        # instala o backend
-uv run pytest -q                               # 214 testes
+uv run pytest -q                               # 219 testes
 uv run ruff check . && uv run mypy app
 uv run alembic upgrade head                    # aplica migrações no MySQL
 uv run python -m app.cli create-owner --help   # bootstrap do owner
@@ -126,7 +126,8 @@ middleware.ts           # portão de UX: /app, /fala, /escuta, /escrita, /cartas
 components/
   app/                  # AppShell (sidebar/header/bottom nav) e DashboardProvider
   home/                 # HomeDashboard (/app)
-  practice/             # telas /fala, /escuta, /escrita e /cartas
+  practice/             # telas /fala, /escuta, /escrita e /cartas (abas de
+                        # exercícios de teste e revisão de cartas)
   ui/                   # RichText (<hl>) e ProgressBar
   Navbar.tsx            # header sticky, menu mobile animado
   Hero.tsx              # headline com máscara, tilt 3D, seletor de idiomas
@@ -471,3 +472,13 @@ Roadmap **sugerido** — o que ainda não está fechado:
   GitHub, recriá-lo vazio e subir o histórico limpo — os SHAs antigos
   (`6be6a19`, `a93360a`) ainda são servidos por URL direta mesmo após o
   force-push. Lembrar ao usuário na hora e pedir confirmação antes de apagar.
+
+
+21. **Conclusão de trilha por habilidade:** quando não há mais exercícios
+    novos de uma habilidade nas lições liberadas, `GET /me/session` devolve
+    `completed: true` e o front mostra a tela de conclusão em vez de repetir o
+    último exercício. Não volte a devolver a última lição tentada como se fosse
+    conteúdo pendente: isso fazia a tela parecer travada.
+22. **Missões por contador:** `speaking_ok`, `cards_streak` e `write_words` são
+    reconciliadas por `sync_counter_missions` depois de cada tentativa/carta e
+    pagam o XP uma única vez. O bônus de conclusão de lição também entra na liga.

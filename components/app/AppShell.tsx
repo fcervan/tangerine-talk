@@ -179,9 +179,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
       </header>
 
       {/* ── Conteúdo ──────────────────────────────────────────────────── */}
-      <div className="px-5 pb-28 pt-6 lg:ml-[248px] lg:px-10 lg:pb-12 lg:pt-10">
+      <main className="px-5 pb-28 pt-6 lg:ml-[248px] lg:px-10 lg:pb-12 lg:pt-10">
         <div className="mx-auto max-w-[1100px]">{children}</div>
-      </div>
+      </main>
 
       {/* ── Bottom nav (mobile) ───────────────────────────────────────── */}
       <nav

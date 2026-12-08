@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useI18n } from "@/components/LocaleProvider";
 import {
@@ -37,12 +37,20 @@ export default function ListeningPractice() {
   const [slow, setSlow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [typed, setTyped] = useState("");
+  const [saveFailed, setSaveFailed] = useState(false);
+  const taskRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    taskRef.current?.focus();
+  }, [exercise?.id]);
 
   useEffect(() => {
     setChecked(null);
     setAnswer("");
     setTyped("");
-  }, [exercise?.id]);
+    setSaveFailed(false);
+    tts.stop();
+  }, [exercise?.id, tts.stop]);
 
   if (status !== "ready" || !exercise || !session) {
     return <PracticeState status={status === "ready" ? "loading" : status} onRetry={retry} />;
@@ -54,6 +62,7 @@ export default function ListeningPractice() {
   async function verify(value: string) {
     if (!exercise || !value.trim() || busy) return;
     setBusy(true);
+    setSaveFailed(false);
     let correct = false;
     try {
       const result = await apiFetch<TextScore>("/tutor/score/text", {
@@ -64,10 +73,15 @@ export default function ListeningPractice() {
     } catch {
       correct = value.trim().toLowerCase() === exercise.answer.trim().toLowerCase();
     }
-    setChecked(correct);
-    await submit({ answer: value, correct, score: correct ? 100 : 0, durationMs: 0 });
-    reload();
-    setBusy(false);
+    try {
+      await submit({ answer: value, correct, score: correct ? 100 : 0, durationMs: 0 });
+      setChecked(correct);
+      reload();
+    } catch {
+      setSaveFailed(true);
+    } finally {
+      setBusy(false);
+    }
   }
 
   const seconds = tts.duration;
@@ -126,15 +140,23 @@ export default function ListeningPractice() {
             {t("practice.listening.slower")}
           </button>
           <p className="mt-4 text-[13px] text-body-light">
-            {t("practice.listening.meta", {
-              duration: `0:${String(seconds || 12).padStart(2, "0")}`,
-              label: t("practice.listening.defaultLabel"),
-            })}
+            {seconds > 0
+              ? t("practice.listening.meta", {
+                  duration: `0:${String(seconds).padStart(2, "0")}`,
+                  label: t("practice.listening.defaultLabel"),
+                })
+              : t("practice.listening.ready")}
           </p>
         </div>
 
         <div className="card p-6">
-          <h2 className="mb-5 text-[20px] font-semibold">{exercise.prompt}</h2>
+          <h2
+            ref={taskRef}
+            tabIndex={-1}
+            className="mb-5 text-[20px] font-semibold outline-none"
+          >
+            {exercise.prompt}
+          </h2>
 
           {hasOptions ? (
             <div className="space-y-3">
@@ -145,7 +167,7 @@ export default function ListeningPractice() {
                   <button
                     key={option}
                     type="button"
-                    disabled={checked !== null}
+                    disabled={checked !== null || busy}
                     onClick={() => {
                       setAnswer(option);
                       void verify(option);
@@ -173,6 +195,7 @@ export default function ListeningPractice() {
               <input
                 id="listening-answer"
                 value={typed}
+                maxLength={1000}
                 onChange={(event) => setTyped(event.target.value)}
                 disabled={checked !== null}
                 className="w-full rounded-2xl border border-line bg-white px-4 py-3 text-[15px] text-ink focus:border-tangerine focus:outline-none focus:ring-[3px] focus:ring-tangerine-tint"
@@ -192,7 +215,7 @@ export default function ListeningPractice() {
           )}
 
           {checked !== null ? (
-            <div className="mt-5 rounded-2xl bg-tangerine-tint p-4">
+            <div aria-live="polite" className="mt-5 rounded-2xl bg-tangerine-tint p-4">
               <p className="text-[15px] font-semibold text-tangerine-darker">
                 {checked
                   ? t("practice.listening.feedbackRight", { xp: 10 })
@@ -221,6 +244,11 @@ export default function ListeningPractice() {
                 </button>
               </div>
             </div>
+          ) : null}
+          {saveFailed ? (
+            <p role="alert" className="mt-4 text-[13px] text-body">
+              {t("practice.saveFailed")}
+            </p>
           ) : null}
         </div>
       </div>

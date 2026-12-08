@@ -37,22 +37,31 @@ export default function SpeakingPractice() {
   const [score, setScore] = useState<PronunciationScore | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [typedOpen, setTypedOpen] = useState(false);
+  const [typedText, setTypedText] = useState("");
   const startedAt = useRef(0);
+  const taskRef = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    taskRef.current?.focus();
+  }, [exercise?.id]);
 
   const sentence = exercise ? expectedText(exercise) : "";
   const gloss = exercise ? glossFor(exercise, session?.items ?? []) : null;
 
+  const resetRecorder = recorder.reset;
   const reset = useCallback(() => {
     setScore(null);
     setFailed(false);
-    recorder.reset();
-  }, [recorder]);
+    setTypedOpen(false);
+    setTypedText("");
+    resetRecorder();
+  }, [resetRecorder]);
 
   useEffect(() => {
     reset();
-    // Cada exercício novo começa limpo.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [exercise?.id]);
+    tts.stop();
+  }, [exercise?.id, reset, tts.stop]);
 
   const grade = useCallback(
     async (transcript: string) => {
@@ -71,13 +80,13 @@ export default function SpeakingPractice() {
             }),
           },
         );
-        setScore(result);
         await submit({
           answer: transcript,
           correct: result.passed,
           score: result.score,
           durationMs: startedAt.current ? Date.now() - startedAt.current : 0,
         });
+        setScore(result);
         reload();
       } catch {
         setFailed(true);
@@ -125,8 +134,13 @@ export default function SpeakingPractice() {
       <div className="card mx-auto max-w-2xl p-6 text-center sm:p-10">
         <button
           type="button"
-          aria-label={t("practice.speaking.listenAria")}
-          onClick={() => void tts.play(sentence, session.target_language)}
+          aria-label={t(
+            tts.playing ? "practice.speaking.stopListenAria" : "practice.speaking.listenAria",
+          )}
+          onClick={() => {
+            if (tts.playing) tts.stop();
+            else void tts.play(sentence, session.target_language);
+          }}
           className="mx-auto mb-5 flex h-11 w-11 items-center justify-center rounded-full bg-tangerine-soft text-tangerine transition hover:bg-tangerine-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
         >
           {tts.playing ? (
@@ -136,7 +150,11 @@ export default function SpeakingPractice() {
           )}
         </button>
 
-        <p className="text-[24px] font-semibold leading-snug sm:text-[28px]">
+        <p
+          ref={taskRef}
+          tabIndex={-1}
+          className="text-[24px] font-semibold leading-snug outline-none sm:text-[28px]"
+        >
           {score
             ? score.words.map((word, index) => (
                 <span key={`${word.expected ?? word.heard}-${index}`} className={WORD_CLASS[word.status]}>
@@ -231,9 +249,48 @@ export default function SpeakingPractice() {
                     ? t("practice.loading")
                     : t("practice.speaking.record")}
               </p>
+              <button
+                type="button"
+                onClick={() => setTypedOpen((value) => !value)}
+                className="mt-4 text-[13px] font-semibold text-body underline decoration-line underline-offset-4 hover:text-tangerine-darker focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+              >
+                {t("practice.speaking.typeInstead")}
+              </button>
+              {typedOpen ? (
+                <form
+                  className="mt-3 w-full"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (typedText.trim() && !processing) void grade(typedText.trim());
+                  }}
+                >
+                  <label htmlFor="speaking-transcript" className="sr-only">
+                    {t("practice.speaking.typeInstead")}
+                  </label>
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <input
+                      id="speaking-transcript"
+                      value={typedText}
+                      maxLength={1000}
+                      onChange={(event) => setTypedText(event.target.value)}
+                      placeholder={t("practice.speaking.typedPlaceholder")}
+                      className="min-w-0 flex-1 rounded-pill border border-line bg-white px-4 py-2.5 text-[14px] text-ink outline-none focus:border-tangerine focus:ring-2 focus:ring-tangerine-tint"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!typedText.trim() || processing}
+                      className="rounded-pill bg-tangerine-dark px-5 py-2.5 text-[14px] font-semibold text-white disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+                    >
+                      {t("practice.writing.check")}
+                    </button>
+                  </div>
+                </form>
+              ) : null}
               {failed || recorder.error ? (
                 <p role="status" className="mt-3 text-[13px] text-body">
-                  {recorder.error ?? t("practice.speaking.noSpeech")}
+                  {failed
+                    ? t("practice.saveFailed")
+                    : (recorder.error ?? t("practice.speaking.noSpeech"))}
                 </p>
               ) : null}
             </>

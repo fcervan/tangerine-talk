@@ -38,6 +38,7 @@ interface BrowserRecognition {
   continuous: boolean;
   onresult: ((event: BrowserRecognitionEvent) => void) | null;
   onerror: (() => void) | null;
+  onend: (() => void) | null;
   start: () => void;
   stop: () => void;
 }
@@ -95,6 +96,30 @@ export function useRecorder(language: string): Recorder {
     } catch {
       // já parado
     }
+  }, []);
+
+  const finishBrowserRecognition = useCallback(async () => {
+    const recognition = recognitionRef.current;
+    if (!recognition) return;
+    // No fallback sem MediaRecorder, o resultado final costuma chegar no
+    // evento disparado por stop(). Esperar o `onend` evita descartar uma fala
+    // válida só porque o texto ainda não existia no início desta função.
+    await new Promise<void>((resolve) => {
+      let finished = false;
+      const done = () => {
+        if (finished) return;
+        finished = true;
+        resolve();
+      };
+      recognition.onend = done;
+      try {
+        recognition.stop();
+      } catch {
+        done();
+      }
+      window.setTimeout(done, 1500);
+    });
+    if (recognitionRef.current === recognition) recognitionRef.current = null;
   }, []);
 
   const reset = useCallback(() => {
@@ -159,9 +184,11 @@ export function useRecorder(language: string): Recorder {
     });
     chunksRef.current = [];
 
+    if (blob.size === 0) await finishBrowserRecognition();
+    else stopBrowserRecognition();
+
     // O navegador pode ter ouvido algo durante a gravação.
     const browserText = browserTextRef.current.trim();
-    stopBrowserRecognition();
 
     if (blob.size > 0) {
       try {
@@ -195,7 +222,7 @@ export function useRecorder(language: string): Recorder {
       "Não foi possível transcrever o áudio. Verifique o microfone ou use o botão de digitar.",
     );
     setState("idle");
-  }, [language, stopBrowserRecognition]);
+  }, [language, stopBrowserRecognition, finishBrowserRecognition]);
 
   const start = useCallback(async () => {
     setError(null);

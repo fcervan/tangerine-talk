@@ -18,7 +18,9 @@ próprio progresso e sua própria chave.
 > autenticada foi redesenhada no padrão do protótipo: home em `/app` (meta de XP,
 > sequência, trilha, missões, liga e selos) e uma tela por habilidade —
 > `/fala`, `/escuta`, `/escrita` e `/cartas` — com pontuação determinística,
-> correção estruturada e progresso por usuário. O player linear
+> correção estruturada e progresso por usuário. `/cartas` tem duas abas:
+> exercícios de teste da lição e revisão de cartas (SRS). Quando não há mais
+> exercício novo de uma habilidade, a tela mostra a trilha concluída. O player linear
 > `/lesson/{id}` continua disponível como prévia da trilha.
 >
 > **Configuração de modelos:** credencial (chave por provedor) é diferente de rota
@@ -187,7 +189,7 @@ sem duplicar exercícios.
 | `GET /decks?target_language=es` | baralhos oficiais do idioma (cai para o código-base, ex.: `es-ES` → `es`) |
 | `GET /decks/{id}` | cartões com glosas no idioma da interface |
 | `POST /decks/{deck_id}/review` | "Errei/Acertei" de uma carta: 5 XP, contadores do dia e SRS (SM-2) automático |
-| `GET /me/session?skill=speaking` | fila de exercícios de uma habilidade na lição corrente |
+| `GET /me/session?skill=speaking` | fila de exercícios de uma habilidade; avança de lição e devolve `completed: true` quando não há exercício novo |
 | `GET /me/dashboard` | tudo o que a home mostra: streak, XP do dia/semana, trilha, missões, selos e liga |
 
 O progresso de lição e as tentativas por habilidade entram em `GET /me/export` e
@@ -208,7 +210,7 @@ liga), então o cliente só formata.
 | `/fala` | `components/practice/SpeakingPractice.tsx` | ouve o modelo, grava, recebe nota por palavra e revisa os erros |
 | `/escuta` | `components/practice/ListeningPractice.tsx` | toca o áudio (com "mais devagar"), escolhe ou digita |
 | `/escrita` | `components/practice/WritingPractice.tsx` | peças para montar a frase (`sentence_tiles`/`order_words`) ou texto aberto com correção estruturada (score, ajustes e texto corrigido) |
-| `/cartas` | `components/practice/CardsPractice.tsx` | baralho oficial com virar carta e Errei/Acertei |
+| `/cartas` | `components/practice/CardsPractice.tsx` | abas **Exercícios** (`TestingPractice`) e **Revisão de cartas** (baralho oficial, virar carta e Errei/Acertei) |
 
 Decisões que valem para as quatro telas:
 
@@ -218,6 +220,11 @@ Decisões que valem para as quatro telas:
   (XP, cartas, acertos de fala e palavras escritas);
 - a lição fecha automaticamente quando **todos** os exercícios dela foram
   tentados, já que agora as habilidades estão em telas separadas;
+- ao acabar os exercícios de uma habilidade nas lições liberadas, `GET /me/session`
+  devolve `completed: true` e a tela mostra a conclusão em vez de repetir o
+  último exercício;
+- missões por contador (`speaking_ok`, `cards_streak`, `write_words`) são
+  reconciliadas no backend a cada tentativa/carta e pagam o XP uma única vez;
 - a correção de escrita chama `/tutor/correct` com `task`/`min_words`; sem
   provedor, o endpoint devolve score e ajustes determinísticos em vez de falhar;
 - o seed oficial ganhou exercícios **derivados** das 4 habilidades (falar, ouvir
@@ -530,7 +537,7 @@ docker compose --profile web up -d --build   # http://localhost:3110
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (214 testes)
+cd api && uv run pytest -q            # backend (219 testes)
 cd api && uv run ruff check . && uv run mypy app
 ```
 
@@ -601,8 +608,9 @@ api/
                   0008 escolha de provedor de inferência · 0009 rotas por papel ·
                   0010 imagens nos exercícios · 0011 programa personalizado
                   (nível unitário, currículo, jobs e tentativas) ·
-                  0012 último provedor/modelo usado na geração
-  tests/          214 testes, incluindo isolamento entre usuários
+                  0012 último provedor/modelo usado na geração ·
+                  0013 contadores diários + meta de XP
+  tests/          219 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote e pacote estático de imagens dos exercícios

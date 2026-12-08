@@ -337,8 +337,9 @@ async def record_lesson_completion(
     # Contadores
     gam.total_lessons_completed += 1
 
-    # XP
+    # XP (o bônus também conta na liga, como os XP dos exercícios)
     _, _, _ = await add_xp(session, gam, xp_earned)
+    await add_league_xp(session, gam, xp_earned)
 
     # Streak badges
     streak_badges = await check_streak_badges(session, gam)
@@ -514,6 +515,42 @@ async def generate_daily_missions(
         missions.append(m)
     await session.flush()
     return missions
+
+
+async def sync_counter_missions(
+    session: AsyncSession, user_id: uuid.UUID
+) -> int:
+    """Fecha as missões baseadas nos contadores de `user_daily_stats`.
+
+    A home mostra o progresso dessas missões a partir dos contadores. Esta
+    reconciliação grava o mesmo valor em `user_missions` e paga a recompensa
+    uma única vez — antes o usuário via a missão concluída sem receber o XP.
+    Retorna quantas missões foram concluídas nesta chamada.
+    """
+    stat = await get_or_create_daily_stat(session, user_id)
+    progress_by_type = {
+        MissionType.CARDS_STREAK.value: stat.cards_streak_max,
+        MissionType.SPEAKING_OK.value: stat.speaking_ok,
+        MissionType.WRITE_WORDS.value: stat.words_written,
+    }
+    missions = await generate_daily_missions(session, user_id)
+    completed_now = 0
+    gam: UserGamification | None = None
+    for mission in missions:
+        progress = progress_by_type.get(mission.type)
+        if progress is None or mission.completed:
+            continue
+        mission.progress = min(mission.target, max(mission.progress, progress))
+        if mission.progress < mission.target:
+            continue
+        mission.completed = True
+        completed_now += 1
+        if gam is None:
+            gam = await get_or_create_gamification(session, user_id)
+        await add_xp(session, gam, mission.xp_reward)
+        await add_league_xp(session, gam, mission.xp_reward)
+    await session.flush()
+    return completed_now
 
 
 async def update_mission_progress(

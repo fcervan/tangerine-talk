@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "@/components/LocaleProvider";
 import { ArrowIcon, CheckIcon, CloseIcon, RotateIcon, SparkleIcon } from "@/components/icons";
 import Mascot from "@/components/Mascot";
+import TestingPractice from "@/components/practice/TestingPractice";
 import ProgressBar from "@/components/ui/ProgressBar";
 import RichText from "@/components/ui/RichText";
 import {
@@ -19,7 +20,7 @@ import { useDashboard } from "../app/DashboardProvider";
 
 const CONFETTI = [0, 1, 2, 3, 4, 5];
 
-export default function CardsPractice() {
+function DeckCardsPractice() {
   const { t } = useI18n();
   const { dashboard, reload } = useDashboard();
   const [decks, setDecks] = useState<Deck[]>([]);
@@ -32,10 +33,12 @@ export default function CardsPractice() {
   const [streak, setStreak] = useState(0);
   const [xp, setXp] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   const loadDeck = useCallback(
     async (deckId: string) => {
       setStatus("loading");
+      setFailed(false);
       try {
         const detail = await apiFetch<Deck>(`/decks/${deckId}`);
         setDeck(detail);
@@ -80,23 +83,26 @@ export default function CardsPractice() {
   async function answer(correct: boolean) {
     if (!deck || !card || busy) return;
     setBusy(true);
+    setFailed(false);
     const nextStreak = correct ? streak + 1 : 0;
-    setStreak(nextStreak);
-    if (correct) setRight((value) => value + 1);
-    else setWrong((value) => value + 1);
     try {
       const result = await apiFetch<DeckReviewResult>(`/decks/${deck.id}/review`, {
         method: "POST",
         body: jsonBody({ item_id: card.id, correct, streak: nextStreak }),
       });
+      setStreak(nextStreak);
+      if (correct) setRight((value) => value + 1);
+      else setWrong((value) => value + 1);
       setXp((value) => value + result.xp_earned);
-    } catch {
-      // A sessão segue; o XP aparece quando a API responder.
-    } finally {
-      setBusy(false);
       setFlipped(false);
       setIndex((value) => value + 1);
       reload();
+    } catch {
+      // Sem resposta da API a carta continua virada para tentar de novo:
+      // avançar aqui perderia silenciosamente a revisão e o agendamento SRS.
+      setFailed(true);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -113,14 +119,19 @@ export default function CardsPractice() {
     }
     return (
       <div className="card p-8 text-center">
-        <p className="text-sm text-body">{t("practice.cards.empty")}</p>
+        <p className="text-sm text-body">
+          {t(status === "error" ? "practice.error" : "practice.cards.empty")}
+        </p>
         <button
           type="button"
           onClick={() => {
-            void apiFetch<DeckList>("/decks").then((data) => {
-              setDecks(data.decks);
-              if (data.decks[0]) void loadDeck(data.decks[0].id);
-            });
+            void apiFetch<DeckList>("/decks")
+              .then((data) => {
+                setDecks(data.decks);
+                if (data.decks[0]) void loadDeck(data.decks[0].id);
+                else setStatus("empty");
+              })
+              .catch(() => setStatus("error"));
           }}
           className="mt-5 rounded-pill bg-tangerine-soft px-5 py-2.5 text-sm font-semibold text-tangerine-darker"
         >
@@ -231,14 +242,20 @@ export default function CardsPractice() {
                 flipped ? "[transform:rotateY(180deg)]" : ""
               }`}
             >
-              <div className="backface-hidden absolute inset-0 flex flex-col items-center justify-center rounded-[28px] border border-line bg-white p-8 text-center shadow-card">
+              <div
+                aria-hidden={flipped}
+                className="backface-hidden absolute inset-0 flex flex-col items-center justify-center rounded-[28px] border border-line bg-white p-8 text-center shadow-card"
+              >
                 <span className="mb-6 rounded-pill bg-tangerine-soft px-4 py-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-tangerine-darker">
                   {t("practice.cards.frontBadge")}
                 </span>
                 <p className="text-[30px] font-bold leading-tight">{card.gloss}</p>
                 <p className="mt-8 text-[13px] text-body-light">{t("practice.cards.tapToFlip")}</p>
               </div>
-              <div className="backface-hidden absolute inset-0 flex flex-col items-center justify-center rounded-[28px] bg-gradient-to-br from-tangerine-light via-tangerine to-tangerine-dark p-8 text-center text-white shadow-cta [transform:rotateY(180deg)]">
+              <div
+                aria-hidden={!flipped}
+                className="backface-hidden absolute inset-0 flex flex-col items-center justify-center rounded-[28px] bg-gradient-to-br from-tangerine-light via-tangerine to-tangerine-dark p-8 text-center text-white shadow-cta [transform:rotateY(180deg)]"
+              >
                 <span className="mb-6 text-[12px] font-semibold uppercase tracking-[0.12em] opacity-80">
                   {t("practice.cards.answerLabel")}
                 </span>
@@ -279,6 +296,11 @@ export default function CardsPractice() {
               })}
             </p>
           )}
+          {failed ? (
+            <p role="alert" className="mt-4 text-center text-[13px] text-body">
+              {t("practice.saveFailed")}
+            </p>
+          ) : null}
         </div>
       )}
 
@@ -289,6 +311,38 @@ export default function CardsPractice() {
           })}
         </p>
       ) : null}
+    </div>
+  );
+}
+
+/** Testes da lição e revisão de vocabulário dividem a mesma tela /cartas. */
+export default function CardsPractice() {
+  const { t } = useI18n();
+  const [mode, setMode] = useState<"exercises" | "review">("exercises");
+
+  return (
+    <div>
+      <div
+        className="mb-6 inline-flex rounded-pill bg-white p-1 shadow-card"
+        aria-label={t("practice.cards.modeAria")}
+      >
+        {(["exercises", "review"] as const).map((option) => (
+          <button
+            key={option}
+            type="button"
+            aria-pressed={mode === option}
+            onClick={() => setMode(option)}
+            className={`rounded-pill px-4 py-2 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine ${
+              mode === option
+                ? "bg-tangerine text-white"
+                : "text-body hover:bg-tangerine-soft hover:text-tangerine-darker"
+            }`}
+          >
+            {t(option === "exercises" ? "practice.cards.exercisesTab" : "practice.cards.reviewTab")}
+          </button>
+        ))}
+      </div>
+      {mode === "exercises" ? <TestingPractice /> : <DeckCardsPractice />}
     </div>
   );
 }
