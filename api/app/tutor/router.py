@@ -22,6 +22,7 @@ from ..providers.client import (
     stt_with_fallback,
     tts_with_fallback,
 )
+from .grounding import grounding_context
 from .schemas import (
     ChatIn,
     ChatOut,
@@ -53,6 +54,18 @@ def _locale(user: User) -> str:
 @router.post("/tutor/chat", response_model=ChatOut)
 async def tutor_chat(payload: ChatIn, user: CurrentUser, session: SessionDep) -> ChatOut:
     messages = [m.model_dump() for m in payload.messages]
+    # Grounding opcional: sem Qdrant, `grounding_context` devolve None.
+    last_user = next(
+        (
+            str(message.get("content") or "")
+            for message in reversed(messages)
+            if message.get("role") == "user"
+        ),
+        "",
+    )
+    context = await grounding_context(user, last_user)
+    if context:
+        messages.insert(0, {"role": "system", "content": context})
     result, tried = await chat_with_fallback(
         session,
         user.id,
@@ -184,6 +197,9 @@ async def tutor_correct(
             f"Resposta esperada: {payload.expected}\nResposta do aluno: {payload.answer}\n"
             + (f"Contexto: {payload.context}\n" if payload.context else "")
         )
+    context = await grounding_context(user, f"{payload.answer} {payload.expected}")
+    if context:
+        system = f"{system}\n\n{context}"
     messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": user_msg},

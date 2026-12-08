@@ -30,6 +30,8 @@ from .generation.router import router as generation_router
 from .generation.worker import start_worker, stop_worker
 from .media.router import router as media_router
 from .providers.router import router as providers_router
+from .qdrant.router import router as search_router
+from .qdrant.sync import start_outbox_worker, stop_outbox_worker
 from .tutor.router import router as tutor_router
 from .users.router import router as users_router
 
@@ -40,9 +42,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # O worker roda junto com a API; sem ele os programas ficam na fila.
     worker = start_worker()
     app.state.generation_worker = worker
+    # O índice vetorial é derivado: o worker drena o outbox sem bloquear.
+    outbox = start_outbox_worker()
+    app.state.qdrant_worker = outbox
     try:
         yield
     finally:
+        await stop_outbox_worker(outbox)
         await stop_worker(worker)
         await dispose_engine()
 
@@ -98,3 +104,4 @@ app.include_router(dashboard_router)
 app.include_router(tutor_router)
 app.include_router(analytics_router)
 app.include_router(admin_router)
+app.include_router(search_router)

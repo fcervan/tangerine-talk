@@ -91,7 +91,13 @@ class Settings(BaseSettings):
     # No arranque, jobs com heartbeat mais antigo que isto são órfãos.
     generation_startup_grace_seconds: int = 60
 
-    # Qdrant (vetorial)
+    # Qdrant (vetorial). O índice é derivado: sem ele o app funciona, só
+    # perde a busca semântica e o grounding do tutor.
+    # Desligado por padrão: sem o extra `qdrant` (modelo de embedding) o
+    # worker não teria como indexar. Ligue com QDRANT_ENABLED=1.
+    qdrant_enabled: bool = False
+    qdrant_sync_interval_seconds: float = 30.0
+    qdrant_grounding_enabled: bool = True
     qdrant_url: str = "http://127.0.0.1:6333"
     qdrant_api_key: str = ""
     qdrant_timeout: float = 10.0

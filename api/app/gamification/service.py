@@ -12,12 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import (
     UserBadge,
+    UserCardSRS,
     UserDailyStat,
     UserExerciseAttempt,
     UserGamification,
     UserLeagueWeek,
     UserMission,
-    UserCardSRS,
     UserSRSItem,
     UserStreakDay,
 )
