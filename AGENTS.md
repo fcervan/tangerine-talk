@@ -31,7 +31,7 @@ habilidade** (fala, escuta, escrita, testes) com pontuação determinística
 (sem LLM), progresso por tentativa e missões por habilidade; **enunciado do
 player bilíngue** (instrução montada no front a partir da glosa, `translation`
 como Escrita e "mostrar a resposta" só no flashcard).
-219 testes passam (incluindo isolamento entre usuários).
+227 testes passam (incluindo isolamento entre usuários).
 **Próximas fases:** conteúdo expandido (mais idiomas/níveis — falta seed de
 pt-BR e it-IT —, decks próprios), performance e qualidade. Ver seção 10.
 
@@ -70,7 +70,7 @@ npx tsc --noEmit                              # front
 
 cd api
 uv sync                                        # instala o backend
-uv run pytest -q                               # 219 testes
+uv run pytest -q                               # 227 testes
 uv run ruff check . && uv run mypy app
 uv run alembic upgrade head                    # aplica migrações no MySQL
 uv run python -m app.cli create-owner --help   # bootstrap do owner
@@ -155,7 +155,7 @@ lib/
   ease.ts               # curvas compartilhadas
   confetti.ts           # burst via Web Animations API
 public/
-  mascot.png            # mascote (usado no Hero e no Logo)
+  mascot.webp           # mascote (usado no Hero e no Logo; PNG antigo fica como reserva)
   logo-full.jpg         # NÃO usado atualmente
   images/exercises/     # pacote estático de reserva dos exercícios de imagem (SVG)
 api/
@@ -328,7 +328,17 @@ A home **nunca** cita o motor — só os idiomas.
     nem mude a ordem sem rodar o seed de novo. A carta vale 5 XP e o exercício
     correto vale 10 (`XP_PER_CARD`/`XP_PER_EXERCISE`), e a lição fecha quando
     todos os exercícios dela foram tentados.
-20. **Provedor exibido ≠ provedor configurado:** `generation_jobs.last_provider` / `last_model` (migração `0012`) guardam quem **realmente** respondeu a última lição; `ProgramOut.provider_chain` é só a rota `text` configurada. Em cota estourada com fallback, os dois divergem — mostre o `last_*` como "gerando/gerado com" e a cadeia como "fallbacks".
+20. **Imagem do mascote:** o Hero e o Logo usam `mascot.webp` (33 KB) com `width`/`height` e `fetchPriority="high"`. Não volte para o PNG de 279 KB sem medir o LCP.
+21. **Provedor exibido ≠ provedor configurado:** `generation_jobs.last_provider` / `last_model` (migração `0012`) guardam quem **realmente** respondeu a última lição; `ProgramOut.provider_chain` é só a rota `text` configurada. Em cota estourada com fallback, os dois divergem — mostre o `last_*` como "gerando/gerado com" e a cadeia como "fallbacks".
+
+22. **Conclusão de trilha por habilidade:** quando não há mais exercícios
+    novos de uma habilidade nas lições liberadas, `GET /me/session` devolve
+    `completed: true` e o front mostra a tela de conclusão em vez de repetir o
+    último exercício. Não volte a devolver a última lição tentada como se fosse
+    conteúdo pendente: isso fazia a tela parecer travada.
+23. **Missões por contador:** `speaking_ok`, `cards_streak` e `write_words` são
+    reconciliadas por `sync_counter_missions` depois de cada tentativa/carta e
+    pagam o XP uma única vez. O bônus de conclusão de lição também entra na liga.
 
 ---
 
@@ -388,12 +398,13 @@ Roadmap **sugerido** — o que ainda não está fechado:
    - `<main>` landmark, `lang={locale}`, foco visível, labels ARIA
    - Paleta atualizada: tangerine dark/darker/lightBg, body/bodyLight
 
-9. ⬜ **Performance & Core Web Vitals** (Fase 9)
-   - LCP < 2.5s, CLS < 0.1, INP < 200ms; bundle optimization, lazy loading, caching
-   - Analytics opt-in (LGPD-compliant)
-   - Testes E2E (Playwright): login → onboarding → lição → progresso → gamificação
-   - Testes unitários: lógica SRS/XP/streak/gamificação
-   - Migração copy landing → i18n (pt-BR/en-US)
+9. 🟨 **Performance & Core Web Vitals** (Fase 9, parcial)
+   - ⬜ LCP < 2.5s, CLS < 0.1, INP < 200ms; lazy loading e bundle
+   - ✅ mascote em WebP (279 KB → 33 KB), dimensões no Hero e cache dos assets
+   - ⬜ Analytics opt-in (LGPD-compliant)
+   - ⬜ Testes E2E (Playwright): login → onboarding → lição → progresso → gamificação
+   - ✅ Testes unitários de SM-2, nível, streak e liga (`tests/test_gamification.py`)
+   - ⬜ Migração copy landing → i18n (pt-BR/en-US)
 
 10. ⬜ **Conteúdo expandido** (Fase 10)
     - Mais idiomas/níveis no seed (ES, EN, FR, JA, ZH A1-B2 já existem;
@@ -472,13 +483,3 @@ Roadmap **sugerido** — o que ainda não está fechado:
   GitHub, recriá-lo vazio e subir o histórico limpo — os SHAs antigos
   (`6be6a19`, `a93360a`) ainda são servidos por URL direta mesmo após o
   force-push. Lembrar ao usuário na hora e pedir confirmação antes de apagar.
-
-
-21. **Conclusão de trilha por habilidade:** quando não há mais exercícios
-    novos de uma habilidade nas lições liberadas, `GET /me/session` devolve
-    `completed: true` e o front mostra a tela de conclusão em vez de repetir o
-    último exercício. Não volte a devolver a última lição tentada como se fosse
-    conteúdo pendente: isso fazia a tela parecer travada.
-22. **Missões por contador:** `speaking_ok`, `cards_streak` e `write_words` são
-    reconciliadas por `sync_counter_missions` depois de cada tentativa/carta e
-    pagam o XP uma única vez. O bônus de conclusão de lição também entra na liga.

@@ -9,6 +9,20 @@ const nextConfig = {
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${apiUrl}/:path*` }];
   },
+  async headers() {
+    // Assets públicos não têm hash no nome; um cache curto com revalidação
+    // evita baixar o mascote e os SVGs de exercício em toda navegação.
+    const cache = [
+      {
+        key: "Cache-Control",
+        value: "public, max-age=604800, stale-while-revalidate=86400",
+      },
+    ];
+    return [
+      { source: "/mascot.webp", headers: cache },
+      { source: "/images/:path*", headers: cache },
+    ];
+  },
 };
 
 export default nextConfig;

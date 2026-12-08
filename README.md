@@ -537,7 +537,7 @@ docker compose --profile web up -d --build   # http://localhost:3110
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (219 testes)
+cd api && uv run pytest -q            # backend (227 testes)
 cd api && uv run ruff check . && uv run mypy app
 ```
 
@@ -610,7 +610,7 @@ api/
                   (nível unitário, currículo, jobs e tentativas) ·
                   0012 último provedor/modelo usado na geração ·
                   0013 contadores diários + meta de XP
-  tests/          219 testes, incluindo isolamento entre usuários
+  tests/          227 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote e pacote estático de imagens dos exercícios
@@ -795,11 +795,11 @@ verificação de segredos no CI.
 |------|------|--------|------------|
 | 9 | **Performance & Core Web Vitals** | ⬜ TODO | P0 |
 | 9 | LCP < 2.5s, CLS < 0.1, INP < 200ms | ⬜ TODO | P0 |
-| 9 | Bundle optimization, lazy loading, caching | ⬜ TODO | P1 |
+| 9 | Bundle optimization, lazy loading, caching | 🟨 parcial: mascote WebP (279→33 KB), cache de assets | P1 |
 | 9 | **Analytics opt-in** (LGPD-compliant) | ⬜ TODO | P1 |
 | 9 | **Testes E2E** (Playwright/Cypress) fluxos críticos | ⬜ TODO | P0 |
 | 9 | Login → onboarding → lição → progresso → gamificação | ⬜ TODO | P0 |
-| 9 | **Testes unitários** lógica SRS/XP/streak/gamificação | ⬜ TODO | P1 |
+| 9 | **Testes unitários** lógica SRS/XP/streak/gamificação | 🟨 parcial: SM-2, nível, streak e liga | P1 |
 | 9 | **Migração copy landing → i18n** (pt-BR/en-US) | ⬜ TODO | P1 |
 | 10 | **Conteúdo expandido** | ⬜ TODO | P1 |
 | 10 | Mais idiomas/níveis no seed (ES, EN, FR, JA, ZH A1-B2; faltam pt-BR e it-IT) | ⬜ TODO | P1 |

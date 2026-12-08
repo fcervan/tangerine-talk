@@ -137,11 +137,15 @@ export default function Hero() {
             {/* mascot */}
             <motion.div style={{ z: 90, x: "-50%", y: "-50%" }} className="absolute left-1/2 top-[46%] w-[56%]">
               <motion.img
-                src="/mascot.png"
+                src="/mascot.webp"
                 alt="Mascote da Tangerine Talk acenando"
+                width={612}
+                height={616}
+                fetchPriority="high"
+                decoding="async"
                 animate={{ y: [0, -14, 0], rotate: [-2, 2, -2] }}
                 transition={{ duration: 5, repeat: Infinity, ease: "easeInOut" }}
-                className="w-full drop-shadow-[0_24px_30px_rgba(160,40,0,0.35)]"
+                className="h-auto w-full drop-shadow-[0_24px_30px_rgba(160,40,0,0.35)]"
                 draggable={false}
               />
             </motion.div>
