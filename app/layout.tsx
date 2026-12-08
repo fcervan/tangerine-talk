@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 
+import Analytics from "@/components/Analytics";
 import LocaleProvider from "@/components/LocaleProvider";
 import {
   DEFAULT_LOCALE,
@@ -49,6 +50,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <LocaleProvider initialLocale={locale} hasSession={hasSession}>
           <main id="main-content">{children}</main>
+          <Analytics />
         </LocaleProvider>
       </body>
     </html>

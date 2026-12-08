@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 
 import { BoltIcon, CardsIcon, EarIcon, FlameIcon, HomeIcon, MicIcon, PenIcon, UserIcon, ArrowIcon } from "@/components/icons";
 import Mascot from "@/components/Mascot";
+import { clearConsent } from "@/lib/analytics";
 import { apiFetch } from "@/lib/api";
 import { AVAILABLE_LOCALES, type TranslationKey } from "@/lib/i18n";
 
@@ -148,6 +149,13 @@ export default function AppShell({ children }: { children: ReactNode }) {
                   ))}
                 </select>
               </label>
+              <button
+                type="button"
+                onClick={clearConsent}
+                className="mt-2 w-full rounded-xl px-3 py-2 text-left text-[14px] text-body hover:bg-mist hover:text-ink"
+              >
+                {t("nav.privacyPreferences")}
+              </button>
               <button
                 type="button"
                 onClick={() => void logout()}

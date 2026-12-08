@@ -17,6 +17,14 @@ const enUS: Dictionary = {
     genericError: "Something went wrong. Please try again.",
     interfaceLanguage: "App language",
   },
+  analytics: {
+    title: "Can we measure performance?",
+    body: "If you accept, we send anonymous speed metrics (LCP, INP and CLS) so we can fix slowness. No ads, no cross-site tracking and no personal data.",
+    accept: "Accept measurement",
+    reject: "Not now",
+    privacy: "How it works",
+    ariaLabel: "Analytics preference",
+  },
   login: {
     title: "Welcome back",
     subtitle: "Sign in to keep learning.",
@@ -457,6 +465,7 @@ const enUS: Dictionary = {
     providers: "AI providers",
     curriculum: "My path",
     onboarding: "Edit setup",
+    privacyPreferences: "Privacy preferences",
     logout: "Sign out",
     language: "Language",
   },

@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { disableAnalytics } from "./helpers";
+
 /**
  * Onboarding com conta nova, sem depender de provedor de IA.
  *
@@ -25,6 +27,7 @@ test.describe("onboarding", () => {
     const email = `e2e-onboarding-${Date.now()}@example.com`;
 
     try {
+      await disableAnalytics(page);
       await page.goto("/cadastro");
       await page.getByLabel("Nome").fill("E2E Onboarding");
       await page.getByLabel("E-mail").fill(email);

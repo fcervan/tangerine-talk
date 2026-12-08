@@ -12,14 +12,14 @@ export default function Home() {
   return (
     <LenisProvider>
       <Navbar />
-      <main>
+      <div>
         <Hero />
         <Features />
         <Scrolly />
         <Bento />
         <Languages />
         <CtaStats />
-      </main>
+      </div>
       <Footer />
     </LenisProvider>
   );

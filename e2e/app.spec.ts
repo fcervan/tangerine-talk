@@ -1,22 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
-const EMAIL = process.env.E2E_EMAIL ?? "player-teste@example.com";
-const PASSWORD = process.env.E2E_PASSWORD ?? "senha-forte-de-teste";
-
-async function login(page: Page) {
-  await page.goto("/login");
-  await page.getByLabel("E-mail").fill(EMAIL);
-  await page.getByLabel("Senha").fill(PASSWORD);
-  await page.getByRole("button", { name: "Entrar" }).click();
-  await expect(page).toHaveURL(/\/app$/);
-}
-
-async function expectNoOverflow(page: Page, label: string) {
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-  );
-  expect(overflow, `${label} estourou ${overflow}px na horizontal`).toBeLessThanOrEqual(0);
-}
+import { expectNoOverflow, login } from "./helpers";
 
 test.describe("fluxo público", () => {
   test("a landing carrega em 390px sem overflow", async ({ page }) => {

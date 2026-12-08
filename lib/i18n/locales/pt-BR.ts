@@ -15,6 +15,14 @@ const ptBR = {
     genericError: "Algo deu errado. Tente de novo.",
     interfaceLanguage: "Idioma da aplicação",
   },
+  analytics: {
+    title: "Podemos medir a performance?",
+    body: "Com o seu aceite, enviamos métricas anônimas de velocidade (LCP, INP e CLS) para corrigir lentidão. Sem anúncios, sem rastreio entre sites e sem dados pessoais.",
+    accept: "Aceitar medição",
+    reject: "Agora não",
+    privacy: "Como funciona",
+    ariaLabel: "Preferência de analytics",
+  },
   login: {
     title: "Bem-vindo de volta",
     subtitle: "Entre com sua conta para continuar estudando.",
@@ -456,6 +464,7 @@ const ptBR = {
     providers: "Provedores de IA",
     curriculum: "Minha trilha",
     onboarding: "Editar configuração",
+    privacyPreferences: "Preferências de privacidade",
     logout: "Sair",
     language: "Idioma",
   },

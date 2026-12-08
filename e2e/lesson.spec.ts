@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { login } from "./helpers";
+
 /**
  * Fluxo de lição pela tela de Escuta: responder, ganhar XP e concluir a
  * trilha da habilidade. Usa a pontuação determinística (`/tutor/score/text`),
@@ -8,9 +10,6 @@ import { expect, test, type Page } from "@playwright/test";
  * Depende do seed (`e2e/global-setup.ts`): sem ele o usuário abriria na tela
  * de conclusão em vez de um exercício novo.
  */
-
-const EMAIL = process.env.E2E_EMAIL ?? "player-teste@example.com";
-const PASSWORD = process.env.E2E_PASSWORD ?? "senha-forte-de-teste";
 
 interface SessionExercise {
   prompt: string;
@@ -22,14 +21,6 @@ interface SkillSessionBody {
   position: number;
   completed?: boolean;
   exercises: SessionExercise[];
-}
-
-async function login(page: Page) {
-  await page.goto("/login");
-  await page.getByLabel("E-mail").fill(EMAIL);
-  await page.getByLabel("Senha").fill(PASSWORD);
-  await page.getByRole("button", { name: "Entrar" }).click();
-  await expect(page).toHaveURL(/\/app$/);
 }
 
 async function listeningSession(page: Page): Promise<SkillSessionBody> {
