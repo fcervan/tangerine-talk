@@ -298,7 +298,7 @@ Tudo que entra no Git é público. Regras:
 
 ## 13. Decisões pendentes
 
-1. **Voz**: push-to-talk no MVP (recomendado) ou full-duplex já?
+1. ~~Voz~~ **Fechado (Fase 12):** toque-para-falar como padrão, com modo mãos livres e detecção de silêncio no navegador. Full-duplex fica para v2.
 2. ~~Idiomas de lançamento~~ **Fechado:** interface pt-BR + en-US (extensível); idioma-alvo qualquer um por BCP-47. Currículo oficial entra aos poucos.
 3. **Embedding**: BGE-M3 self-hosted ou `text-embedding-3-small`?
 4. **Offline na Fala**: aceitar sem score (recomendado) ou investir em alinhamento local?
@@ -323,13 +323,11 @@ Tudo que entra no Git é público. Regras:
    `/gamification`, `/streak`, `/badges`, `/srs/due`, `/srs/review`, `/missions`,
    `/league/current`, `/league/history`, `/leaderboard`. Selos: first_lesson,
    first_deck, streak_7/30/100, conversations_1/25/50, week_league_win.
-10. ~~Qdrant / Busca Vetorial~~ **Parcialmente implementado (Fase 6):** índice
+10. ~~Qdrant / Busca Vetorial~~ **Fechado e implementado (Fase 11):** índice
    derivado do MySQL (BGE-M3, 1024 dims, cosine), embedding híbrido
-   denso+esparso e funções de sync (`sync_outbox`, `upsert_*`, `delete_*`,
-   `reindex_all`) em `api/app/qdrant/`. Coleção: `content_v1_bge_m3`. Payload
-   indexado: `target_language`, `level`, `item_type`, `item_id`, `deck_id`,
-   `user_id`. **Pendente (Fase 11):** worker contínuo, endpoints de busca
-   (`POST /search`) e reindexação admin, grounding do tutor e testes.
+   denso+esparso, worker contínuo do outbox, busca híbrida (RRF) em
+   `POST /search`, reindexação blue/green por alias e grounding do tutor.
+   Payload indexado por idioma, nível, tipo, item, baralho, usuário e dono.
 11. ~~Provedores e papéis~~ **Fechado e implementado:** **credencial ≠ rota** —
     uma chave por provedor (`provider_credentials`) e uma ordem por papel
     (`provider_routes`: `text`, `stt`, `tts`, `image`) com modelo e voz.
