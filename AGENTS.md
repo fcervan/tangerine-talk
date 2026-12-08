@@ -31,7 +31,7 @@ habilidade** (fala, escuta, escrita, testes) com pontuação determinística
 (sem LLM), progresso por tentativa e missões por habilidade; **enunciado do
 player bilíngue** (instrução montada no front a partir da glosa, `translation`
 como Escrita e "mostrar a resposta" só no flashcard).
-251 testes passam (incluindo isolamento entre usuários).
+255 testes passam (incluindo isolamento entre usuários).
 **Performance (Fase 9):** landing em 165 kB de First Load JS com GSAP/Lenis sob
 demanda, Web Vitals com opt-in (sem dados pessoais), copy da landing em
 `landing.*` (pt-BR/en-US) e 11 testes E2E.
@@ -73,7 +73,7 @@ npx tsc --noEmit                              # front
 
 cd api
 uv sync                                        # instala o backend
-uv run pytest -q                               # 251 testes
+uv run pytest -q                               # 255 testes
 uv run ruff check . && uv run mypy app
 uv run alembic upgrade head                    # aplica migrações no MySQL
 uv run python -m app.cli create-owner --help   # bootstrap do owner
@@ -199,6 +199,7 @@ api/
                          # 0013 contadores diários + daily_goal_xp
                          # 0014 web vitals anônimos (opt-in)
                          # 0015 cartas de baralhos próprios + SRS
+                         # 0016 Azure Speech no catálogo de provedores
   tests/                # SQLite em memória + httpx assíncrono
   scripts/              # e2e_imagem.py (fluxo HTTP do papel `image`)
 scripts/                # validação no browser (papéis, exercício de imagem, overflow,
@@ -471,11 +472,12 @@ Roadmap **sugerido** — o que ainda não está fechado:
     - Reindexação blue/green por alias `content_current`
     - Testes com Qdrant em memória e embedder determinístico (`tests/test_qdrant.py`)
 
-12. ⬜ **TTS/STT dedicado & Pronúncia avançada** (Fase 12)
-    - Provedor Azure/Speechace
-    - Pronúncia avançada (sílaba/fonema, IPA, score)
-    - Push-to-talk vs full-duplex
-    - Feedback de fala dentro da conversa
+12. 🟨 **TTS/STT dedicado & Pronúncia avançada** (Fase 12, parcial)
+    - ✅ Azure Speech para TTS (SSML) e STT; o navegador converte a gravação
+      em WAV 16 kHz antes de enviar (`useRecorder.ts`)
+    - 🟨 Pronúncia: score 0–100 por palavra e sílabas; IPA/fonema pendente
+    - 🟨 Toque-para-falar e mãos livres (VAD no navegador); full-duplex pendente
+    - ⬜ Feedback de fala dentro da conversa
 
 13. ⬜ **Cenários/Roleplay & Conteúdo avançado** (Fase 13)
     - Nivelamento (placement test)
@@ -492,7 +494,7 @@ Roadmap **sugerido** — o que ainda não está fechado:
     - Certificados de conclusão
     - Múltiplos idiomas simultâneos
 
-**Decisões ainda abertas:** provedor de áudio/pronúncia (Azure vs. Speechace), push-to-talk vs. full-duplex, modelo de embedding (BGE-M3 vs. OpenAI) e tratamento da Fala offline (sem nota vs. alinhamento local). **Fechadas:** idiomas da interface (pt-BR + en-US, extensível), idioma alvo genérico, par igual = deck monolingual. Detalhes em `docs/arquitetura-e-tecnologias.md` §13.
+**Decisões ainda abertas:** provedor de pronúncia (Azure vs. Speechace), full-duplex, modelo de embedding (BGE-M3 vs. OpenAI) e tratamento da Fala offline (sem nota vs. alinhamento local). O TTS/STT dedicado foi fechado no Azure Speech. **Fechadas:** idiomas da interface (pt-BR + en-US, extensível), idioma alvo genérico, par igual = deck monolingual. Detalhes em `docs/arquitetura-e-tecnologias.md` §13.
 
 ---
 

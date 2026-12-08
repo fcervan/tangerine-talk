@@ -567,7 +567,7 @@ docker compose --profile web up -d --build   # http://localhost:3110
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (251 testes)
+cd api && uv run pytest -q            # backend (255 testes)
 cd api && uv run ruff check . && uv run mypy app
 npx playwright test                   # E2E (front :3000 + API :8010)
 ```
@@ -713,8 +713,9 @@ api/
                   0012 último provedor/modelo usado na geração ·
                   0013 contadores diários + meta de XP ·
                   0014 web vitals anônimos ·
-                  0015 cartas de baralhos próprios + SRS
-  tests/          251 testes, incluindo isolamento entre usuários
+                  0015 cartas de baralhos próprios + SRS ·
+                  0016 Azure Speech no catálogo de provedores
+  tests/          255 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote e pacote estático de imagens dos exercícios
@@ -831,7 +832,7 @@ Endpoints (exigem sessão):
 | `POST /tutor/tts` | síntese de fala → base64 audio |
 | `POST /tutor/stt` | transcrição de áudio (base64) |
 | `POST /tutor/stt/upload` | transcrição via upload multipart |
-| `POST /tutor/score/pronunciation` | nota da pronúncia, palavra a palavra (0–100) |
+| `POST /tutor/score/pronunciation` | nota da pronúncia palavra a palavra: 0–100 por palavra e sílabas como dica |
 | `POST /tutor/score/text` | comparação de texto (ignora acentos, pontuação e caixa) |
 
 O player de lição (`/lesson/{id}`) consome essas rotas para exercícios de
@@ -918,9 +919,9 @@ dados pessoais) e verificação de segredos no CI.
 | 10 | Painel admin de conteúdo (owner) | ✅ resumo por idioma e reaplicação do seed em `/curriculum` | P1 |
 | 10 | Importação de decks (CSV/JSON/Anki) | ✅ CSV, JSON e `.apkg` (SQLite legado); `.apkg` comprimido com zstd pede exportação legacy | P2 |
 | 11 | **Qdrant** (integração completa) | ✅ worker, grounding, busca híbrida e reindex blue/green | P1 |
-| 12 | **TTS/STT dedicado** (Azure/Speechace) | ⬜ TODO | P2 |
-| 12 | Pronúncia avançada (sílaba/fonema, IPA) | ⬜ TODO | P2 |
-| 12 | Push-to-talk vs full-duplex | ⬜ TODO | P2 |
+| 12 | **TTS/STT dedicado** (Azure/Speechace) | ✅ Azure Speech em TTS e STT (o front envia WAV 16 kHz) | P2 |
+| 12 | Pronúncia avançada (sílaba/fonema, IPA) | 🟨 score por palavra e sílabas; IPA/fonema pendente | P2 |
+| 12 | Push-to-talk vs full-duplex | 🟨 toque-para-falar + mãos livres com detecção de silêncio; conversa full-duplex pendente | P2 |
 | 12 | Feedback de fala dentro da conversa | ⬜ TODO | P2 |
 | 13 | **Cenários/Roleplay** | ⬜ TODO | P1 |
 | 13 | Nivelamento (placement test) | ⬜ TODO | P1 |
