@@ -16,6 +16,7 @@ import {
 import type { TranslationKey } from "@/lib/i18n";
 
 import { useI18n } from "./LocaleProvider";
+import AdminContent from "./AdminContent";
 import UserDecks from "./UserDecks";
 import Stars from "./ui/Stars";
 
@@ -41,6 +42,7 @@ export default function CurriculumPanel() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [isOwner, setIsOwner] = useState(false);
 
   async function load(target: string) {
     setError(false);
@@ -64,6 +66,7 @@ export default function CurriculumPanel() {
     ])
       .then(([available, user]) => {
         if (!active) return;
+        setIsOwner(user.role === "owner");
         setLanguages(available.languages);
         const preferred = user.target_language ?? "";
         const initial = available.languages.includes(preferred)
@@ -361,6 +364,8 @@ export default function CurriculumPanel() {
           </section>
 
           <UserDecks targetLanguage={selected} />
+
+          {isOwner ? <AdminContent /> : null}
         </>
       )}
     </>

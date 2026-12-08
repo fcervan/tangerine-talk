@@ -309,6 +309,16 @@ export interface Deck {
   cards?: DeckCard[];
 }
 
+export interface ContentSummary {
+  languages: {
+    target_language: string;
+    units: number;
+    lessons: number;
+    items: number;
+    exercises: number;
+  }[];
+}
+
 export interface DeckImportResult {
   imported: number;
   skipped: number;

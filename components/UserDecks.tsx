@@ -114,6 +114,23 @@ export default function UserDecks({ targetLanguage }: { targetLanguage: string }
 
   async function readFile(file: File | undefined) {
     if (!file) return;
+    if (file.name.endsWith(".apkg")) {
+      if (!open) return;
+      const form = new FormData();
+      form.append("file", file);
+      await run(async () => {
+        const result = await apiFetch<DeckImportResult>(
+          `/decks/${open.id}/import/anki`,
+          { method: "POST", body: form },
+        );
+        setOpen(result.deck);
+        return t("userDecks.imported", {
+          imported: result.imported,
+          skipped: result.skipped,
+        });
+      });
+      return;
+    }
     setImportText(await file.text());
     setImportFormat(file.name.endsWith(".json") ? "json" : "csv");
   }
@@ -290,7 +307,7 @@ export default function UserDecks({ targetLanguage }: { targetLanguage: string }
                     <p className="mt-1 text-xs text-body">{t("userDecks.importHint")}</p>
                     <input
                       type="file"
-                      accept=".csv,.json,text/csv,application/json"
+                      accept=".csv,.json,.apkg,text/csv,application/json"
                       onChange={(event) => void readFile(event.target.files?.[0])}
                       aria-label={t("userDecks.importFile")}
                       className="mt-2 block w-full text-xs text-body"

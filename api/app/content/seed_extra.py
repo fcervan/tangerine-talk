@@ -156,6 +156,48 @@ IT_ITEMS: list[dict[str, Any]] = [
         "example": "Mio fratello studia.",
         "glosses": {"pt-BR": "Irmão", "en-US": "Brother"},
     },
+    {
+        "key": "treno",
+        "kind": "word",
+        "front_text": "Treno",
+        "example": "Il treno parte alle otto.",
+        "glosses": {"pt-BR": "Trem", "en-US": "Train"},
+    },
+    {
+        "key": "biglietto",
+        "kind": "word",
+        "front_text": "Biglietto",
+        "example": "Un biglietto per Roma.",
+        "glosses": {"pt-BR": "Bilhete", "en-US": "Ticket"},
+    },
+    {
+        "key": "ritardo",
+        "kind": "word",
+        "front_text": "Ritardo",
+        "example": "Il treno è in ritardo.",
+        "glosses": {"pt-BR": "Atraso", "en-US": "Delay"},
+    },
+    {
+        "key": "riunione",
+        "kind": "word",
+        "front_text": "Riunione",
+        "example": "La riunione inizia alle nove.",
+        "glosses": {"pt-BR": "Reunião", "en-US": "Meeting"},
+    },
+    {
+        "key": "scadenza",
+        "kind": "word",
+        "front_text": "Scadenza",
+        "example": "La scadenza è domani.",
+        "glosses": {"pt-BR": "Prazo", "en-US": "Deadline"},
+    },
+    {
+        "key": "colloquio",
+        "kind": "word",
+        "front_text": "Colloquio",
+        "example": "Ho un colloquio di lavoro.",
+        "glosses": {"pt-BR": "Entrevista", "en-US": "Interview"},
+    },
 ]
 
 IT_UNITS: list[dict[str, Any]] = [
@@ -332,6 +374,92 @@ IT_UNITS: list[dict[str, Any]] = [
             },
         ],
     },
+    {
+        "slug": "viaggi_it",
+        "title": "Viaggi",
+        "description": "Na estação e no trem.",
+        "level": "B1",
+        "order": 5,
+        "prerequisite": "famiglia_it",
+        "lessons": [
+            {
+                "slug": "in-stazione",
+                "title": "In stazione",
+                "order": 1,
+                "xp": 20,
+                "items": ["treno", "biglietto", "ritardo"],
+                "exercises": [
+                    {
+                        "type": "flashcard",
+                        "item": "treno",
+                        "prompt": "Treno",
+                        "answer": "Trem",
+                        "options": None,
+                        "order": 1,
+                    },
+                    {
+                        "type": "multiple_choice",
+                        "item": "biglietto",
+                        "prompt": "O que se compra antes de embarcar?",
+                        "answer": "Biglietto",
+                        "options": ["Biglietto", "Ritardo", "Riunione"],
+                        "order": 2,
+                    },
+                    {
+                        "type": "translation",
+                        "item": "ritardo",
+                        "prompt": "Atraso",
+                        "answer": "Ritardo",
+                        "options": None,
+                        "order": 3,
+                    },
+                ],
+            }
+        ],
+    },
+    {
+        "slug": "lavoro_it",
+        "title": "Lavoro",
+        "description": "No escritório e na entrevista.",
+        "level": "B2",
+        "order": 6,
+        "prerequisite": "viaggi_it",
+        "lessons": [
+            {
+                "slug": "in-ufficio",
+                "title": "In ufficio",
+                "order": 1,
+                "xp": 25,
+                "items": ["riunione", "scadenza", "colloquio"],
+                "exercises": [
+                    {
+                        "type": "flashcard",
+                        "item": "riunione",
+                        "prompt": "Riunione",
+                        "answer": "Reunião",
+                        "options": None,
+                        "order": 1,
+                    },
+                    {
+                        "type": "multiple_choice",
+                        "item": "scadenza",
+                        "prompt": "O que o projeto tem no fim do mês?",
+                        "answer": "Scadenza",
+                        "options": ["Scadenza", "Riunione", "Biglietto"],
+                        "order": 2,
+                    },
+                    {
+                        "type": "translation",
+                        "item": "colloquio",
+                        "prompt": "Entrevista",
+                        "answer": "Colloquio",
+                        "options": None,
+                        "order": 3,
+                    },
+                ],
+            }
+        ],
+    },
 ]
 
 IT_DECKS: list[dict[str, Any]] = [
@@ -499,6 +627,48 @@ PT_ITEMS: list[dict[str, Any]] = [
         "front_text": "Irmão",
         "example": "Meu irmão estuda.",
         "glosses": {"pt-BR": "Irmão", "en-US": "Brother"},
+    },
+    {
+        "key": "trem_pt",
+        "kind": "word",
+        "front_text": "Trem",
+        "example": "O trem sai às oito.",
+        "glosses": {"pt-BR": "Veículo", "en-US": "Train"},
+    },
+    {
+        "key": "passagem_pt",
+        "kind": "word",
+        "front_text": "Passagem",
+        "example": "Uma passagem para o Rio.",
+        "glosses": {"pt-BR": "Bilhete", "en-US": "Ticket"},
+    },
+    {
+        "key": "atraso_pt",
+        "kind": "word",
+        "front_text": "Atraso",
+        "example": "O trem está com atraso.",
+        "glosses": {"pt-BR": "Demora", "en-US": "Delay"},
+    },
+    {
+        "key": "reuniao_pt",
+        "kind": "word",
+        "front_text": "Reunião",
+        "example": "A reunião começa às nove.",
+        "glosses": {"pt-BR": "Encontro", "en-US": "Meeting"},
+    },
+    {
+        "key": "prazo_pt",
+        "kind": "word",
+        "front_text": "Prazo",
+        "example": "O prazo é amanhã.",
+        "glosses": {"pt-BR": "Data limite", "en-US": "Deadline"},
+    },
+    {
+        "key": "entrevista_pt",
+        "kind": "word",
+        "front_text": "Entrevista",
+        "example": "Tenho uma entrevista de emprego.",
+        "glosses": {"pt-BR": "Conversa", "en-US": "Interview"},
     },
 ]
 
@@ -674,6 +844,92 @@ PT_UNITS: list[dict[str, Any]] = [
                     },
                 ],
             },
+        ],
+    },
+    {
+        "slug": "viagem_pt",
+        "title": "Viagem",
+        "description": "Na estação e no trem.",
+        "level": "B1",
+        "order": 5,
+        "prerequisite": "familia_pt",
+        "lessons": [
+            {
+                "slug": "na-estacao",
+                "title": "Na estação",
+                "order": 1,
+                "xp": 20,
+                "items": ["trem_pt", "passagem_pt", "atraso_pt"],
+                "exercises": [
+                    {
+                        "type": "flashcard",
+                        "item": "trem_pt",
+                        "prompt": "Trem",
+                        "answer": "Veículo",
+                        "options": None,
+                        "order": 1,
+                    },
+                    {
+                        "type": "multiple_choice",
+                        "item": "passagem_pt",
+                        "prompt": "O que se compra antes de embarcar?",
+                        "answer": "Passagem",
+                        "options": ["Passagem", "Atraso", "Reunião"],
+                        "order": 2,
+                    },
+                    {
+                        "type": "translation",
+                        "item": "atraso_pt",
+                        "prompt": "Delay",
+                        "answer": "Atraso",
+                        "options": None,
+                        "order": 3,
+                    },
+                ],
+            }
+        ],
+    },
+    {
+        "slug": "trabalho_pt",
+        "title": "Trabalho",
+        "description": "No escritório e na entrevista.",
+        "level": "B2",
+        "order": 6,
+        "prerequisite": "viagem_pt",
+        "lessons": [
+            {
+                "slug": "no-escritorio",
+                "title": "No escritório",
+                "order": 1,
+                "xp": 25,
+                "items": ["reuniao_pt", "prazo_pt", "entrevista_pt"],
+                "exercises": [
+                    {
+                        "type": "flashcard",
+                        "item": "reuniao_pt",
+                        "prompt": "Reunião",
+                        "answer": "Encontro",
+                        "options": None,
+                        "order": 1,
+                    },
+                    {
+                        "type": "multiple_choice",
+                        "item": "prazo_pt",
+                        "prompt": "O que o projeto tem no fim do mês?",
+                        "answer": "Prazo",
+                        "options": ["Prazo", "Reunião", "Passagem"],
+                        "order": 2,
+                    },
+                    {
+                        "type": "translation",
+                        "item": "entrevista_pt",
+                        "prompt": "Interview",
+                        "answer": "Entrevista",
+                        "options": None,
+                        "order": 3,
+                    },
+                ],
+            }
         ],
     },
 ]

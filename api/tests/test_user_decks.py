@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import json
+import sqlite3
 import uuid
+import zipfile
 
 from httpx import AsyncClient
 from sqlalchemy import func, select
@@ -160,3 +163,60 @@ async def test_apagar_baralho_remove_cartas_e_srs(
     assert (
         await session.scalar(select(Deck).where(Deck.id == uuid.UUID(deck["id"])))
     ) is None
+
+
+def _apkg(collection: str = "collection.anki2", notes: list[str] | None = None) -> bytes:
+    """Monta um .apkg mínimo: zip com uma coleção SQLite e a tabela notes."""
+    connection = sqlite3.connect(":memory:")
+    connection.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, flds TEXT)")
+    for index, fields in enumerate(notes or ["Hola\x1fOlá", "Adiós\x1fTchau"]):
+        connection.execute("INSERT INTO notes (id, flds) VALUES (?, ?)", (index, fields))
+    connection.commit()
+    if collection == "collection.anki21b":
+        payload = b"\x28\xb5\x2f\xfd" + b"comprimido"
+    else:
+        payload = connection.serialize()
+    connection.close()
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(collection, payload)
+    return buffer.getvalue()
+
+
+async def test_importa_apkg_do_anki(client: AsyncClient, session: AsyncSession) -> None:
+    await setup(session)
+    await login(client, "aluno@example.com")
+    deck = await create_deck(client)
+
+    response = await client.post(
+        f"/decks/{deck['id']}/import/anki",
+        files={"file": ("meu.apkg", _apkg(), "application/octet-stream")},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["imported"] == 2
+    assert body["deck"]["item_count"] == 2
+
+    again = await client.post(
+        f"/decks/{deck['id']}/import/anki",
+        files={"file": ("meu.apkg", _apkg(), "application/octet-stream")},
+    )
+    assert again.json()["imported"] == 0
+    assert again.json()["skipped"] == 2
+
+
+async def test_apkg_comprimido_explica_o_caminho(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    await setup(session)
+    await login(client, "aluno@example.com")
+    deck = await create_deck(client)
+    response = await client.post(
+        f"/decks/{deck['id']}/import/anki",
+        files={
+            "file": ("novo.apkg", _apkg("collection.anki21b"), "application/octet-stream")
+        },
+    )
+    assert response.status_code == 422
+    assert "legacy" in response.json()["detail"]

@@ -7,15 +7,18 @@ do usuário, com fallback por base BCP-47 e, por último, pt-BR — nunca inglê
 from __future__ import annotations
 
 import csv
+import html
 import io
 import json
 import re
+import sqlite3
 import unicodedata
 import uuid
+import zipfile
 from collections import defaultdict
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1023,9 +1026,7 @@ async def review_deck_card(
         if in_deck is None:
             raise HTTPException(status_code=404, detail="Carta não encontrada.")
         due_date = (
-            await gamification_service.update_card_srs(
-                session, user.id, payload.card_id, quality
-            )
+            await gamification_service.update_card_srs(session, user.id, payload.card_id, quality)
         ).due_date
 
     xp, stat, _badges = await gamification_service.record_card_result(
@@ -1234,9 +1235,7 @@ async def delete_deck(deck_id: uuid.UUID, user: CurrentUser, session: SessionDep
     """Apaga o baralho próprio, as cartas e o SRS delas."""
     deck = await _owned_deck(session, deck_id, user.id)
     card_ids = select(UserDeckCard.id).where(UserDeckCard.deck_id == deck.id)
-    await session.execute(
-        delete(UserCardSRS).where(UserCardSRS.card_id.in_(card_ids))
-    )
+    await session.execute(delete(UserCardSRS).where(UserCardSRS.card_id.in_(card_ids)))
     await session.execute(delete(UserDeckCard).where(UserDeckCard.deck_id == deck.id))
     await session.delete(deck)
     await session.commit()
@@ -1365,6 +1364,100 @@ async def import_deck_cards(
     skipped = 0
     for card in parsed:
         created = await _add_card(session, deck, card)
+        if created is None:
+            skipped += 1
+        else:
+            imported += 1
+    await session.commit()
+    return DeckImportOut(
+        imported=imported,
+        skipped=skipped,
+        deck=await _deck_out(session, deck, user, with_content=True),
+    )
+
+
+_ANKI_FIELD_SEP = "\x1f"
+_ANKI_MAX_BYTES = 20 * 1024 * 1024
+
+
+def _anki_text(value: str) -> str:
+    """Campo do Anki em texto simples: sem HTML, mídia ou espaços duplicados."""
+    text = re.sub(r"<br\s*/?>", " ", value, flags=re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = html.unescape(text)
+    text = re.sub(r"\[sound:[^\]]+\]|\[\[?type:[^\]]+\]\]?", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _anki_notes(blob: bytes) -> list[tuple[str, str]]:
+    """Lê as notas (frente, verso) de um .apkg exportado pelo Anki."""
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(blob))
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(status_code=422, detail="Arquivo não é um .apkg válido.") from exc
+
+    names = set(archive.namelist())
+    # collection.anki2/anki21 são SQLite puro; anki21b é SQLite comprimido
+    # com zstd (Anki novo), que não temos como descomprimir sem dependência.
+    db_name = next(
+        (name for name in ("collection.anki21", "collection.anki2") if name in names),
+        None,
+    )
+    if db_name is None:
+        if "collection.anki21b" in names:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Este .apkg usa a compressão nova do Anki. Exporte em "
+                    "«Anki 2.1 legacy» ou use CSV/JSON."
+                ),
+            )
+        raise HTTPException(status_code=422, detail="O .apkg não tem coleção.")
+
+    connection = sqlite3.connect(":memory:")
+    try:
+        connection.deserialize(archive.read(db_name))
+        rows = connection.execute("SELECT flds FROM notes").fetchall()
+    except sqlite3.DatabaseError as exc:
+        raise HTTPException(status_code=422, detail="Coleção do Anki inválida.") from exc
+    finally:
+        connection.close()
+
+    notes: list[tuple[str, str]] = []
+    for (fields,) in rows:
+        parts = str(fields).split(_ANKI_FIELD_SEP)
+        if len(parts) < 2:
+            continue
+        front, back = _anki_text(parts[0]), _anki_text(parts[1])
+        if front and back:
+            notes.append((front, back))
+    return notes
+
+
+@router.post("/decks/{deck_id}/import/anki", response_model=DeckImportOut)
+async def import_anki_deck(
+    deck_id: uuid.UUID,
+    file: Annotated[UploadFile, File()],
+    user: CurrentUser,
+    session: SessionDep,
+) -> DeckImportOut:
+    """Importa um .apkg (Anki) para o baralho próprio.
+
+    Lê a frente e o verso das notas; imagens e áudio não são trazidos (o
+    baralho é de texto). Cartas com a mesma frente já existente são puladas.
+    """
+    deck = await _owned_deck(session, deck_id, user.id)
+    blob = await file.read()
+    if len(blob) > _ANKI_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="O .apkg passa de 20 MB.")
+    notes = _anki_notes(blob)
+    if not notes:
+        raise HTTPException(status_code=422, detail="Nenhuma nota encontrada no .apkg.")
+
+    imported = 0
+    skipped = 0
+    for front, back in notes:
+        created = await _add_card(session, deck, DeckCardIn(front_text=front, back_text=back))
         if created is None:
             skipped += 1
         else:
