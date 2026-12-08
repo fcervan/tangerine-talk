@@ -9,7 +9,7 @@
 ## 1. O que é este projeto
 
 Tutor de idiomas com IA **gratuito, open source (MIT) e auto-hospedável**. A landing
-está pronta (copy hardcoded em **pt-BR**) e o backend já tem identidade e multiusuário.
+está pronta (copy nos dicionários `landing.*`, pt-BR/en-US) e o backend já tem identidade e multiusuário.
 
 **Fase atual:** Fases 1, 2, 3, 4, 5, 6 e 8 concluídas, com a **área autenticada
 redesenhada** no padrão do protótipo (home `/app` + `/fala`, `/escuta`, `/escrita`
@@ -123,6 +123,7 @@ npm run dev
 app/
   layout.tsx            # locale do cookie, metadata i18n, Poppins, globals.css
   (marketing)/page.tsx  # landing (LenisProvider > Navbar > sections > Footer)
+  (marketing)/privacy/  # política de privacidade + preferência de analytics
   (auth)/               # login e convite/[token]
   (app)/                # onboarding, app, curriculum e providers (área autenticada)
   globals.css           # tokens utilitários, keyframes, .bubble, .dot-grid, .marquee, reduced motion
@@ -199,7 +200,7 @@ api/
 scripts/                # validação no browser (papéis, exercício de imagem, overflow,
                          # player por habilidade, seed oficial bilíngue) + limpeza
                          # do Docker + seed de teste
-e2e/                    # Playwright: landing 390px, login, home, práticas, abas,
+e2e/                    # Playwright: landing 390px + en-US, login, home, práticas, abas,
                         # onboarding (conta nova + Ollama Local), lição de escuta
                         # e consentimento de analytics
 playwright.config.ts    # runner E2E (baseURL, locale pt-BR, chromium, global setup)
@@ -267,7 +268,7 @@ Tipografia: Poppins 400–800 via `<link>` do Google Fonts (não é `next/font`)
 | Idioma da **interface** | `ui_language` | usuário (padrão `pt-BR`) | textos da home, enunciados, instruções, glossas, feedback, datas e números |
 | Idioma **estudado** | `target_language` | usuário no onboarding | a frase avaliada, que permanece no idioma alvo |
 
-A interface nasce com **pt-BR como principal** e **en-US como segundo idioma oferecido**, mas o sistema é aberto: qualquer código BCP-47 pode ser cadastrado depois (adicione um dicionário em `lib/i18n/locales/`). **Fallback técnico é sempre pt-BR**, nunca inglês. Textos em `lib/i18n/locales/*.ts`; sem texto hardcoded novo.
+A interface nasce com **pt-BR como principal** e **en-US como segundo idioma oferecido**, mas o sistema é aberto: qualquer código BCP-47 pode ser cadastrado depois (adicione um dicionário em `lib/i18n/locales/`). **Fallback técnico é sempre pt-BR**, nunca inglês. Textos em `lib/i18n/locales/*.ts`; sem texto hardcoded novo. A landing usa o bloco `landing.*` (também mockups e `/privacy`); títulos com destaque laranja usam o trio `titlePre`/`titleHl`/`titlePost`, e números seguem o `dictionaryLocale`.
 
 Se `ui_language` e `target_language` tiverem a mesma base, o exercício é **monolingual** (leitura, gramática e pronúncia, sem tradução). A direção de toda tradução é `ui_language → target_language` — nunca um par fixo.
 
@@ -397,7 +398,6 @@ Roadmap **sugerido** — o que ainda não está fechado:
 1. ✅ **Higiene do repositório** — licença MIT, SECURITY/CONTRIBUTING/CODE_OF_CONDUCT, `.gitignore`, gitleaks no CI
 2. ✅ **Fundação do app** — i18n em `lib/i18n` (pt-BR padrão, en-US, extensível), `lib/api.ts` com refresh automático, middleware protegendo `/app`, `/onboarding`, `/curriculum` e `/providers`
 3. ✅ **Auth e multiusuário** — backend + telas de login, cadastro público, convite e onboarding v3 em 6 ou 7 passos (idioma da interface, idiomas a estudar, provedores e modelos por papel, nível unitário ZERO/A1–C2, origem do programa e importação de currículo com prévia editável, meta diária)
-   - pendente: migrar a copy da landing para os dicionários (visual inalterado)
    - onboarding v3: currículo por arquivo/texto/URL, outline revisável, programa e
      job por idioma; o anterior é desativado e os jobs pendentes são cancelados
 4. ✅ **Núcleo de aprendizado — Fase 4 entregue**
@@ -442,7 +442,7 @@ Roadmap **sugerido** — o que ainda não está fechado:
    - ✅ Testes E2E (Playwright): landing, login, home, práticas, cartas,
      onboarding e lição (XP, conclusão e persistência)
    - ✅ Testes unitários de SM-2, nível, streak e liga (`tests/test_gamification.py`)
-   - ⬜ Migração copy landing → i18n (pt-BR/en-US)
+   - ✅ Migração copy landing → i18n (pt-BR/en-US), incluindo mockups e `/privacy`
 
 10. ⬜ **Conteúdo expandido** (Fase 10)
     - Mais idiomas/níveis no seed (ES, EN, FR, JA, ZH A1-B2 já existem;

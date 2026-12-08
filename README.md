@@ -528,6 +528,12 @@ Se as bases forem iguais (ex.: interface `en-US` estudando `en-GB`), o exercíci
 
 Para adicionar um idioma à interface, crie `lib/i18n/locales/<locale>.ts` com as
 mesmas chaves de `pt-BR.ts` e registre-o em `AVAILABLE_LOCALES` (`lib/i18n/index.ts`).
+A copy da landing, dos mockups e de `/privacy` vive no bloco `landing.*` dos
+dicionários: os componentes guardam só chaves (`TranslationKey`) nos arrays do
+topo e chamam `t()` do `useI18n()`. Frases de exemplo continuam no idioma
+estudado — só nomes de idioma, glossas e instruções são traduzidos. Títulos com
+destaque laranja usam o trio `titlePre`/`titleHl`/`titlePost`, e números/datas
+seguem o `dictionaryLocale` via `Intl`/`toLocaleString`.
 
 ### Front em container
 
@@ -592,7 +598,7 @@ Cobre:
 
 | Spec | O que valida |
 |---|---|
-| `e2e/app.spec.ts` | landing em 390px, proteção de rota, login, home, as quatro telas de prática, abas de `/cartas` e overflow horizontal |
+| `e2e/app.spec.ts` | landing em 390px e em inglês, `/privacy`, proteção de rota, login, home, as quatro telas de prática, abas de `/cartas` e overflow horizontal |
 | `e2e/onboarding.spec.ts` | cadastro público, wizard completo com Ollama Local (sem chave), redirect para `/app` e configuração persistida em `/me`; apaga a conta no fim |
 | `e2e/lesson.spec.ts` | responde a trilha de escuta com a pontuação determinística, confere feedback, XP, conclusão da habilidade e persistência na home |
 | `e2e/analytics.spec.ts` | banner de consentimento, recusa lembrada, aceite liberando a medição e revisão da preferência em `/privacy` |
@@ -864,7 +870,7 @@ dados pessoais) e verificação de segredos no CI.
 | 9 | **Testes E2E** (Playwright/Cypress) fluxos críticos | ✅ landing, login, home, práticas, cartas, onboarding e lição | P0 |
 | 9 | Login → onboarding → lição → progresso → gamificação | ✅ coberto por `e2e/onboarding.spec.ts` e `e2e/lesson.spec.ts` (XP e conclusão) | P0 |
 | 9 | **Testes unitários** lógica SRS/XP/streak/gamificação | 🟨 parcial: SM-2, nível, streak e liga | P1 |
-| 9 | **Migração copy landing → i18n** (pt-BR/en-US) | ⬜ TODO | P1 |
+| 9 | **Migração copy landing → i18n** (pt-BR/en-US) | ✅ landing, mockups e `/privacy` nos dicionários (`landing.*`), visual inalterado | P1 |
 | 10 | **Conteúdo expandido** | ⬜ TODO | P1 |
 | 10 | Mais idiomas/níveis no seed (ES, EN, FR, JA, ZH A1-B2; faltam pt-BR e it-IT) | ⬜ TODO | P1 |
 | 10 | Painel admin de conteúdo (owner) | ⬜ TODO | P1 |
