@@ -15,7 +15,7 @@ próprio progresso e sua própria chave.
 > embedding híbrido e sync por outbox — grounding no tutor ainda pendente)
 > e acessibilidade AA. **Fase 9:** landing com 165 kB de First Load JS (GSAP/Lenis
 > sob demanda), Web Vitals anônimos com opt-in, `/privacy`, copy da landing em
-> pt-BR/en-US e 10 testes E2E.
+> pt-BR/en-US e 11 testes E2E.
 > Há telas de login, convite, onboarding, `/curriculum` e `/providers`. A área
 > autenticada foi redesenhada no padrão do protótipo: home em `/app` (meta de XP,
 > sequência, trilha, missões, liga e selos) e uma tela por habilidade —
@@ -189,9 +189,13 @@ sem duplicar exercícios.
 | `POST /curriculum/lessons/{id}/complete` | registra conclusão e XP (nota = média das tentativas) |
 | `POST /curriculum/exercises/{id}/attempt` | registra a tentativa: 10 XP por acerto, contadores do dia, missão da habilidade e conclusão automática da lição |
 | `GET /exercises/{id}/image` | imagem do exercício de imagem (gera sob demanda e cacheia) |
-| `GET /decks?target_language=es` | baralhos oficiais do idioma (cai para o código-base, ex.: `es-ES` → `es`) |
+| `GET /decks?target_language=es` | baralhos oficiais do idioma + os próprios do usuário (cai para o código-base, ex.: `es-ES` → `es`) |
+| `POST /decks` · `PATCH/DELETE /decks/{id}` | cria, renomeia e apaga um baralho próprio (só o dono) |
+| `POST /decks/{id}/cards` · `DELETE /decks/{id}/cards/{card_id}` | cartas do baralho próprio (frente, verso e exemplo) |
+| `POST /decks/{id}/import` | importa cartas de CSV ou JSON; frentes repetidas são ignoradas |
+| `GET /decks/{id}/due` | cartas vencidas (ou nunca revisadas) do baralho próprio |
 | `GET /decks/{id}` | cartões com glosas no idioma da interface |
-| `POST /decks/{deck_id}/review` | "Errei/Acertei" de uma carta: 5 XP, contadores do dia e SRS (SM-2) automático |
+| `POST /decks/{deck_id}/review` | "Errei/Acertei" de uma carta (`item_id` oficial ou `card_id` próprio): 5 XP, contadores do dia e SRS (SM-2) automático |
 | `GET /me/session?skill=speaking` | fila de exercícios de uma habilidade; avança de lição e devolve `completed: true` quando não há exercício novo |
 | `GET /me/session?skill=speaking&replay={lesson_id}` | revisão de uma lição concluída (estrelas), sem XP nem missão |
 | `GET /me/dashboard` | tudo o que a home mostra: streak, XP do dia/semana, trilha, missões, selos e liga |
@@ -560,7 +564,7 @@ docker compose --profile web up -d --build   # http://localhost:3110
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (235 testes)
+cd api && uv run pytest -q            # backend (242 testes)
 cd api && uv run ruff check . && uv run mypy app
 npx playwright test                   # E2E (front :3000 + API :8010)
 ```
@@ -705,8 +709,9 @@ api/
                   (nível unitário, currículo, jobs e tentativas) ·
                   0012 último provedor/modelo usado na geração ·
                   0013 contadores diários + meta de XP ·
-                  0014 web vitals anônimos
-  tests/          235 testes, incluindo isolamento entre usuários
+                  0014 web vitals anônimos ·
+                  0015 cartas de baralhos próprios + SRS
+  tests/          242 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote e pacote estático de imagens dos exercícios
@@ -903,7 +908,9 @@ dados pessoais) e verificação de segredos no CI.
 | 9 | **Testes unitários** lógica SRS/XP/streak/gamificação | 🟨 parcial: SM-2, nível, streak e liga | P1 |
 | 9 | **Migração copy landing → i18n** (pt-BR/en-US) | ✅ landing, mockups e `/privacy` nos dicionários (`landing.*`), visual inalterado | P1 |
 | 10 | **Conteúdo expandido** | ⬜ TODO | P1 |
-| 10 | Mais idiomas/níveis no seed (ES, EN, FR, JA, ZH A1-B2; faltam pt-BR e it-IT) | ⬜ TODO | P1 |
+| 10 | Mais idiomas/níveis no seed | 🟨 ES, EN, FR, JA, ZH, IT e PT em A1-A2; falta expandir para B1-C2 | P1 |
+| 10 | Decks próprios do usuário (CRUD) | ✅ criar/renomear/apagar, cartas, SRS próprio e revisão | P1 |
+| 10 | Importação de decks (CSV/JSON/Anki) | 🟨 CSV e JSON prontos; Anki pendente | P2 |
 | 10 | Painel admin de conteúdo (owner) | ⬜ TODO | P1 |
 | 10 | Importação de decks (CSV/JSON/Anki) | ⬜ TODO | P2 |
 | 10 | Decks próprios do usuário (CRUD) | ⬜ TODO | P1 |

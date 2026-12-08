@@ -31,12 +31,12 @@ habilidade** (fala, escuta, escrita, testes) com pontuação determinística
 (sem LLM), progresso por tentativa e missões por habilidade; **enunciado do
 player bilíngue** (instrução montada no front a partir da glosa, `translation`
 como Escrita e "mostrar a resposta" só no flashcard).
-235 testes passam (incluindo isolamento entre usuários).
+242 testes passam (incluindo isolamento entre usuários).
 **Performance (Fase 9):** landing em 165 kB de First Load JS com GSAP/Lenis sob
 demanda, Web Vitals com opt-in (sem dados pessoais), copy da landing em
-`landing.*` (pt-BR/en-US) e 10 testes E2E.
-**Próximas fases:** conteúdo expandido (mais idiomas/níveis — falta seed de
-pt-BR e it-IT —, decks próprios) e integração completa do Qdrant. Ver seção 10.
+`landing.*` (pt-BR/en-US) e 11 testes E2E.
+**Próximas fases:** conteúdo expandido (níveis B1-C2, importação Anki) e
+integração completa do Qdrant. Ver seção 10.
 
 ---
 
@@ -73,7 +73,7 @@ npx tsc --noEmit                              # front
 
 cd api
 uv sync                                        # instala o backend
-uv run pytest -q                               # 235 testes
+uv run pytest -q                               # 242 testes
 uv run ruff check . && uv run mypy app
 uv run alembic upgrade head                    # aplica migrações no MySQL
 uv run python -m app.cli create-owner --help   # bootstrap do owner
@@ -198,14 +198,15 @@ api/
                          # 0012 último provedor/modelo da geração
                          # 0013 contadores diários + daily_goal_xp
                          # 0014 web vitals anônimos (opt-in)
+                         # 0015 cartas de baralhos próprios + SRS
   tests/                # SQLite em memória + httpx assíncrono
   scripts/              # e2e_imagem.py (fluxo HTTP do papel `image`)
 scripts/                # validação no browser (papéis, exercício de imagem, overflow,
                          # player por habilidade, seed oficial bilíngue) + limpeza
                          # do Docker + seed de teste
 e2e/                    # Playwright: landing 390px + en-US, login, home, práticas, abas,
-                        # onboarding (conta nova + Ollama Local), lição de escuta
-                        # e consentimento de analytics
+                        # onboarding (conta nova + Ollama Local), lição de escuta,
+                        # consentimento de analytics e baralhos próprios
 playwright.config.ts    # runner E2E (baseURL, locale pt-BR, chromium, global setup)
 docker-compose.yml      # mysql :3310, api :8010, web (profile) :3110
 models/kokoro/          # modelo do motor de voz local (fora do Git)
@@ -420,8 +421,8 @@ Roadmap **sugerido** — o que ainda não está fechado:
    - endpoints: `/gamification`, `/streak`, `/badges`, `/srs/due`, `/srs/review`, `/missions`, `/league/*`, `/leaderboard`
    - selos: first_lesson, first_deck, streak_7/30/100, conversations_1/25/50, week_league_win
 6. ✅ **Conteúdo e trilha** — Fase 3 entregue
-   - seed idempotente multi-idioma (ES, EN, FR, JA, ZH A1-B2; DE e KO fora do seed;
-     pt-BR e it-IT ainda sem trilha no seed)
+   - seed idempotente multi-idioma (ES, EN, FR, JA, ZH, IT e PT A1-A2; DE e KO
+     fora do seed)
    - seed tolerante: item órfão (sem lição) é ignorado em vez de derrubar o seed
    - pré-requisito entre unidades, glossas resolvidas pelo `ui_language`, progresso por usuário em export/exclusão
    - tela `/curriculum` com prévia da lição e baralhos; pendente: painel para criar decks próprios e importação
@@ -457,11 +458,11 @@ Roadmap **sugerido** — o que ainda não está fechado:
    - ✅ Migração copy landing → i18n (pt-BR/en-US), incluindo mockups e `/privacy`
 
 10. ⬜ **Conteúdo expandido** (Fase 10)
-    - Mais idiomas/níveis no seed (ES, EN, FR, JA, ZH A1-B2 já existem;
-      **faltam pt-BR e it-IT**; expandir para B1-C2)
+    - Mais idiomas/níveis no seed (ES, EN, FR, JA, ZH, IT e PT já existem em
+      A1-A2; expandir para B1-C2)
     - Painel admin de conteúdo (owner)
-    - Importação de decks (CSV/JSON/Anki)
-    - Decks próprios do usuário (CRUD)
+    - Importação de decks: ✅ CSV e JSON · ⬜ Anki
+    - Decks próprios do usuário: ✅ CRUD, cartas, SRS próprio e revisão
 
 11. ⬜ **Qdrant integração completa** (Fase 11)
     - Já existe: `app/qdrant/` com `embed_hybrid` (BGE-M3 denso+esparso),
