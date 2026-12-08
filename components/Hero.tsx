@@ -5,7 +5,6 @@ import { AnimatePresence, LayoutGroup, motion, useMotionValue, useSpring, useTra
 import PillButton from "./PillButton";
 import { CheckIcon } from "./icons";
 import { EASE } from "@/lib/ease";
-import { gsap } from "@/lib/gsap";
 import { useI18n } from "./LocaleProvider";
 import type { TranslationKey } from "@/lib/i18n";
 
@@ -45,15 +44,23 @@ export default function Hero() {
       el.setAttribute("d", BLOB_PATHS[0]);
       return;
     }
-    const tween = gsap.to(el, {
-      attr: { d: BLOB_PATHS[1] },
-      duration: 6,
-      ease: "sine.inOut",
-      yoyo: true,
-      repeat: -1,
+
+    // O GSAP só é necessário para a morph do blob: entra depois do paint.
+    let cancelled = false;
+    let tween: { kill: () => void } | undefined;
+    void import("@/lib/gsap").then(({ gsap }) => {
+      if (cancelled) return;
+      tween = gsap.to(el, {
+        attr: { d: BLOB_PATHS[1] },
+        duration: 6,
+        ease: "sine.inOut",
+        yoyo: true,
+        repeat: -1,
+      });
     });
     return () => {
-      tween.kill();
+      cancelled = true;
+      tween?.kill();
     };
   }, []);
 

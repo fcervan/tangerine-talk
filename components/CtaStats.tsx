@@ -3,7 +3,6 @@
 import { useEffect, useRef } from "react";
 import { motion } from "framer-motion";
 import PillButton from "./PillButton";
-import { gsap } from "@/lib/gsap";
 import { EASE } from "@/lib/ease";
 import { useI18n } from "./LocaleProvider";
 import type { TranslationKey } from "@/lib/i18n";
@@ -20,17 +19,27 @@ function CountUp({ to, suffix, d, locale }: { to: number; suffix: string; d: num
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const o = { v: 0 };
-    const ctx = gsap.context(() => {
-      gsap.to(o, {
-        v: to,
-        duration: 2.2,
-        ease: "power3.out",
-        scrollTrigger: { trigger: el, start: "top 92%", once: true },
-        onUpdate: () => { el.textContent = o.v.toLocaleString(locale, { minimumFractionDigits: d, maximumFractionDigits: d }) + suffix; },
+    let cancelled = false;
+    let revert: (() => void) | undefined;
+
+    void import("@/lib/gsap").then(({ gsap }) => {
+      if (cancelled) return;
+      const o = { v: 0 };
+      const ctx = gsap.context(() => {
+        gsap.to(o, {
+          v: to,
+          duration: 2.2,
+          ease: "power3.out",
+          scrollTrigger: { trigger: el, start: "top 92%", once: true },
+          onUpdate: () => { el.textContent = o.v.toLocaleString(locale, { minimumFractionDigits: d, maximumFractionDigits: d }) + suffix; },
+        });
       });
+      revert = () => ctx.revert();
     });
-    return () => ctx.revert();
+    return () => {
+      cancelled = true;
+      revert?.();
+    };
   }, [to, suffix, d, locale]);
   return <span ref={ref}>{(0).toLocaleString(locale, { minimumFractionDigits: d, maximumFractionDigits: d }) + suffix}</span>;
 }

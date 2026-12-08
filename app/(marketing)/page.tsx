@@ -1,12 +1,22 @@
+import dynamic from "next/dynamic";
+
 import LenisProvider from "@/components/LenisProvider";
 import Navbar from "@/components/Navbar";
 import Hero from "@/components/Hero";
 import Features from "@/components/Features";
-import Scrolly from "@/components/Scrolly";
-import Bento from "@/components/Bento";
 import Languages from "@/components/Languages";
-import CtaStats from "@/components/CtaStats";
 import Footer from "@/components/Footer";
+
+/**
+ * Seções abaixo da dobra em chunks próprios.
+ *
+ * O SSR continua ligado (o HTML chega completo, sem depender de JS para ler o
+ * conteúdo); o que muda é que o JS de GSAP/ScrollTrigger, do bento e do CTA só
+ * é baixado quando o chunk da seção carrega, fora do caminho crítico do Hero.
+ */
+const Scrolly = dynamic(() => import("@/components/Scrolly"));
+const Bento = dynamic(() => import("@/components/Bento"));
+const CtaStats = dynamic(() => import("@/components/CtaStats"));
 
 export default function Home() {
   return (

@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { gsap, ScrollTrigger } from "@/lib/gsap";
+import type { ScrollTrigger } from "@/lib/gsap";
 import { getLenis } from "@/lib/lenis";
 import { EASE } from "@/lib/ease";
 import { EarIcon, MicIcon, PenIcon, TestIcon } from "./icons";
@@ -29,20 +29,32 @@ export default function Scrolly() {
   const [active, setActive] = useState(0);
 
   useLayoutEffect(() => {
-    const ctx = gsap.context(() => {
-      st.current = ScrollTrigger.create({
-        trigger: pin.current,
-        start: "top top",
-        end: "+=320%",
-        pin: true,
-        anticipatePin: 1,
-        onUpdate: (s) => {
-          if (bar.current) bar.current.style.transform = `scaleY(${s.progress})`;
-          setActive(Math.min(STEPS.length - 1, Math.floor(s.progress * STEPS.length)));
-        },
-      });
-    }, root);
-    return () => ctx.revert();
+    // GSAP/ScrollTrigger fora do carregamento inicial: o pin só é criado
+    // depois que o chunk da biblioteca chega. O conteúdo já está no HTML.
+    let cancelled = false;
+    let ctx: { revert: () => void } | undefined;
+
+    void import("@/lib/gsap").then(({ gsap, ScrollTrigger }) => {
+      if (cancelled) return;
+      ctx = gsap.context(() => {
+        st.current = ScrollTrigger.create({
+          trigger: pin.current,
+          start: "top top",
+          end: "+=320%",
+          pin: true,
+          anticipatePin: 1,
+          onUpdate: (s) => {
+            if (bar.current) bar.current.style.transform = `scaleY(${s.progress})`;
+            setActive(Math.min(STEPS.length - 1, Math.floor(s.progress * STEPS.length)));
+          },
+        });
+      }, root);
+    });
+    return () => {
+      cancelled = true;
+      ctx?.revert();
+      st.current = null;
+    };
   }, []);
 
   const goTo = (i: number) => {
