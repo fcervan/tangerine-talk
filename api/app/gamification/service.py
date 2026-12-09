@@ -22,6 +22,7 @@ from ..models import (
     UserStreakDay,
 )
 from ..models.base import utcnow, uuid7
+from ..notifications.service import notify
 from .schemas import MissionType
 
 XP_PER_LEVEL = 100
@@ -483,42 +484,116 @@ async def record_card_result(
     return xp, stat, badges
 
 
+LEAGUE_TIERS: tuple[str, ...] = ("bronze", "silver", "gold", "diamond")
+# Temporada = 4 semanas; a contagem começa numa segunda-feira fixa.
+SEASON_EPOCH = date(2026, 1, 5)
+SEASON_WEEKS = 4
+LEAGUE_PROMOTION_SLOTS = 3
+# Recompensa de fim de semana por posição na liga (XP de temporada).
+LEAGUE_REWARDS: tuple[int, ...] = (100, 60, 40)
+LEAGUE_PARTICIPATION_XP = 10
+
+
+def season_info(week_start: date) -> tuple[int, int]:
+    """Número da temporada (1-based) e a semana dentro dela (1–4)."""
+    offset = (week_start - SEASON_EPOCH).days // 7
+    season = offset // SEASON_WEEKS + 1
+    week_in_season = offset % SEASON_WEEKS + 1
+    return season, week_in_season
+
+
+def league_reward(rank: int | None) -> int:
+    """XP de recompensa pela posição final (pódio ou participação)."""
+    if rank is None:
+        return 0
+    if 1 <= rank <= len(LEAGUE_REWARDS):
+        return LEAGUE_REWARDS[rank - 1]
+    return LEAGUE_PARTICIPATION_XP
+
+
+async def _settle_previous_league(
+    session: AsyncSession, gam: UserGamification, week_start: date
+) -> UserLeagueWeek | None:
+    """Fecha a semana anterior: histórico, recompensa, promoção/queda.
+
+    O rank é contado na hora: quantos colegas da mesma divisão têm mais XP.
+    É aproximado (quem ainda não abriu o app nesta semana continua na contagem),
+    mas nunca paga a recompensa duas vezes: `user_league_weeks` é único por
+    usuário e semana.
+    """
+    existing = await session.scalar(
+        select(UserLeagueWeek).where(
+            UserLeagueWeek.user_id == gam.user_id,
+            UserLeagueWeek.week_start == week_start,
+        )
+    )
+    if existing is not None:
+        return existing
+
+    ahead = await session.scalar(
+        select(func.count())
+        .select_from(UserGamification)
+        .where(
+            UserGamification.league_tier == gam.league_tier,
+            UserGamification.league_week_start == week_start,
+            UserGamification.league_xp_this_week > gam.league_xp_this_week,
+        )
+    )
+    rank = 1 + int(ahead or 0)
+    tier_index = LEAGUE_TIERS.index(gam.league_tier)
+    promoted = rank <= LEAGUE_PROMOTION_SLOTS and tier_index < len(LEAGUE_TIERS) - 1
+    demoted = rank > 12 and tier_index > 0
+
+    week = UserLeagueWeek(
+        id=uuid7(),
+        user_id=gam.user_id,
+        week_start=week_start,
+        tier=gam.league_tier,
+        xp=gam.league_xp_this_week,
+        rank=rank,
+        promoted=promoted,
+        demoted=demoted,
+    )
+    session.add(week)
+
+    reward = league_reward(rank)
+    if reward:
+        gam.xp += reward
+    await notify(
+        session,
+        gam.user_id,
+        "league_week",
+        rank=rank,
+        reward=reward,
+        tier=gam.league_tier,
+        promoted=promoted,
+        demoted=demoted,
+        xp=gam.league_xp_this_week,
+    )
+    if promoted:
+        gam.league_tier = LEAGUE_TIERS[tier_index + 1]
+    elif demoted:
+        gam.league_tier = LEAGUE_TIERS[tier_index - 1]
+    return week
+
+
 async def ensure_weekly_league(session: AsyncSession, gam: UserGamification) -> None:
-    """Garante que a liga semanal está inicializada para a semana atual."""
+    """Garante a liga da semana atual, fechando a anterior se preciso."""
     today = _today()
     week_start = _week_start(today)
-    if gam.league_week_start != week_start:
-        # Nova semana: zera XP da semana e rank
-        gam.league_week_start = week_start
-        gam.league_xp_this_week = 0
-        gam.league_rank = None
+    if gam.league_week_start == week_start:
+        return
+    if gam.league_week_start is not None:
+        await _settle_previous_league(session, gam, gam.league_week_start)
+    gam.league_week_start = week_start
+    gam.league_xp_this_week = 0
+    gam.league_rank = None
 
 
 async def add_league_xp(session: AsyncSession, gam: UserGamification, xp: int) -> None:
     """Adiciona XP à liga semanal."""
     await ensure_weekly_league(session, gam)
     gam.league_xp_this_week += xp
-
-
-async def finalize_weekly_league(
-    session: AsyncSession, gam: UserGamification
-) -> UserLeagueWeek | None:
-    """Finaliza a semana anterior (chamado no início da nova semana)."""
-    today = _today()
-    last_week_start = _week_start(today - timedelta(days=1))
-    if gam.league_week_start == last_week_start:
-        return None  # já finalizada
-
-    week = UserLeagueWeek(
-        id=uuid7(),
-        user_id=gam.user_id,
-        week_start=last_week_start,
-        tier=gam.league_tier,
-        xp=gam.league_xp_this_week,
-        rank=gam.league_rank,
-    )
-    session.add(week)
-    return week
 
 
 async def generate_daily_missions(

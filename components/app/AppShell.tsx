@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 
 import { BoltIcon, CardsIcon, EarIcon, FlameIcon, HomeIcon, MicIcon, PenIcon, UserIcon, ArrowIcon } from "@/components/icons";
 import Mascot from "@/components/Mascot";
+import NotificationsBell from "./NotificationsBell";
 import { clearConsent } from "@/lib/analytics";
 import { apiFetch } from "@/lib/api";
 import { AVAILABLE_LOCALES, type TranslationKey } from "@/lib/i18n";
@@ -89,6 +90,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
         </nav>
 
         <div className="mt-auto space-y-3">
+          <div className="flex justify-end">
+            <NotificationsBell />
+          </div>
           <div className="rounded-[24px] bg-tangerine-tint p-5">
             <p className="eyebrow mb-2">{t("shell.dailyGoal")}</p>
             <p className="text-[14px] leading-relaxed text-body">
@@ -199,6 +203,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
           <Wordmark compact />
         </Link>
         <div className="flex items-center gap-3 text-[14px] font-semibold">
+          <NotificationsBell />
           <span className="flex items-center gap-1 text-tangerine-darker">
             <FlameIcon size={18} />
             {streak}

@@ -29,6 +29,7 @@ from .gamification.router import router as gamification_router
 from .generation.router import router as generation_router
 from .generation.worker import start_worker, stop_worker
 from .media.router import router as media_router
+from .notifications.router import router as notifications_router
 from .providers.router import router as providers_router
 from .qdrant.router import router as search_router
 from .qdrant.sync import start_outbox_worker, stop_outbox_worker
@@ -105,3 +106,4 @@ app.include_router(tutor_router)
 app.include_router(analytics_router)
 app.include_router(admin_router)
 app.include_router(search_router)
+app.include_router(notifications_router)

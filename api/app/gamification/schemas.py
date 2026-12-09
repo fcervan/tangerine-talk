@@ -124,6 +124,9 @@ class LeagueWeekOut(BaseModel):
     rank: int | None
     promoted: bool
     demoted: bool
+    # Temporada de 4 semanas e posição da semana dentro dela.
+    season: int = 1
+    season_week: int = 1
 
 
 class LeaderboardEntry(BaseModel):

@@ -43,6 +43,7 @@ from ..models import (
     UserErrorNote,
     UserExerciseAttempt,
     UserLessonProgress,
+    UserNotification,
 )
 from ..models.base import utcnow
 from ..providers.catalog import get_spec
@@ -502,6 +503,9 @@ async def delete_me(payload: DeleteMeIn, user: CurrentUser, session: SessionDep)
         delete(UserExerciseAttempt).where(UserExerciseAttempt.user_id == user.id)
     )
     await session.execute(delete(UserErrorNote).where(UserErrorNote.user_id == user.id))
+    await session.execute(
+        delete(UserNotification).where(UserNotification.user_id == user.id)
+    )
     await session.execute(delete(LearningProgram).where(LearningProgram.user_id == user.id))
     await session.execute(
         delete(CurriculumDocument).where(CurriculumDocument.user_id == user.id)

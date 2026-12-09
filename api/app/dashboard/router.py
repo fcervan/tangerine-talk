@@ -295,6 +295,12 @@ async def dashboard(user: CurrentUser, session: SessionDep) -> DashboardOut:
         ],
         badges=badges,
         league=DashboardLeagueOut(
+            season=gamification_service.season_info(gam.league_week_start)[0]
+            if gam.league_week_start
+            else 1,
+            season_week=gamification_service.season_info(gam.league_week_start)[1]
+            if gam.league_week_start
+            else 1,
             tier=LeagueTier(gam.league_tier),
             rank=my_rank,
             promotion_slots=LEAGUE_PROMOTION_SLOTS,

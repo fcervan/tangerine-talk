@@ -81,6 +81,8 @@ class DashboardLeagueEntryOut(BaseModel):
 class DashboardLeagueOut(BaseModel):
     tier: LeagueTier
     rank: int | None
+    season: int = 1
+    season_week: int = 1
     promotion_slots: int
     entries: list[DashboardLeagueEntryOut] = Field(default_factory=list)
 

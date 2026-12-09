@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.gamification.service import (
@@ -17,9 +18,12 @@ from app.gamification.service import (
     add_league_xp,
     ensure_weekly_league,
     get_or_create_gamification,
+    league_reward,
+    season_info,
     sm2_next,
     update_streak,
 )
+from app.models import UserLeagueWeek
 
 from .helpers import make_user
 
@@ -114,3 +118,43 @@ async def test_liga_zera_na_semana_nova_e_acumula_xp(session: AsyncSession) -> N
     await add_league_xp(session, gam, 10)
     await add_league_xp(session, gam, 5)
     assert gam.league_xp_this_week == 15
+
+
+def test_temporada_de_quatro_semanas() -> None:
+    assert season_info(date(2026, 1, 5)) == (1, 1)
+    assert season_info(date(2026, 1, 12)) == (1, 2)
+    assert season_info(date(2026, 2, 2)) == (2, 1)
+    assert league_reward(1) == 100
+    assert league_reward(3) == 40
+    assert league_reward(9) == 10
+    assert league_reward(None) == 0
+
+
+async def test_fim_de_semana_gera_historico_recompensa_e_promocao(
+    session: AsyncSession,
+) -> None:
+    user = await make_user(session, "temporada@example.com")
+    gam = await get_or_create_gamification(session, user.id)
+    last_week = _week_start(today() - timedelta(days=7))
+    gam.league_week_start = last_week
+    gam.league_xp_this_week = 80
+    gam.league_tier = "bronze"
+    await session.flush()
+    xp_before = gam.xp
+
+    await ensure_weekly_league(session, gam)
+    week = await session.scalar(
+        select(UserLeagueWeek).where(UserLeagueWeek.user_id == user.id)
+    )
+    assert week is not None
+    assert week.week_start == last_week
+    assert week.rank == 1
+    assert week.promoted is True
+    assert gam.league_tier == "silver"
+    assert gam.xp == xp_before + 100
+
+    # Rodar de novo na mesma semana não duplica recompensa nem histórico.
+    await ensure_weekly_league(session, gam)
+    total = await session.scalar(select(func.count()).select_from(UserLeagueWeek))
+    assert total == 1
+    assert gam.xp == xp_before + 100

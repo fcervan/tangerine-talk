@@ -20,6 +20,7 @@ import Mascot from "@/components/Mascot";
 import ProgressBar from "@/components/ui/ProgressBar";
 import type { DashboardMission } from "@/lib/api";
 import type { TranslationKey } from "@/lib/i18n";
+import { shareText } from "@/lib/share";
 
 import { useI18n } from "../LocaleProvider";
 import { useDashboard } from "../app/DashboardProvider";
@@ -103,6 +104,7 @@ function missionLabel(mission: DashboardMission, t: ReturnType<typeof useI18n>["
 export default function HomeDashboard() {
   const { t, locale } = useI18n();
   const { dashboard, loading, failed, reload } = useDashboard();
+  const [sharedBadge, setSharedBadge] = useState<string | null>(null);
   const [greeting, setGreeting] = useState<TranslationKey>("home.morning");
   const [renewHours, setRenewHours] = useState<number | null>(null);
 
@@ -366,6 +368,15 @@ export default function HomeDashboard() {
             <div className="mb-4 flex items-center gap-2">
               <TrophyIcon size={20} className="text-tangerine" />
               <h2 className="text-[18px] font-semibold">{t("home.league", { tier: tierName })}</h2>
+              {league ? (
+                <p className="text-[12px] text-body-light">
+                  {t("home.leagueSeason", {
+                    season: league.season,
+                    week: league.season_week,
+                  })}{" "}
+                  · {t("home.leagueReward")}
+                </p>
+              ) : null}
             </div>
             <ul className="space-y-1">
               {league?.entries.map((entry) => (
@@ -428,6 +439,28 @@ export default function HomeDashboard() {
                 >
                   {label.startsWith("badges.") ? badge.slug : label}
                 </span>
+                {badge.earned ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const name = label.startsWith("badges.") ? badge.slug : label;
+                      void shareText(
+                        t("home.shareBadgeTitle"),
+                        t("home.shareBadgeText", { badge: name }),
+                        `${window.location.origin}/`,
+                      ).then((result) => {
+                        if (result === "failed") return;
+                        setSharedBadge(badge.slug);
+                        window.setTimeout(() => setSharedBadge(null), 2000);
+                      });
+                    }}
+                    className="text-[11px] font-medium text-tangerine-dark underline decoration-tangerine-tint underline-offset-2 hover:text-tangerine focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+                  >
+                    {sharedBadge === badge.slug
+                      ? t("home.shared")
+                      : t("home.share")}
+                  </button>
+                ) : null}
               </div>
             );
           })}

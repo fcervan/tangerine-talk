@@ -177,6 +177,10 @@ async def get_current_league(user: CurrentUser, session: SessionDep) -> LeagueWe
     """Status da liga semanal atual."""
     gam = await service.get_or_create_gamification(session, user.id)
     await service.ensure_weekly_league(session, gam)
+    # O fechamento da semana anterior (histórico, recompensa, notificação)
+    # e o reset da atual precisam ser persistidos.
+    await session.commit()
+    season, season_week = service.season_info(gam.league_week_start or date.today())
     return LeagueWeekOut(
         week_start=gam.league_week_start or date.today(),
         tier=LeagueTier(gam.league_tier),
@@ -184,6 +188,8 @@ async def get_current_league(user: CurrentUser, session: SessionDep) -> LeagueWe
         rank=gam.league_rank,
         promoted=False,
         demoted=False,
+        season=season,
+        season_week=season_week,
     )
 
 
@@ -205,6 +211,8 @@ async def get_league_history(user: CurrentUser, session: SessionDep) -> list[Lea
             rank=r.rank,
             promoted=r.promoted,
             demoted=r.demoted,
+            season=service.season_info(r.week_start)[0],
+            season_week=service.season_info(r.week_start)[1],
         )
         for r in rows
     ]
@@ -223,6 +231,7 @@ async def get_leaderboard(
     # Busca usuários da mesma tier e semana
     gam = await service.get_or_create_gamification(session, user.id)
     await service.ensure_weekly_league(session, gam)
+    await session.commit()
 
     rows = await session.execute(
         select(UserGamification, User.name)

@@ -368,6 +368,19 @@ export interface RoleplayScenario {
   description_key: string;
 }
 
+export interface AppNotification {
+  id: string;
+  kind: string;
+  data: Record<string, unknown>;
+  read: boolean;
+  created_at: string;
+}
+
+export interface NotificationList {
+  unread: number;
+  items: AppNotification[];
+}
+
 export interface ContentSummary {
   languages: {
     target_language: string;
@@ -602,6 +615,8 @@ export interface Dashboard {
   league: {
     tier: "bronze" | "silver" | "gold" | "diamond";
     rank: number | null;
+    season: number;
+    season_week: number;
     promotion_slots: number;
     entries: DashboardLeagueEntry[];
   };

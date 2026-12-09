@@ -24,6 +24,7 @@ from .gamification import (
     UserSRSItem,
     UserStreakDay,
 )
+from .notifications import UserNotification
 from .program import (
     CurriculumDocument,
     GenerationJob,
@@ -62,6 +63,7 @@ __all__ = [
     "UserLeagueWeek",
     "UserLessonProgress",
     "UserMission",
+    "UserNotification",
     "UserSRSItem",
     "UserStreakDay",
     "WebVital",
