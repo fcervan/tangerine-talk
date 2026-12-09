@@ -112,3 +112,10 @@ volumes:
   api_storage:
   qdrant_storage:
   redis_data:
+networks:
+  # Sub-rede explícita: em máquinas com muitos projetos o pool de endereços do
+  # Docker esgota e a rede padrão falha ao ser criada.
+  default:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
