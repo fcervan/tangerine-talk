@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { apiFetch, type LearningProgram, type ProviderList } from "@/lib/api";
 import type { TranslationKey } from "@/lib/i18n";
@@ -43,13 +43,27 @@ function needsProviderFix(error: string | null): boolean {
   );
 }
 
-export default function ProgramProgress() {
+export default function ProgramProgress({
+  onPendingChange,
+  onFinished,
+  className = "mt-6",
+}: {
+  /** Avisa a home se há programa em fila/gerando (para o estado da trilha). */
+  onPendingChange?: (pending: boolean) => void;
+  /** Chamado quando o último programa pendente termina (sucesso ou falha). */
+  onFinished?: () => void;
+  className?: string;
+} = {}) {
   const { t } = useI18n();
   const [programs, setPrograms] = useState<LearningProgram[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const [providerLabels, setProviderLabels] = useState<Record<string, string>>({});
+  // Callbacks em ref: mudar a props não reinicia o polling.
+  const callbacks = useRef({ onPendingChange, onFinished, pending: false });
+  callbacks.current.onPendingChange = onPendingChange;
+  callbacks.current.onFinished = onFinished;
 
   useEffect(() => {
     let active = true;
@@ -79,11 +93,24 @@ export default function ProgramProgress() {
         const data = await apiFetch<LearningProgram[]>("/me/programs");
         if (!active) return;
         setPrograms(data);
-        if (data.some((program) => PENDING.has(program.status))) {
+        const pending = data.some((program) => PENDING.has(program.status));
+        if (callbacks.current.pending && !pending) {
+          callbacks.current.onFinished?.();
+        }
+        if (callbacks.current.pending !== pending) {
+          callbacks.current.pending = pending;
+          callbacks.current.onPendingChange?.(pending);
+        }
+        if (pending) {
           timer = window.setTimeout(() => void load(), POLL_MS);
         }
       } catch {
-        if (active) setPrograms([]);
+        if (!active) return;
+        setPrograms([]);
+        if (callbacks.current.pending) {
+          callbacks.current.pending = false;
+          callbacks.current.onPendingChange?.(false);
+        }
       }
     }
 
@@ -112,7 +139,7 @@ export default function ProgramProgress() {
   if (!programs || programs.length === 0) return null;
 
   return (
-    <section className="card mt-6 p-6 sm:p-8">
+    <section className={`card p-6 sm:p-8 ${className}`.trim()}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-lg font-semibold text-ink">{t("app.generationTitle")}</h2>
         <p className="text-xs text-body">{t("app.generationHelp")}</p>

@@ -1,12 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import {
   ApiError,
   apiFetch,
-  jsonBody,
-  type CompleteResult,
   type Curriculum,
   type CurriculumLessonDetail,
   type Deck,
@@ -19,11 +18,6 @@ import { useI18n } from "./LocaleProvider";
 import AdminContent from "./AdminContent";
 import UserDecks from "./UserDecks";
 import Stars from "./ui/Stars";
-
-interface Notice {
-  text: string;
-  ok: boolean;
-}
 
 const STATUS_KEY: Record<string, TranslationKey> = {
   locked: "curriculum.locked",
@@ -39,9 +33,10 @@ export default function CurriculumPanel() {
   const [decks, setDecks] = useState<DeckList | null>(null);
   const [lesson, setLesson] = useState<CurriculumLessonDetail | null>(null);
   const [openDeck, setOpenDeck] = useState<Deck | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [previewFor, setPreviewFor] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [error, setError] = useState(false);
-  const [notice, setNotice] = useState<Notice | null>(null);
   const [isOwner, setIsOwner] = useState(false);
 
   async function load(target: string) {
@@ -90,52 +85,44 @@ export default function CurriculumPanel() {
   function choose(target: string) {
     setSelected(target);
     setLesson(null);
+    setPreviewFor(null);
     setOpenDeck(null);
-    setNotice(null);
     void load(target);
   }
 
-  async function openLesson(id: string) {
-    setNotice(null);
-    setError(false);
+  /**
+   * Prévia inline da lição: abre logo abaixo da própria lição, não no fim da
+   * página (lá o clique parecia não fazer nada).
+   */
+  async function togglePreview(id: string) {
+    setPreviewError(null);
+    if (previewFor === id) {
+      setPreviewFor(null);
+      setLesson(null);
+      return;
+    }
+    setPreviewFor(id);
+    setLesson(null);
+    setPreviewLoading(true);
     try {
       setLesson(await apiFetch<CurriculumLessonDetail>(`/curriculum/lessons/${id}`));
     } catch (err) {
-      if (err instanceof ApiError && err.status === 403) {
-        setNotice({ text: t("curriculum.blocked"), ok: false });
-      } else {
-        setError(true);
-      }
-    }
-  }
-
-  async function complete() {
-    if (lesson === null) return;
-    setBusy(true);
-    setError(false);
-    try {
-      const result = await apiFetch<CompleteResult>(
-        `/curriculum/lessons/${lesson.id}/complete`,
-        { method: "POST", body: jsonBody({}) },
+      setPreviewError(
+        err instanceof ApiError && err.status === 403
+          ? t("curriculum.blocked")
+          : t("curriculum.error"),
       );
-      setNotice({
-        text:
-          result.status === "completed"
-            ? t("curriculum.completedNotice", { xp: result.xp_earned })
-            : t("curriculum.alreadyCompleted"),
-        ok: true,
-      });
-      setLesson({ ...lesson, status: "completed" });
-      await load(selected);
-    } catch {
-      setError(true);
     } finally {
-      setBusy(false);
+      setPreviewLoading(false);
     }
+    requestAnimationFrame(() => {
+      document
+        .getElementById(`preview-${id}`)
+        ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
   }
 
   async function showDeck(deck: Deck) {
-    setNotice(null);
     if (openDeck?.id === deck.id) {
       setOpenDeck(null);
       return;
@@ -184,14 +171,6 @@ export default function CurriculumPanel() {
           {t("curriculum.error")}
         </p>
       )}
-      {notice && (
-        <p
-          aria-live="polite"
-          className={`mt-5 rounded-xl px-4 py-3 text-sm ${notice.ok ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}
-        >
-          {notice.text}
-        </p>
-      )}
 
       {curriculum === null ? (
         <p className="mt-8 text-sm text-body">{t("common.loading")}</p>
@@ -221,102 +200,128 @@ export default function CurriculumPanel() {
                   </div>
 
                   <ul className="mt-4 grid gap-2">
-                    {unit.lessons.map((item) => (
-                      <li
-                        key={item.id}
-                        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-mist px-4 py-3"
-                      >
-                        <div>
-                          <p className="flex items-center gap-2 text-sm font-medium text-ink">
-                            {item.title}
-                            {item.status === "completed" ? (
-                              <Stars value={item.stars ?? 0} size={12} />
-                            ) : null}
-                          </p>
-                          <p className="mt-0.5 text-xs text-body">
-                            {item.exercise_count} {t("curriculum.exercises")} ·{" "}
-                            {item.xp_reward} XP · {t(STATUS_KEY[item.status])}
-                            {item.accuracy != null
-                              ? ` · ${t("curriculum.accuracy", { value: item.accuracy })}`
-                              : ""}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => void openLesson(item.id)}
-                          disabled={item.status === "locked"}
-                          className={buttonClass}
-                        >
-                          {t("curriculum.open")}
-                        </button>
-                      </li>
-                    ))}
+                    {unit.lessons.map((item) => {
+                      const previewOpen = previewFor === item.id;
+                      const locked = item.status === "locked";
+                      return (
+                        <li key={item.id} className="rounded-2xl bg-mist">
+                          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                            <div>
+                              <p className="flex items-center gap-2 text-sm font-medium text-ink">
+                                {item.title}
+                                {item.status === "completed" ? (
+                                  <Stars value={item.stars ?? 0} size={12} />
+                                ) : null}
+                              </p>
+                              <p className="mt-0.5 text-xs text-body">
+                                {item.exercise_count} {t("curriculum.exercises")} ·{" "}
+                                {item.xp_reward} XP · {t(STATUS_KEY[item.status])}
+                                {item.accuracy != null
+                                  ? ` · ${t("curriculum.accuracy", { value: item.accuracy })}`
+                                  : ""}
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              {locked ? (
+                                <button type="button" disabled className={buttonClass}>
+                                  {t("curriculum.start")}
+                                </button>
+                              ) : (
+                                <Link
+                                  href={`/lesson/${item.id}`}
+                                  className="rounded-pill bg-tangerine px-4 py-2 text-xs font-semibold text-white transition hover:bg-tangerine-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+                                >
+                                  {t("curriculum.start")}
+                                </Link>
+                              )}
+                              <button
+                                id={`preview-button-${item.id}`}
+                                type="button"
+                                onClick={() => void togglePreview(item.id)}
+                                aria-expanded={previewOpen}
+                                aria-controls={
+                                  previewOpen ? `preview-${item.id}` : undefined
+                                }
+                                className={buttonClass}
+                              >
+                                {previewOpen
+                                  ? t("curriculum.close")
+                                  : t("curriculum.previewOpen")}
+                              </button>
+                            </div>
+                          </div>
+
+                          {previewOpen ? (
+                            <div
+                              id={`preview-${item.id}`}
+                              aria-live="polite"
+                              className="border-t border-line px-4 py-4"
+                            >
+                              {previewLoading ? (
+                                <p className="text-sm text-body">
+                                  {t("curriculum.loadingPreview")}
+                                </p>
+                              ) : previewError ? (
+                                <p role="alert" className="text-sm text-red-700">
+                                  {previewError}
+                                </p>
+                              ) : lesson && lesson.id === item.id ? (
+                                <>
+                                  <p className="text-xs text-body">
+                                    {t("curriculum.preview")}
+                                  </p>
+                                  <h3 className="mt-3 text-xs font-semibold uppercase tracking-wide text-body">
+                                    {t("curriculum.items")}
+                                  </h3>
+                                  <ul className="mt-2 grid gap-2 sm:grid-cols-2">
+                                    {lesson.items.map((entry) => (
+                                      <li
+                                        key={entry.id}
+                                        className="rounded-2xl bg-white px-4 py-3"
+                                      >
+                                        <p className="text-sm font-medium text-ink">
+                                          {entry.front_text}
+                                        </p>
+                                        <p className="mt-0.5 text-xs text-body">
+                                          {entry.gloss} · {entry.gloss_locale}
+                                        </p>
+                                      </li>
+                                    ))}
+                                  </ul>
+
+                                  <h3 className="mt-4 text-xs font-semibold uppercase tracking-wide text-body">
+                                    {t("curriculum.lessons")}
+                                  </h3>
+                                  <ol className="mt-2 grid gap-2">
+                                    {lesson.exercises.map((exercise) => (
+                                      <li
+                                        key={exercise.id}
+                                        className="rounded-2xl border border-line bg-white px-4 py-3"
+                                      >
+                                        <p className="text-[11px] font-medium uppercase tracking-wide text-tangerine-dark">
+                                          {exercise.type}
+                                        </p>
+                                        <p className="mt-1 text-sm text-ink">
+                                          {exercise.prompt}
+                                        </p>
+                                        <p className="mt-0.5 text-xs text-body">
+                                          {exercise.answer}
+                                          {exercise.options &&
+                                            ` · ${exercise.options.join(" / ")}`}
+                                        </p>
+                                      </li>
+                                    ))}
+                                  </ol>
+                                </>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </li>
+                      );
+                    })}
                   </ul>
                 </article>
               ))}
-            </section>
-          )}
-
-          {lesson && (
-            <section className="card mt-6 p-5 sm:p-6" aria-live="polite">
-              <h2 className="text-lg font-semibold text-ink">{lesson.title}</h2>
-              <p className="mt-1 text-xs text-body">{t("curriculum.preview")}</p>
-
-              <h3 className="mt-5 text-xs font-semibold uppercase tracking-wide text-body">
-                {t("curriculum.items")}
-              </h3>
-              <ul className="mt-2 grid gap-2 sm:grid-cols-2">
-                {lesson.items.map((item) => (
-                  <li key={item.id} className="rounded-2xl bg-mist px-4 py-3">
-                    <p className="text-sm font-medium text-ink">{item.front_text}</p>
-                    <p className="mt-0.5 text-xs text-body">
-                      {item.gloss} · {item.gloss_locale}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-
-              <h3 className="mt-5 text-xs font-semibold uppercase tracking-wide text-body">
-                {t("curriculum.lessons")}
-              </h3>
-              <ol className="mt-2 grid gap-2">
-                {lesson.exercises.map((exercise) => (
-                  <li key={exercise.id} className="rounded-2xl border border-line px-4 py-3">
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-tangerine-dark">
-                      {exercise.type}
-                    </p>
-                    <p className="mt-1 text-sm text-ink">{exercise.prompt}</p>
-                    <p className="mt-0.5 text-xs text-body">
-                      {exercise.answer}
-                      {exercise.options && ` · ${exercise.options.join(" / ")}`}
-                    </p>
-                  </li>
-                ))}
-              </ol>
-
-              <div className="mt-5 flex flex-wrap gap-2">
-                <a
-                  href={`/lesson/${lesson.id}`}
-                  className="rounded-pill bg-tangerine px-5 py-2 text-sm font-semibold text-white transition hover:bg-tangerine-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
-                >
-                  Iniciar lição
-                </a>
-                <button
-                  type="button"
-                  onClick={() => void complete()}
-                  disabled={busy || lesson.status === "completed"}
-                  className={buttonClass}
-                >
-                  {busy ? t("curriculum.completing") : t("curriculum.complete")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLesson(null)}
-                  className={buttonClass}
-                >
-                  {t("curriculum.close")}
-                </button>
-              </div>
             </section>
           )}
 

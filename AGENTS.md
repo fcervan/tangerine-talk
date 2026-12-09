@@ -154,7 +154,7 @@ components/
   LenisProvider.tsx     # smooth scroll com lenis + GSAP importados sob demanda
   LocaleProvider.tsx    # useI18n(): locale, t(), setLocale()
   LocaleSwitcher.tsx    # seletor pt-BR/en-US
-  LoginForm.tsx, InviteForm.tsx, OnboardingWizard.tsx, AppDashboard.tsx
+  LoginForm.tsx, InviteForm.tsx, OnboardingWizard.tsx
   ProvidersPanel.tsx, CurriculumPanel.tsx, LessonPlayer.tsx
   lesson/                # Speaking, Listening, Writing, Testing, áudio, gravação/STT
   mockups/              # Speaking, Listening, Writing, Testing, Waveform
@@ -392,6 +392,19 @@ A home **nunca** cita o motor — só os idiomas.
 30. **Texto crítico do Hero fica estático:** o parágrafo do Hero não entra em
     `motion.p`; animar opacidade atrasava o LCP mobile até o JS hidratar
     (3,4 s → 2,3 s). Mantenha o texto visível no SSR.
+31. **Progresso da geração na home:** o painel (`components/ProgramProgress.tsx`)
+    fica no `/app` logo abaixo do hero e lista **todos** os programas dos idiomas
+    estudados (gerando + na fila). Ele avisa a home por callbacks: enquanto há
+    programa pendente a trilha vazia diz "gerando" e o CTA do hero vira
+    "Programa em preparação" (sem lição, `/fala` abriria vazia); ao terminar, a
+    home recarrega o dashboard. Não monte o painel só em telas legadas: o
+    `AppDashboard.tsx` antigo era código morto e foi removido.
+32. **Trilha: abrir lição é link, prévia é inline:** em `/curriculum` o botão
+    "Iniciar lição" navega para `/lesson/{id}` (o player). A prévia é ação
+    secundária e renderiza **logo abaixo da própria lição**, com carregamento e
+    erro no mesmo lugar. Não volte a renderizar a prévia no fim da página: o
+    clique parecia não fazer nada. "Concluir lição" pelo painel foi removido de
+    propósito — conclusão e XP só vêm do player.
 
 ---
 
@@ -429,7 +442,7 @@ Roadmap **sugerido** — o que ainda não está fechado:
      fora do seed)
    - seed tolerante: item órfão (sem lição) é ignorado em vez de derrubar o seed
    - pré-requisito entre unidades, glossas resolvidas pelo `ui_language`, progresso por usuário em export/exclusão
-   - tela `/curriculum` com prévia da lição e baralhos; pendente: painel para criar decks próprios e importação
+   - tela `/curriculum`: "Iniciar lição" abre o player e a prévia inline; baralhos oficiais e decks próprios com importação
 7. ✅ **Provedores de IA e multiusuário** — Fase 2 entregue
    - BYOK por usuário (Fernet), teste de conexão, modo offline
    - **credencial ≠ rota**: chave por provedor (`provider_credentials`) e rota por

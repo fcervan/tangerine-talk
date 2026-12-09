@@ -23,6 +23,7 @@ import type { TranslationKey } from "@/lib/i18n";
 import { shareText } from "@/lib/share";
 
 import { useI18n } from "../LocaleProvider";
+import ProgramProgress from "../ProgramProgress";
 import { useDashboard } from "../app/DashboardProvider";
 import Stars from "../ui/Stars";
 
@@ -105,6 +106,7 @@ export default function HomeDashboard() {
   const { t, locale } = useI18n();
   const { dashboard, loading, failed, reload } = useDashboard();
   const [sharedBadge, setSharedBadge] = useState<string | null>(null);
+  const [generating, setGenerating] = useState(false);
   const [greeting, setGreeting] = useState<TranslationKey>("home.morning");
   const [renewHours, setRenewHours] = useState<number | null>(null);
 
@@ -176,15 +178,24 @@ export default function HomeDashboard() {
             <p className="mt-3 max-w-md text-[16px] leading-relaxed">
               {goalDone ? t("home.goalDoneSubtitle") : t("home.goalSubtitle")}
             </p>
-            <Link
-              href={practiceHref(dashboard?.next_lesson.skill)}
-              className="mt-6 inline-flex items-center gap-4 rounded-pill bg-white py-2 pl-6 pr-2 text-[15px] font-semibold text-tangerine-darker shadow-lift transition-transform hover:scale-[1.04] active:scale-[0.96]"
-            >
-              {t("home.continueLesson")}
-              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-tangerine text-white">
-                <ArrowIcon size={18} />
+            {dashboard?.next_lesson.lesson_id ? (
+              <Link
+                href={practiceHref(dashboard.next_lesson.skill)}
+                className="mt-6 inline-flex items-center gap-4 rounded-pill bg-white py-2 pl-6 pr-2 text-[15px] font-semibold text-tangerine-darker shadow-lift transition-transform hover:scale-[1.04] active:scale-[0.96]"
+              >
+                {t("home.continueLesson")}
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-tangerine text-white">
+                  <ArrowIcon size={18} />
+                </span>
+              </Link>
+            ) : (
+              <span className="mt-6 inline-flex items-center gap-4 rounded-pill bg-white/70 py-2 pl-6 pr-2 text-[15px] font-semibold text-tangerine-darker">
+                {t("home.programPreparing")}
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-tangerine-tint text-tangerine-dark">
+                  <ArrowIcon size={18} />
+                </span>
               </span>
-            </Link>
+            )}
           </div>
           <Mascot
             size={140}
@@ -192,6 +203,9 @@ export default function HomeDashboard() {
           />
         </div>
       </section>
+
+      {/* ── Geração em andamento: um cartão por idioma estudado ──────────── */}
+      <ProgramProgress className="" onPendingChange={setGenerating} onFinished={reload} />
 
       {/* ── Stats ─────────────────────────────────────────────────────── */}
       <section className="grid gap-4 sm:grid-cols-3">
@@ -330,7 +344,9 @@ export default function HomeDashboard() {
               </ol>
             </>
           ) : (
-            <p className="py-8 text-center text-sm text-body">{t("home.noUnits")}</p>
+            <p className="py-8 text-center text-sm text-body">
+              {generating ? t("home.generatingProgram") : t("home.noUnits")}
+            </p>
           )}
         </div>
 

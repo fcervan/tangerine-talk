@@ -214,7 +214,7 @@ sem duplicar exercícios.
 
 O progresso de lição e as tentativas por habilidade entram em `GET /me/export` e
 são apagados em `DELETE /me`.
-A tela `/curriculum` mostra a trilha, uma prévia da lição e os baralhos.
+A tela `/curriculum` mostra a trilha: "Iniciar lição" abre o player e a prévia abre inline na própria lição, além dos baralhos oficiais e dos decks próprios.
 
 ### Home e telas por habilidade
 
@@ -229,7 +229,7 @@ layout shift da home e adianta o LCP.
 
 | Tela | Arquivo | O que faz |
 |---|---|---|
-| `/app` | `components/home/HomeDashboard.tsx` | saudação, meta de XP, sequência, trilha, missões, liga e selos |
+| `/app` | `components/home/HomeDashboard.tsx` | saudação, meta de XP, sequência, progresso da geração do programa por idioma, trilha, missões, liga e selos |
 | `/fala` | `components/practice/SpeakingPractice.tsx` | ouve o modelo, grava, recebe nota por palavra e revisa os erros |
 | `/escuta` | `components/practice/ListeningPractice.tsx` | toca o áudio (com "mais devagar"), escolhe ou digita |
 | `/escrita` | `components/practice/WritingPractice.tsx` | peças para montar a frase (`sentence_tiles`/`order_words`) ou texto aberto com correção estruturada (score, ajustes e texto corrigido) |
