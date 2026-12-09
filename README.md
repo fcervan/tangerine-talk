@@ -202,6 +202,8 @@ sem duplicar exercícios.
 | `GET /me/session?skill=speaking` | fila de exercícios de uma habilidade; avança de lição e devolve `completed: true` quando não há exercício novo |
 | `GET /me/session?skill=speaking&replay={lesson_id}` | revisão de uma lição concluída (estrelas), sem XP nem missão |
 | `GET /me/dashboard` | tudo o que a home mostra: streak, XP do dia/semana, trilha, missões, selos e liga |
+| `GET /me/certificates` · `POST /me/certificates` | certificados emitidos e níveis concluídos prontos para emitir |
+| `GET /certificates/verify/{code}` | verificação pública do certificado pelo código impresso |
 | `GET /me/notifications` · `POST /me/notifications/{id}/read` · `POST /me/notifications/read-all` | inbox interno (ex.: fechamento da liga) |
 | `GET /me/errors` · `POST /me/errors/{id}/resolve` | caderno de erros: exercícios errados com contexto e resolução manual |
 | `GET /me/progress` | acerto, tentativas e tempo médio por habilidade |
@@ -572,7 +574,7 @@ docker compose --profile web up -d --build   # http://localhost:3110
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (266 testes)
+cd api && uv run pytest -q            # backend (269 testes)
 cd api && uv run ruff check . && uv run mypy app
 npx playwright test                   # E2E (front :3000 + API :8010)
 ```
@@ -721,8 +723,9 @@ api/
                   0015 cartas de baralhos próprios + SRS ·
                   0016 Azure Speech no catálogo de provedores ·
                   0017 caderno de erros do aluno ·
-                  0018 inbox de notificações
-  tests/          266 testes, incluindo isolamento entre usuários
+                  0018 inbox de notificações ·
+                  0019 certificados por idioma e nível
+  tests/          269 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote e pacote estático de imagens dos exercícios
@@ -937,8 +940,8 @@ dados pessoais) e verificação de segredos no CI.
 | 14 | **Notificações push** (lembrete de prática) | 🟨 inbox no app + lembrete do navegador (19h, com o app aberto); push externo não configurado | P2 |
 | 14 | Compartilhar conquistas | ✅ Web Share/copiar link nos selos conquistados | P2 |
 | 14 | Ligas com temporadas/recompensas | ✅ temporadas de 4 semanas, XP de pódio, promoção/queda e histórico | P2 |
-| 15 | **Certificados** | ⬜ TODO | P2 |
-| 15 | Múltiplos idiomas simultâneos | ⬜ TODO | P2 |
+| 15 | **Certificados** | ✅ emissão por nível concluído, página imprimível e verificação pública | P2 |
+| 15 | Múltiplos idiomas simultâneos | ✅ troca do idioma ativo no menu da conta (programas por idioma já existentes) | P2 |
 
 > **Legenda**: ⬜ TODO = não iniciado | 🟡 WIP = em progresso | ✅ DONE = concluído
 

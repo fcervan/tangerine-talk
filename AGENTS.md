@@ -31,7 +31,7 @@ habilidade** (fala, escuta, escrita, testes) com pontuação determinística
 (sem LLM), progresso por tentativa e missões por habilidade; **enunciado do
 player bilíngue** (instrução montada no front a partir da glosa, `translation`
 como Escrita e "mostrar a resposta" só no flashcard).
-266 testes passam (incluindo isolamento entre usuários).
+269 testes passam (incluindo isolamento entre usuários).
 **Performance (Fase 9):** landing em 165 kB de First Load JS com GSAP/Lenis sob
 demanda, Web Vitals com opt-in (sem dados pessoais), copy da landing em
 `landing.*` (pt-BR/en-US) e 11 testes E2E.
@@ -73,7 +73,7 @@ npx tsc --noEmit                              # front
 
 cd api
 uv sync                                        # instala o backend
-uv run pytest -q                               # 266 testes
+uv run pytest -q                               # 269 testes
 uv run ruff check . && uv run mypy app
 uv run alembic upgrade head                    # aplica migrações no MySQL
 uv run python -m app.cli create-owner --help   # bootstrap do owner
@@ -202,6 +202,7 @@ api/
                          # 0016 Azure Speech no catálogo de provedores
                          # 0017 caderno de erros do aluno
                          # 0018 inbox de notificações
+                         # 0019 certificados por idioma e nível
   tests/                # SQLite em memória + httpx assíncrono
   scripts/              # e2e_imagem.py (fluxo HTTP do papel `image`)
 scripts/                # validação no browser (papéis, exercício de imagem, overflow,
@@ -495,9 +496,11 @@ Roadmap **sugerido** — o que ainda não está fechado:
     - ✅ Compartilhar conquistas (Web Share / copiar link)
     - ✅ Ligas com temporadas de 4 semanas, XP de pódio, promoção/queda e histórico
 
-15. ⬜ **Certificados & Avançado** (Fase 15)
-    - Certificados de conclusão
-    - Múltiplos idiomas simultâneos
+15. ✅ **Certificados & Avançado** — Fase 15 entregue
+    - Certificados em `/certificado`: emissão por nível concluído, versão
+      imprimível e verificação pública em `/verificar/{code}`
+    - Múltiplos idiomas simultâneos: troca do idioma ativo no menu da conta
+      (usa `study_languages` e os programas por idioma do onboarding)
 
 **Decisões ainda abertas:** modelo de embedding (BGE-M3 vs. OpenAI) e tratamento da Fala offline (sem nota vs. alinhamento local). **Fechadas:** TTS/STT no Azure Speech, pronúncia determinística com IPA (espeak-ng, sem depender de Speechace), voz em toque-para-falar + mãos livres (full-duplex fora do MVP), idiomas da interface (pt-BR + en-US, extensível), idioma alvo genérico e par igual = deck monolingual. Detalhes em `docs/arquitetura-e-tecnologias.md` §13.
 
