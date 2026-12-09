@@ -101,6 +101,9 @@ class MeUpdateIn(BaseModel):
     # Só a interface muda por aqui. O idioma alvo é definido no onboarding.
     ui_language: Locale | None = None
     settings: dict[str, object] | None = None
+    # Troca do idioma ativo quando estuda mais de um (precisa estar em
+    # `study_languages`).
+    target_language: str | None = Field(default=None, max_length=35)
 
 
 class InferenceCredentialIn(BaseModel):

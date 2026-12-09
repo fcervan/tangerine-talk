@@ -72,3 +72,24 @@ body {
   .anim-pop { animation: none; }
   .anim-pop { opacity: 0; }
 }
+
+
+/* Impressão do certificado: só o documento fica no papel. */
+@media print {
+  aside,
+  header,
+  nav,
+  footer,
+  .no-print {
+    display: none !important;
+  }
+  .app-content {
+    margin-left: 0 !important;
+    padding: 0 !important;
+  }
+  .certificate {
+    border: 2px solid #111 !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+}

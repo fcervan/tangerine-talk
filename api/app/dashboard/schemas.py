@@ -91,6 +91,8 @@ class DashboardOut(BaseModel):
     user_name: str
     ui_language: str
     target_language: str | None
+    # Idiomas em estudo: o cabeçalho troca o ativo sem passar pelo onboarding.
+    study_languages: list[str] = Field(default_factory=list)
     streak: DashboardStreakOut
     xp: DashboardXpOut
     unit: DashboardUnitOut | None = None

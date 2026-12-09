@@ -30,5 +30,6 @@ export const config = {
     "/progresso",
     "/placement",
     "/roleplay",
+    "/certificado",
   ],
 };

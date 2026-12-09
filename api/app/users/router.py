@@ -29,7 +29,7 @@ from ..auth.schemas import (
 from ..config import settings
 from ..generation.schemas import CurriculumOutline
 from ..generation.service import create_program, deactivate_user_programs, latest_job
-from ..i18n import exercise_mode
+from ..i18n import exercise_mode, normalize_locale
 from ..mail import send_invite
 from ..models import (
     AuthSession,
@@ -68,6 +68,22 @@ async def update_me(payload: MeUpdateIn, user: CurrentUser, session: SessionDep)
         user.ui_language = payload.ui_language
     if payload.settings is not None:
         user.settings = dict(payload.settings)
+    if payload.target_language is not None:
+        try:
+            language = normalize_locale(payload.target_language)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        studied = list(user.study_languages or [])
+        same_base = any(
+            item == language or item.split("-", 1)[0] == language.split("-", 1)[0]
+            for item in studied
+        )
+        if not same_base:
+            raise HTTPException(
+                status_code=422,
+                detail="Escolha um idioma que você estuda no onboarding.",
+            )
+        user.target_language = language
     await session.commit()
     return user
 

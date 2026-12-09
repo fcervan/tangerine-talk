@@ -1,6 +1,7 @@
 """Modelos registrados na metadata (importados pelo Alembic)."""
 
 from .analytics import WebVital
+from .certificates import Certificate
 from .content import (
     ContentOutbox,
     Deck,
@@ -37,6 +38,7 @@ from .user import AuthSession, Invite, User
 
 __all__ = [
     "AuthSession",
+    "Certificate",
     "ContentOutbox",
     "CurriculumDocument",
     "Deck",

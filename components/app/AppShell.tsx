@@ -8,8 +8,8 @@ import { BoltIcon, CardsIcon, EarIcon, FlameIcon, HomeIcon, MicIcon, PenIcon, Us
 import Mascot from "@/components/Mascot";
 import NotificationsBell from "./NotificationsBell";
 import { clearConsent } from "@/lib/analytics";
-import { apiFetch } from "@/lib/api";
-import { AVAILABLE_LOCALES, type TranslationKey } from "@/lib/i18n";
+import { apiFetch, jsonBody } from "@/lib/api";
+import { AVAILABLE_LOCALES, languageName, type TranslationKey } from "@/lib/i18n";
 
 import { useI18n } from "../LocaleProvider";
 import { useDashboard } from "./DashboardProvider";
@@ -41,7 +41,7 @@ function isActive(pathname: string, href: string): boolean {
 
 export default function AppShell({ children }: { children: ReactNode }) {
   const { t, locale, setLocale } = useI18n();
-  const { dashboard, loading } = useDashboard();
+  const { dashboard, loading, reload } = useDashboard();
   const pathname = usePathname() ?? "";
   const router = useRouter();
 
@@ -129,11 +129,41 @@ export default function AppShell({ children }: { children: ReactNode }) {
               >
                 {t("nav.curriculum")}
               </Link>
+              {dashboard && dashboard.study_languages.length > 1 ? (
+                <label className="mt-1 block border-t border-line px-3 pt-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-body-light">
+                  {t("nav.activeLanguage")}
+                  <select
+                    value={dashboard.target_language ?? ""}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      void apiFetch("/me", {
+                        method: "PATCH",
+                        body: jsonBody({ target_language: next }),
+                      })
+                        .then(() => reload())
+                        .then(() => router.refresh());
+                    }}
+                    className="mt-1 w-full rounded-xl border border-line bg-white px-2 py-2 text-[14px] font-normal normal-case tracking-normal text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+                  >
+                    {dashboard.study_languages.map((code) => (
+                      <option key={code} value={code}>
+                        {languageName(locale, code)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
               <Link
                 href="/roleplay"
                 className="block rounded-xl px-3 py-2 text-[14px] text-body hover:bg-mist hover:text-ink"
               >
                 {t("nav.roleplay")}
+              </Link>
+              <Link
+                href="/certificado"
+                className="block rounded-xl px-3 py-2 text-[14px] text-body hover:bg-mist hover:text-ink"
+              >
+                {t("nav.certificates")}
               </Link>
               <Link
                 href="/revisao"
@@ -216,7 +246,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       </header>
 
       {/* ── Conteúdo ──────────────────────────────────────────────────── */}
-      <div className="px-5 pb-28 pt-6 lg:ml-[248px] lg:px-10 lg:pb-12 lg:pt-10">
+      <div className="app-content px-5 pb-28 pt-6 lg:ml-[248px] lg:px-10 lg:pb-12 lg:pt-10">
         <div className="mx-auto max-w-[1100px]">{children}</div>
       </div>
 

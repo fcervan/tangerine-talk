@@ -309,6 +309,27 @@ export interface Deck {
   cards?: DeckCard[];
 }
 
+export interface Certificate {
+  id: string;
+  language: string;
+  level: string;
+  code: string;
+  issued_at: string;
+}
+
+export interface CertificateList {
+  earned: Certificate[];
+  available: { language: string; level: string }[];
+}
+
+export interface CertificateVerification {
+  valid: boolean;
+  holder?: string | null;
+  language?: string | null;
+  level?: string | null;
+  issued_at?: string | null;
+}
+
 export interface ErrorNote {
   id: string;
   exercise_id: string;
@@ -600,6 +621,7 @@ export interface Dashboard {
   user_name: string;
   ui_language: string;
   target_language: string | null;
+  study_languages: string[];
   streak: { current: number; longest: number };
   xp: {
     today: number;

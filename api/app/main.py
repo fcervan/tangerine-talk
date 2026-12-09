@@ -21,6 +21,7 @@ from .admin.router import router as admin_router
 from .analytics.router import router as analytics_router
 from .auth.deps import SessionDep
 from .auth.router import router as auth_router
+from .certificates.router import router as certificates_router
 from .config import settings
 from .content.router import router as content_router
 from .dashboard.router import router as dashboard_router
@@ -107,3 +108,4 @@ app.include_router(analytics_router)
 app.include_router(admin_router)
 app.include_router(search_router)
 app.include_router(notifications_router)
+app.include_router(certificates_router)

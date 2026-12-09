@@ -254,6 +254,7 @@ async def dashboard(user: CurrentUser, session: SessionDep) -> DashboardOut:
         user_name=user.name,
         ui_language=user.ui_language,
         target_language=user.target_language,
+        study_languages=list(user.study_languages or []),
         streak=DashboardStreakOut(
             current=gam.current_streak, longest=gam.longest_streak
         ),
