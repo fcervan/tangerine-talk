@@ -31,7 +31,7 @@ habilidade** (fala, escuta, escrita, testes) com pontuação determinística
 (sem LLM), progresso por tentativa e missões por habilidade; **enunciado do
 player bilíngue** (instrução montada no front a partir da glosa, `translation`
 como Escrita e "mostrar a resposta" só no flashcard).
-262 testes passam (incluindo isolamento entre usuários).
+266 testes passam (incluindo isolamento entre usuários).
 **Performance (Fase 9):** landing em 165 kB de First Load JS com GSAP/Lenis sob
 demanda, Web Vitals com opt-in (sem dados pessoais), copy da landing em
 `landing.*` (pt-BR/en-US) e 11 testes E2E.
@@ -73,7 +73,7 @@ npx tsc --noEmit                              # front
 
 cd api
 uv sync                                        # instala o backend
-uv run pytest -q                               # 262 testes
+uv run pytest -q                               # 266 testes
 uv run ruff check . && uv run mypy app
 uv run alembic upgrade head                    # aplica migrações no MySQL
 uv run python -m app.cli create-owner --help   # bootstrap do owner
@@ -201,6 +201,7 @@ api/
                          # 0015 cartas de baralhos próprios + SRS
                          # 0016 Azure Speech no catálogo de provedores
                          # 0017 caderno de erros do aluno
+                         # 0018 inbox de notificações
   tests/                # SQLite em memória + httpx assíncrono
   scripts/              # e2e_imagem.py (fluxo HTTP do papel `image`)
 scripts/                # validação no browser (papéis, exercício de imagem, overflow,
@@ -488,10 +489,11 @@ Roadmap **sugerido** — o que ainda não está fechado:
     - Caderno de erros em `/revisao` (abre no erro, resolve no acerto)
     - Progresso detalhado em `/progresso` (acerto e tempo por habilidade)
 
-14. ⬜ **Notificações & Social** (Fase 14)
-    - Notificações push (lembrete de prática)
-    - Compartilhar conquistas
-    - Ligas com temporadas/recompensas
+14. 🟨 **Notificações & Social** (Fase 14, parcial)
+    - 🟨 Inbox de notificações no app (ex.: fim da liga) e lembrete diário
+      às 19h via Notification API (só com o app aberto; sem serviço de push)
+    - ✅ Compartilhar conquistas (Web Share / copiar link)
+    - ✅ Ligas com temporadas de 4 semanas, XP de pódio, promoção/queda e histórico
 
 15. ⬜ **Certificados & Avançado** (Fase 15)
     - Certificados de conclusão
