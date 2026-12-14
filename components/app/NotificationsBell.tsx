@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useI18n } from "@/components/LocaleProvider";
 import {
@@ -29,10 +29,52 @@ export default function NotificationsBell() {
   const { dashboard } = useDashboard();
   const [data, setData] = useState<NotificationList | null>(null);
   const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{
+    left: number;
+    width: number;
+    top?: number;
+    bottom?: number;
+    maxHeight: number;
+  } | null>(null);
   const [reminder, setReminder] = useState(false);
   const [supported, setSupported] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const triggerRef = useRef<HTMLElement>(null);
+
+  /**
+   * O balão é `fixed` e limitado à viewport: na sidebar ele fica perto da
+   * borda esquerda e um `absolute right-0` de 320px sairia da tela.
+   */
+  const place = useCallback(() => {
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const width = Math.min(320, window.innerWidth - 32);
+    const left = Math.max(
+      16,
+      Math.min(rect.right - width, window.innerWidth - width - 16),
+    );
+    // Na sidebar (parte de baixo) abre para cima; no header mobile abre para
+    // baixo. O `maxHeight` impede que o balão passe da viewport.
+    const spaceAbove = rect.top - 24;
+    const spaceBelow = window.innerHeight - rect.bottom - 24;
+    if (spaceAbove > spaceBelow) {
+      setPos({
+        left,
+        width,
+        bottom: window.innerHeight - rect.top + 8,
+        maxHeight: Math.max(160, spaceAbove),
+      });
+    } else {
+      setPos({
+        left,
+        width,
+        top: rect.bottom + 8,
+        maxHeight: Math.max(160, spaceBelow),
+      });
+    }
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -63,6 +105,17 @@ export default function NotificationsBell() {
     if (!supported || !data) return;
     setReminder(data.push.reminder_enabled);
   }, [supported, data]);
+
+  // Mantém o balão colado ao sino ao rolar ou redimensionar.
+  useEffect(() => {
+    if (!open) return;
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open, place]);
 
   const goalDone = dashboard ? dashboard.xp.today >= dashboard.xp.goal : true;
 
@@ -165,9 +218,14 @@ export default function NotificationsBell() {
   return (
     <details
       className="group relative"
-      onToggle={(event) => setOpen((event.currentTarget as HTMLDetailsElement).open)}
+      onToggle={(event) => {
+        const isOpen = (event.currentTarget as HTMLDetailsElement).open;
+        setOpen(isOpen);
+        if (isOpen) place();
+      }}
     >
       <summary
+        ref={triggerRef}
         className="relative flex cursor-pointer list-none items-center justify-center rounded-full p-2 text-body transition hover:bg-mist [&::-webkit-details-marker]:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
         aria-label={t("notifications.bell")}
       >
@@ -179,8 +237,18 @@ export default function NotificationsBell() {
         ) : null}
       </summary>
 
-      {open ? (
-        <div className="absolute bottom-full right-0 z-40 mb-2 w-80 rounded-2xl border border-line bg-white p-3 shadow-lift">
+      {open && pos ? (
+        <div
+          style={{
+            position: "fixed",
+            left: pos.left,
+            top: pos.top,
+            bottom: pos.bottom,
+            width: pos.width,
+            maxHeight: pos.maxHeight,
+          }}
+          className="z-50 overflow-y-auto rounded-2xl border border-line bg-white p-3 shadow-lift"
+        >
           <div className="flex items-center justify-between px-1">
             <p className="text-[13px] font-semibold text-ink">{t("notifications.title")}</p>
             {unread > 0 ? (

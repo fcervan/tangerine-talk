@@ -16,7 +16,6 @@ import {
   StarIcon,
   TrophyIcon,
 } from "@/components/icons";
-import Mascot from "@/components/Mascot";
 import ProgressBar from "@/components/ui/ProgressBar";
 import type { DashboardMission } from "@/lib/api";
 import type { TranslationKey } from "@/lib/i18n";
@@ -197,9 +196,15 @@ export default function HomeDashboard() {
               </span>
             )}
           </div>
-          <Mascot
-            size={140}
-            className="hidden drop-shadow-[0_24px_30px_oklch(0.45_0.15_35/0.35)] sm:block"
+          {/* Mesmo mascote da landing (imagem original), não o SVG do redesign. */}
+          <img
+            src="/mascot.webp"
+            alt=""
+            width={612}
+            height={616}
+            decoding="async"
+            draggable={false}
+            className="hidden h-[140px] w-auto drop-shadow-[0_24px_30px_oklch(0.45_0.15_35/0.35)] sm:block"
           />
         </div>
       </section>

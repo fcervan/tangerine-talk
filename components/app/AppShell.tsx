@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 
 import { BoltIcon, CardsIcon, EarIcon, FlameIcon, HomeIcon, MicIcon, PenIcon, UserIcon, ArrowIcon } from "@/components/icons";
-import Mascot from "@/components/Mascot";
+import Logo from "@/components/Logo";
 import NotificationsBell from "./NotificationsBell";
 import { clearConsent } from "@/lib/analytics";
 import { apiFetch, jsonBody } from "@/lib/api";
@@ -21,18 +21,6 @@ const NAV = [
   { href: "/fala", key: "nav.speaking", Icon: MicIcon },
   { href: "/cartas", key: "nav.cards", Icon: CardsIcon },
 ] as const;
-
-function Wordmark({ compact = false }: { compact?: boolean }) {
-  return (
-    <span
-      className={`font-extrabold leading-none tracking-tight text-ink ${
-        compact ? "text-[20px]" : "text-[22px]"
-      }`}
-    >
-      Tangerine<span className="text-tangerine">Talk</span>
-    </span>
-  );
-}
 
 function isActive(pathname: string, href: string): boolean {
   if (href === "/app") return pathname === "/app";
@@ -64,8 +52,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       {/* ── Sidebar (desktop) ─────────────────────────────────────────── */}
       <aside className="fixed inset-y-0 left-0 z-20 hidden w-[248px] flex-col bg-white px-5 py-6 lg:flex">
         <Link href="/app" className="mb-10 flex items-center gap-2">
-          <Mascot size={40} />
-          <Wordmark />
+          <Logo size={40} />
         </Link>
 
         <nav className="flex flex-col gap-1" aria-label={t("nav.main")}>
@@ -229,8 +216,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       {/* ── Header (mobile) ───────────────────────────────────────────── */}
       <header className="sticky top-0 z-20 flex h-16 items-center justify-between bg-white px-5 shadow-[0_1px_0_#EDEDED] lg:hidden">
         <Link href="/app" className="flex items-center gap-2">
-          <Mascot size={34} />
-          <Wordmark compact />
+          <Logo size={34} />
         </Link>
         <div className="flex items-center gap-3 text-[14px] font-semibold">
           <NotificationsBell />
