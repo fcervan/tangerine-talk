@@ -31,6 +31,8 @@ from .generation.router import router as generation_router
 from .generation.worker import start_worker, stop_worker
 from .media.router import router as media_router
 from .notifications.router import router as notifications_router
+from .notifications.worker import start_worker as start_reminder_worker
+from .notifications.worker import stop_worker as stop_reminder_worker
 from .providers.router import router as providers_router
 from .qdrant.router import router as search_router
 from .qdrant.sync import start_outbox_worker, stop_outbox_worker
@@ -47,9 +49,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # O índice vetorial é derivado: o worker drena o outbox sem bloquear.
     outbox = start_outbox_worker()
     app.state.qdrant_worker = outbox
+    # Lembrete diário por Web Push: envia mesmo com o app fechado.
+    reminder = start_reminder_worker()
+    app.state.push_reminder_worker = reminder
     try:
         yield
     finally:
+        await stop_reminder_worker(reminder)
         await stop_outbox_worker(outbox)
         await stop_worker(worker)
         await dispose_engine()

@@ -400,6 +400,10 @@ export interface AppNotification {
 export interface NotificationList {
   unread: number;
   items: AppNotification[];
+  push: {
+    subscribed: boolean;
+    reminder_enabled: boolean;
+  };
 }
 
 export interface ContentSummary {

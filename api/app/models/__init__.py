@@ -25,7 +25,7 @@ from .gamification import (
     UserSRSItem,
     UserStreakDay,
 )
-from .notifications import UserNotification
+from .notifications import PushSubscription, UserNotification
 from .program import (
     CurriculumDocument,
     GenerationJob,
@@ -52,6 +52,7 @@ __all__ = [
     "Lesson",
     "OutboxEventType",
     "ProviderCredential",
+    "PushSubscription",
     "ProviderRoute",
     "Unit",
     "User",

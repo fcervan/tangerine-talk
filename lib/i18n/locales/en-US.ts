@@ -1062,6 +1062,11 @@ const enUS: Dictionary = {
     reminder: "Daily reminder (7 pm)",
     reminderTitle: "Time to practice?",
     reminderBody: "Today's XP goal isn't done yet. A few minutes will do it.",
+    pushHint: "Arrives even with the app closed.",
+    pushBlocked: "Notification permission blocked in the browser.",
+    pushError: "Couldn't enable the reminder right now. Try again.",
+    sendTest: "Send test",
+    testSent: "If push is on, the notification arrives in a moment.",
   },
   certificates: {
     eyebrow: "Achievements",

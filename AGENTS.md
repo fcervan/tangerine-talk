@@ -11,7 +11,7 @@
 Tutor de idiomas com IA **gratuito, open source (MIT) e auto-hospedável**. A landing
 está pronta (copy nos dicionários `landing.*`, pt-BR/en-US) e o backend já tem identidade e multiusuário.
 
-**Fase atual:** Fases 1, 2, 3, 4, 5, 6, 8 e 9 concluídas, com a **área autenticada
+**Fase atual:** Fases 1–15 concluídas (a Fase 14 fecha o Web Push real), com a **área autenticada
 redesenhada** no padrão do protótipo (home `/app` + `/fala`, `/escuta`, `/escrita`
 e `/cartas`, liga real, meta em XP e seed com exercícios derivados das 4
 habilidades). FastAPI, MySQL, migração, login por cookie
@@ -31,7 +31,7 @@ habilidade** (fala, escuta, escrita, testes) com pontuação determinística
 (sem LLM), progresso por tentativa e missões por habilidade; **enunciado do
 player bilíngue** (instrução montada no front a partir da glosa, `translation`
 como Escrita e "mostrar a resposta" só no flashcard).
-269 testes passam (incluindo isolamento entre usuários).
+271 testes passam (incluindo isolamento entre usuários).
 **Performance (Fase 9):** landing em 165 kB de First Load JS com GSAP/Lenis sob
 demanda, Web Vitals com opt-in (sem dados pessoais), copy da landing em
 `landing.*` (pt-BR/en-US) e 11 testes E2E.
@@ -73,7 +73,7 @@ npx tsc --noEmit                              # front
 
 cd api
 uv sync                                        # instala o backend
-uv run pytest -q                               # 269 testes
+uv run pytest -q                               # 271 testes
 uv run ruff check . && uv run mypy app
 uv run alembic upgrade head                    # aplica migrações no MySQL
 uv run python -m app.cli create-owner --help   # bootstrap do owner
@@ -167,8 +167,10 @@ lib/
   gsap.ts               # registro do ScrollTrigger
   ease.ts               # curvas compartilhadas
   confetti.ts           # burst via Web Animations API
+  push.ts               # Web Push: service worker, assinatura e cancelamento
 public/
   mascot.webp           # mascote (usado no Hero e no Logo; PNG antigo fica como reserva)
+  sw.js                 # service worker: recebe push e trata o clique na notificação
   logo-full.jpg         # NÃO usado atualmente
   images/exercises/     # pacote estático de reserva dos exercícios de imagem (SVG)
 api/
@@ -184,6 +186,7 @@ api/
                          # SSRF), programas, rotas e worker de geração em background
   app/media/            # cache de imagens em disco (hash prompt|size|model) e rota /media/images
   app/dashboard/        # GET /me/dashboard (home em uma chamada)
+  app/notifications/    # inbox, inscrições Web Push (VAPID) e worker do lembrete diário
   app/tutor/            # chat, correção estruturada, TTS/STT e pontuação
   app/gamification/     # XP, streak, selos, SRS (SM-2), ligas, missões
   app/analytics/        # POST /analytics/vitals (anônimo) e resumo p75 (owner)
@@ -405,6 +408,13 @@ A home **nunca** cita o motor — só os idiomas.
     erro no mesmo lugar. Não volte a renderizar a prévia no fim da página: o
     clique parecia não fazer nada. "Concluir lição" pelo painel foi removido de
     propósito — conclusão e XP só vêm do player.
+33. **Push depende do par VAPID:** `data/storage/vapid_private_key.pem` (volume
+    `api_storage`) é gerado no primeiro uso e identifica a instância nos
+    serviços de push. **Não apague** esse arquivo: trocá-lo invalida todas as
+    inscrições e o usuário precisa reativar o lembrete. O worker (`notifications/
+    worker.py`) roda dentro da API e envia no fuso local gravado na inscrição —
+    `PUSH_REMINDER_HOUR` (19) é a hora de referência. Push exige HTTPS ou
+    `localhost`; em produção com HTTP o navegador não assina.
 
 ---
 
@@ -503,9 +513,10 @@ Roadmap **sugerido** — o que ainda não está fechado:
     - Caderno de erros em `/revisao` (abre no erro, resolve no acerto)
     - Progresso detalhado em `/progresso` (acerto e tempo por habilidade)
 
-14. 🟨 **Notificações & Social** (Fase 14, parcial)
-    - 🟨 Inbox de notificações no app (ex.: fim da liga) e lembrete diário
-      às 19h via Notification API (só com o app aberto; sem serviço de push)
+14. ✅ **Notificações & Social** (Fase 14 entregue)
+    - ✅ Inbox de notificações no app (ex.: fim da liga) e **Web Push real**:
+      service worker (`public/sw.js`), inscrição VAPID por aparelho e worker
+      que envia o lembrete diário às 19h **no fuso local**, mesmo com o app fechado
     - ✅ Compartilhar conquistas (Web Share / copiar link)
     - ✅ Ligas com temporadas de 4 semanas, XP de pódio, promoção/queda e histórico
 

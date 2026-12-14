@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.gamification.service import _week_start, get_or_create_gamification
-from app.models import User, UserNotification
+from app.models import PushSubscription, User, UserNotification
 from app.models.base import utcnow, uuid7
+from app.notifications import push as push_module
+from app.notifications import worker
 
 from .helpers import login, make_user
 
@@ -62,3 +65,75 @@ async def test_marcar_todas_como_lidas(
 
     other = await session.get(User, user.id)
     assert other is not None
+
+
+async def test_inscricao_push_e_status(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    await make_user(session, "push@example.com")
+    await login(client, "push@example.com")
+
+    inbox = (await client.get("/me/notifications")).json()
+    assert inbox["push"] == {"subscribed": False, "reminder_enabled": False}
+
+    key = (await client.get("/me/notifications/push/key")).json()
+    assert key["enabled"] is True
+    assert len(key["key"]) > 40
+
+    subscribed = await client.post(
+        "/me/notifications/push/subscribe",
+        json={
+            "endpoint": "https://push.example/device-1",
+            "keys": {"p256dh": "p" * 24, "auth": "a" * 12},
+            "timezone": "America/Sao_Paulo",
+        },
+    )
+    assert subscribed.status_code == 200, subscribed.text
+    assert subscribed.json()["timezone"] == "America/Sao_Paulo"
+
+    inbox = (await client.get("/me/notifications")).json()
+    assert inbox["push"] == {"subscribed": True, "reminder_enabled": True}
+
+    removed = await client.post(
+        "/me/notifications/push/unsubscribe",
+        json={"endpoint": "https://push.example/device-1"},
+    )
+    assert removed.json() == {"removed": True}
+    inbox = (await client.get("/me/notifications")).json()
+    assert inbox["push"]["subscribed"] is False
+
+
+async def test_worker_envia_push_de_notificacao_pendente(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user = await make_user(session, "dispatch@example.com")
+    session.add(
+        PushSubscription(
+            id=uuid7(),
+            user_id=user.id,
+            endpoint="https://push.example/device-2",
+            p256dh="p" * 24,
+            auth="a" * 12,
+            timezone="UTC",
+        )
+    )
+    note = UserNotification(
+        id=uuid7(), user_id=user.id, kind="league_week", data={"rank": 1, "reward": 100}
+    )
+    session.add(note)
+    await session.commit()
+
+    sent_payloads: list[dict[str, object]] = []
+
+    async def fake_send(row: PushSubscription, payload: dict[str, object]) -> str:
+        sent_payloads.append(payload)
+        return "ok"
+
+    monkeypatch.setattr(push_module, "send_one", fake_send)
+
+    sent = await worker._dispatch_pending(session, utcnow())
+    assert sent == 1
+    assert sent_payloads and sent_payloads[0]["title"]
+    await session.commit()
+    await session.refresh(note)
+    assert note.pushed_at is not None

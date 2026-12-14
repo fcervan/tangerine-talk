@@ -1061,6 +1061,11 @@ const ptBR = {
     reminder: "Lembrete diário (19h)",
     reminderTitle: "Bora praticar?",
     reminderBody: "Sua meta de XP do dia ainda não foi batida. Alguns minutos resolvem.",
+    pushHint: "Chega mesmo com o app fechado.",
+    pushBlocked: "Permissão de notificação bloqueada no navegador.",
+    pushError: "Não foi possível ativar o lembrete agora. Tente de novo.",
+    sendTest: "Enviar teste",
+    testSent: "Se o push estiver ativo, a notificação chega em instantes.",
   },
   certificates: {
     eyebrow: "Conquistas",

@@ -27,6 +27,7 @@ dependencies = [
   # Importação de currículo do usuário (PDF e DOCX); texto/HTML usam stdlib.
   "pypdf>=5.0,<7",
   "python-docx>=1.1,<2",
+  "pywebpush>=2.0,<3",
 ]
 
 [project.optional-dependencies]
@@ -70,6 +71,11 @@ warn_unused_ignores = true
 # qdrant`): sem eles instalados, o mypy não acha os stubs.
 [[tool.mypy.overrides]]
 module = ["torch.*", "sentence_transformers.*"]
+ignore_missing_imports = true
+
+# Web Push (Fase 14): as libs não publicam `py.typed`.
+[[tool.mypy.overrides]]
+module = ["py_vapid.*", "pywebpush.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

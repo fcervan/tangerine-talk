@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import tempfile
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
@@ -21,6 +23,8 @@ from app.main import app
 # O ambiente de teste precisa de uma chave fixa para assinar os JWT.
 settings.app_env = "test"
 settings.app_secret_key = "chave-de-teste-nao-use-em-producao"
+# O par VAPID do push não pode ser gravado no diretório do projeto nos testes.
+settings.vapid_private_key_file = str(Path(tempfile.gettempdir()) / "tangerine-test-vapid.pem")
 
 
 @pytest_asyncio.fixture

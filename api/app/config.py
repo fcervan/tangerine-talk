@@ -91,6 +91,19 @@ class Settings(BaseSettings):
     # No arranque, jobs com heartbeat mais antigo que isto são órfãos.
     generation_startup_grace_seconds: int = 60
 
+    # Web Push (Fase 14). O par VAPID é gerado uma vez e fica no volume, como
+    # a chave mestra: sem ele as inscrições dos navegadores não valem.
+    push_enabled: bool = True
+    vapid_private_key_file: str = "data/storage/vapid_private_key.pem"
+    # Contato exigido pelos serviços de push (mailto: ou https:).
+    vapid_subject: str = "mailto:tangerine@localhost"
+    # Lembrete diário: enviado pelo worker no horário local de cada inscrição.
+    push_reminder_enabled: bool = True
+    push_reminder_hour: int = 19
+    push_reminder_poll_seconds: float = 60.0
+    # Tempo que o serviço de push guarda a mensagem se o aparelho estiver off.
+    push_ttl_seconds: int = 86_400
+
     # Qdrant (vetorial). O índice é derivado: sem ele o app funciona, só
     # perde a busca semântica e o grounding do tutor.
     # Desligado por padrão: sem o extra `qdrant` (modelo de embedding) o

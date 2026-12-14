@@ -5,9 +5,11 @@ import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "@/components/LocaleProvider";
 import {
   apiFetch,
+  jsonBody,
   type AppNotification,
   type NotificationList,
 } from "@/lib/api";
+import { pushSupported, subscribePush, unsubscribePush } from "@/lib/push";
 
 import { useDashboard } from "./DashboardProvider";
 
@@ -17,9 +19,10 @@ const REMINDER_HOUR = 19;
 /**
  * Inbox de notificações + lembrete diário.
  *
- * O lembrete usa a Notification API do navegador enquanto o app está aberto
- * (não há serviço de push configurado). Uma vez por dia, depois das 19h, se a
- * meta de XP do dia não foi batida.
+ * Com Web Push (service worker + VAPID), o lembrete chega mesmo com o app
+ * fechado: o backend guarda a inscrição e envia no horário local às 19h.
+ * Em navegadores sem Push, cai no lembrete local — que só dispara com a aba
+ * aberta e fica gravado no `localStorage`.
  */
 export default function NotificationsBell() {
   const { t } = useI18n();
@@ -27,12 +30,19 @@ export default function NotificationsBell() {
   const [data, setData] = useState<NotificationList | null>(null);
   const [open, setOpen] = useState(false);
   const [reminder, setReminder] = useState(false);
+  const [supported, setSupported] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
       setData(await apiFetch<NotificationList>("/me/notifications"));
     } catch {
-      setData({ unread: 0, items: [] });
+      setData({
+        unread: 0,
+        items: [],
+        push: { subscribed: false, reminder_enabled: false },
+      });
     }
   }, []);
 
@@ -41,12 +51,24 @@ export default function NotificationsBell() {
   }, [load]);
 
   useEffect(() => {
-    setReminder(window.localStorage.getItem(REMINDER_KEY) === "1");
+    const isSupported = pushSupported();
+    setSupported(isSupported);
+    if (!isSupported) {
+      setReminder(window.localStorage.getItem(REMINDER_KEY) === "1");
+    }
   }, []);
+
+  // O servidor é a fonte da verdade quando há Push.
+  useEffect(() => {
+    if (!supported || !data) return;
+    setReminder(data.push.reminder_enabled);
+  }, [supported, data]);
 
   const goalDone = dashboard ? dashboard.xp.today >= dashboard.xp.goal : true;
 
+  // Fallback local (sem Push): só funciona com a aba aberta.
   useEffect(() => {
+    if (supported) return;
     if (!reminder || goalDone || typeof window === "undefined" || !("Notification" in window)) {
       return;
     }
@@ -64,15 +86,57 @@ export default function NotificationsBell() {
     tick();
     const timer = window.setInterval(tick, 60_000);
     return () => window.clearInterval(timer);
-  }, [reminder, goalDone, t]);
+  }, [supported, reminder, goalDone, t]);
 
   async function toggleReminder() {
-    const next = !reminder;
-    if (next && "Notification" in window && Notification.permission === "default") {
-      await Notification.requestPermission();
+    if (busy) return;
+    setNotice(null);
+    setBusy(true);
+    try {
+      if (!supported) {
+        const next = !reminder;
+        setReminder(next);
+        window.localStorage.setItem(REMINDER_KEY, next ? "1" : "0");
+        return;
+      }
+
+      if (!reminder) {
+        const payload = await subscribePush();
+        if (!payload) {
+          setNotice(t("notifications.pushBlocked"));
+          return;
+        }
+        await apiFetch("/me/notifications/push/subscribe", {
+          method: "POST",
+          body: jsonBody({ ...payload, reminder_enabled: true }),
+        });
+        setReminder(true);
+      } else {
+        const endpoint = await unsubscribePush();
+        if (endpoint) {
+          await apiFetch("/me/notifications/push/unsubscribe", {
+            method: "POST",
+            body: jsonBody({ endpoint }),
+          });
+        }
+        setReminder(false);
+      }
+      await load();
+    } catch {
+      setNotice(t("notifications.pushError"));
+    } finally {
+      setBusy(false);
     }
-    setReminder(next);
-    window.localStorage.setItem(REMINDER_KEY, next ? "1" : "0");
+  }
+
+  async function sendTest() {
+    setNotice(null);
+    try {
+      await apiFetch("/me/notifications/push/test", { method: "POST" });
+      setNotice(t("notifications.testSent"));
+    } catch {
+      setNotice(t("notifications.pushError"));
+    }
   }
 
   async function markRead(notification: AppNotification) {
@@ -155,15 +219,35 @@ export default function NotificationsBell() {
             )}
           </ul>
 
-          <label className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-mist px-3 py-2 text-[12px] text-body">
-            <span>{t("notifications.reminder")}</span>
-            <input
-              type="checkbox"
-              checked={reminder}
-              onChange={() => void toggleReminder()}
-              className="h-4 w-4 accent-tangerine"
-            />
-          </label>
+          <div className="mt-2 rounded-xl bg-mist px-3 py-2">
+            <label className="flex items-center justify-between gap-2 text-[12px] text-body">
+              <span>{t("notifications.reminder")}</span>
+              <input
+                type="checkbox"
+                checked={reminder}
+                disabled={busy}
+                onChange={() => void toggleReminder()}
+                className="h-4 w-4 accent-tangerine"
+              />
+            </label>
+            {supported ? (
+              <p className="mt-1 text-[11px] leading-snug text-body">
+                {t("notifications.pushHint")}
+              </p>
+            ) : null}
+            {supported && reminder ? (
+              <button
+                type="button"
+                onClick={() => void sendTest()}
+                className="mt-1 text-[11px] font-medium text-tangerine-dark underline"
+              >
+                {t("notifications.sendTest")}
+              </button>
+            ) : null}
+            {notice ? (
+              <p className="mt-1 text-[11px] leading-snug text-body">{notice}</p>
+            ) : null}
+          </div>
         </div>
       ) : null}
     </details>

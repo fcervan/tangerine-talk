@@ -6,14 +6,14 @@ Você usa seus próprios tokens — de provedores gratuitos ou pagos — ou roda
 **100% offline com Ollama**. Cada pessoa da casa tem sua própria conta, seu
 próprio progresso e sua própria chave.
 
-> **Estado atual:** landing concluída e **Fases 1–6, 8 e 9 concluídas**: identidade,
+> **Estado atual:** landing concluída e **Fases 1–15 concluídas**: identidade,
 > convites, papéis `owner`/`member`, onboarding, BYOK (chave por usuário,
 > criptografada, com teste de conexão e fallback), **conteúdo versionado**
 > (trilha com pré-requisitos, lições, exercícios, glossas por idioma da interface
 > e baralhos oficiais), **tutor de IA** (chat, correção, TTS/STT), **gamificação**
-> (XP, streak, SRS, selos, ligas e missões), **Qdrant** (índice derivado com
-> embedding híbrido e sync por outbox — grounding no tutor ainda pendente)
-> e acessibilidade AA. **Fase 9:** landing com 165 kB de First Load JS (GSAP/Lenis
+> (XP, streak, SRS, selos, ligas e missões), **Qdrant** (índice derivado,
+> embedding híbrido, busca e grounding no tutor), **Web Push** (service worker e
+> lembrete diário que chega com o app fechado) e acessibilidade AA. **Fase 9:** landing com 165 kB de First Load JS (GSAP/Lenis
 > sob demanda), Web Vitals anônimos com opt-in, `/privacy`, copy da landing em
 > pt-BR/en-US e 11 testes E2E.
 > Há telas de login, convite, onboarding, `/curriculum` e `/providers`. A área
@@ -205,6 +205,7 @@ sem duplicar exercícios.
 | `GET /me/certificates` · `POST /me/certificates` | certificados emitidos e níveis concluídos prontos para emitir |
 | `GET /certificates/verify/{code}` | verificação pública do certificado pelo código impresso |
 | `GET /me/notifications` · `POST /me/notifications/{id}/read` · `POST /me/notifications/read-all` | inbox interno (ex.: fechamento da liga) |
+| `GET /me/notifications/push/key` · `POST /me/notifications/push/subscribe` · `POST /me/notifications/push/unsubscribe` · `POST /me/notifications/push/test` | Web Push: chave VAPID, inscrição do navegador, cancelamento e envio de teste |
 | `GET /me/errors` · `POST /me/errors/{id}/resolve` | caderno de erros: exercícios errados com contexto e resolução manual |
 | `GET /me/progress` | acerto, tentativas e tempo médio por habilidade |
 | `GET /placement` · `POST /placement` | perguntas de escolha por nível e correção que grava o nível estimado |
@@ -574,7 +575,7 @@ docker compose --profile web up -d --build   # http://localhost:3110
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (269 testes)
+cd api && uv run pytest -q            # backend (271 testes)
 cd api && uv run ruff check . && uv run mypy app
 npx playwright test                   # E2E (front :3000 + API :8010)
 ```
@@ -724,11 +725,12 @@ api/
                   0016 Azure Speech no catálogo de provedores ·
                   0017 caderno de erros do aluno ·
                   0018 inbox de notificações ·
-                  0019 certificados por idioma e nível
-  tests/          269 testes, incluindo isolamento entre usuários
+                  0019 certificados por idioma e nível ·
+                  0020 inscrições Web Push + marca de push enviado
+  tests/          271 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
-public/           mascote e pacote estático de imagens dos exercícios
+public/           mascote, service worker (`sw.js`) e pacote estático de imagens dos exercícios
 scripts/          validação no browser (papéis, exercício de imagem, overflow)
 e2e/              Playwright: landing, login, home, práticas, cartas,
                   onboarding, lição e consentimento de analytics
@@ -937,7 +939,7 @@ dados pessoais) e verificação de segredos no CI.
 | 13 | Nivelamento (placement test) | ✅ quiz por nível com nível gravado no perfil | P1 |
 | 13 | Caderno de erros/vocabulário | ✅ abre no erro, resolve no acerto e tem lista/histórico | P1 |
 | 13 | Progresso detalhado (precisão/tempo por habilidade) | ✅ página `/progresso` com acerto e tempo médio | P1 |
-| 14 | **Notificações push** (lembrete de prática) | 🟨 inbox no app + lembrete do navegador (19h, com o app aberto); push externo não configurado | P2 |
+| 14 | **Notificações push** (lembrete de prática) | ✅ Web Push com service worker: lembrete diário no horário local mesmo com o app fechado | P2 |
 | 14 | Compartilhar conquistas | ✅ Web Share/copiar link nos selos conquistados | P2 |
 | 14 | Ligas com temporadas/recompensas | ✅ temporadas de 4 semanas, XP de pódio, promoção/queda e histórico | P2 |
 | 15 | **Certificados** | ✅ emissão por nível concluído, página imprimível e verificação pública | P2 |
