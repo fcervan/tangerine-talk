@@ -13,11 +13,13 @@ import {
 } from "@/lib/api";
 import { instructionOf, skillOf, type ExerciseSkill } from "@/lib/lesson";
 import { useI18n } from "./LocaleProvider";
-import ListeningExercise from "./lesson/ListeningExercise";
-import SpeakingExercise from "./lesson/SpeakingExercise";
-import TestingExercise from "./lesson/TestingExercise";
-import WritingExercise from "./lesson/WritingExercise";
-import type { ExerciseResult } from "./lesson/types";
+import PracticeHeader from "./practice/PracticeHeader";
+import { ListeningCard as ListeningExerciseCard } from "./practice/ListeningPractice";
+import { SpeakingCard as SpeakingExerciseCard } from "./practice/SpeakingPractice";
+import { TestingCard } from "./practice/TestingPractice";
+import { WritingCard } from "./practice/WritingPractice";
+import type { AnswerPayload } from "./practice/useSkillSession";
+import { useDashboard } from "./app/DashboardProvider";
 
 interface Props {
   lessonId: string;
@@ -37,13 +39,14 @@ const SKILL_LABEL: Record<ExerciseSkill, "lesson.skillSpeaking" | "lesson.skillL
 
 export default function LessonPlayer({ lessonId }: Props) {
   const { t, locale } = useI18n();
+  const { reload } = useDashboard();
   const [lesson, setLesson] = useState<CurriculumLessonDetail | null>(null);
   const [index, setIndex] = useState(0);
   const [attempts, setAttempts] = useState<Record<string, Attempt>>({});
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
-  const [imageFailed, setImageFailed] = useState(false);
+  const [finished, setFinished] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -71,46 +74,35 @@ export default function LessonPlayer({ lessonId }: Props) {
 
   const exercise = exercises[index] ?? null;
   const total = exercises.length;
-  const isLast = index >= total - 1;
   const skill = exercise ? skillOf(exercise) : null;
-  const isImageExercise = exercise?.type === "image_naming";
-  const checked = exercise ? Boolean(attempts[exercise.id]) : false;
+  const itemId = exercise?.id ?? "";
 
   /** Enunciado no idioma da interface (instrução composta ou `prompt` pronto). */
-  const promptOf = (item: CurriculumExercise) => {
-    if (item.type === "image_naming") return t("curriculum.imagePrompt");
-    const composed = instructionOf(
-      item,
-      lesson?.items ?? [],
-      lesson?.target_language ?? "",
-      locale,
-      t,
-    );
-    return composed ?? item.prompt;
-  };
-
-  /* Imagem que falhou ao carregar (provedor fora do ar): o exercício segue,
-     mas sem figura. */
-  useEffect(() => {
-    setImageFailed(false);
-  }, [exercise?.id, exercise?.image_url]);
+  const promptOf = useCallback(
+    (item: CurriculumExercise) => {
+      if (item.type === "image_naming") return t("curriculum.imagePrompt");
+      const composed = instructionOf(
+        item,
+        lesson?.items ?? [],
+        lesson?.target_language ?? "",
+        locale,
+        t,
+      );
+      return composed ?? item.prompt;
+    },
+    [lesson, locale, t],
+  );
 
   /** Registra a tentativa: alimenta o progresso por habilidade e as missões. */
   const record = useCallback(
-    async (exerciseId: string, result: ExerciseResult) => {
-      setAttempts((current) => ({
-        ...current,
-        [exerciseId]: { correct: result.correct, score: result.score },
-      }));
+    async (exerciseId: string, result: AnswerPayload) => {
       try {
-        await apiFetch<AttemptResult>(
+        const attempt = await apiFetch<AttemptResult>(
           `/curriculum/exercises/${exerciseId}/attempt`,
           {
             method: "POST",
             body: jsonBody({
               answer: result.answer.slice(0, 1000),
-              correct: result.correct,
-              score: result.score,
               duration_ms: result.durationMs,
               skill: skillOf(
                 exercises.find((item) => item.id === exerciseId) ?? exercises[0],
@@ -118,11 +110,26 @@ export default function LessonPlayer({ lessonId }: Props) {
             }),
           },
         );
+        setAttempts((current) => ({
+          ...current,
+          [exerciseId]: { correct: attempt.correct, score: attempt.score },
+        }));
+        reload();
+        return attempt;
       } catch {
         // Falhou o registro: o aluno continua estudando.
+        return null;
       }
     },
-    [exercises],
+    [exercises, reload],
+  );
+
+  const submit = useCallback(
+    async (payload: AnswerPayload) => {
+      if (!itemId) return null;
+      return record(itemId, payload);
+    },
+    [itemId, record],
   );
 
   async function hint() {
@@ -162,6 +169,7 @@ export default function LessonPlayer({ lessonId }: Props) {
         `/curriculum/lessons/${lesson.id}/complete`,
         { method: "POST", body: jsonBody({}) },
       );
+      setFinished(true);
       setNotice(
         result.status === "completed"
           ? t("curriculum.completedNotice", { xp: result.xp_earned })
@@ -175,8 +183,13 @@ export default function LessonPlayer({ lessonId }: Props) {
   }
 
   function next() {
+    if (finished) return;
     setNotice(null);
-    setIndex((value) => value + 1);
+    if (index + 1 < total) {
+      setIndex((value) => value + 1);
+      return;
+    }
+    void finish();
   }
 
   if (error && !lesson) {
@@ -186,134 +199,88 @@ export default function LessonPlayer({ lessonId }: Props) {
     return <p className="text-sm text-body">{t("common.loading")}</p>;
   }
 
-  const done = Object.keys(attempts).length;
-  const progress = total ? Math.round((done / total) * 100) : 0;
+  const progress = total ? index / total : 0;
+  const checked = exercise ? Boolean(attempts[exercise.id]) : false;
 
   return (
-    <div className="space-y-6">
-      <header>
-        <p className="eyebrow">Tangerine Talk</p>
-        <h1 className="h2 mt-2">{lesson.title}</h1>
-        <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-line">
-          <div
-            className="h-full rounded-full bg-tangerine transition-all"
-            style={{ width: `${progress}%` }}
-          />
-        </div>
-        <p className="mt-2 text-sm text-body">
-          {t("lesson.exerciseOf", { current: Math.min(index + 1, total), total })}
+    <div>
+      {exercise ? (
+        <PracticeHeader
+          eyebrow={skill ? t(SKILL_LABEL[skill]) : "Tangerine Talk"}
+          title={lesson.title}
+          subtitle={promptOf(exercise)}
+          value={progress}
+          progressLabel={t("lesson.exerciseOf", {
+            current: Math.min(index + 1, total),
+            total,
+          })}
+        />
+      ) : null}
+
+      {exercise && skill === "speaking" ? (
+        <SpeakingExerciseCard
+          key={exercise.id}
+          exercise={exercise}
+          targetLanguage={lesson.target_language}
+          items={lesson.items}
+          submit={submit}
+          next={next}
+        />
+      ) : exercise && skill === "listening" ? (
+        <ListeningExerciseCard
+          key={exercise.id}
+          exercise={exercise}
+          targetLanguage={lesson.target_language}
+          items={lesson.items}
+          prompt={promptOf(exercise)}
+          submit={submit}
+          next={next}
+        />
+      ) : exercise && skill === "writing" ? (
+        <WritingCard
+          key={exercise.id}
+          exercise={exercise}
+          targetLanguage={lesson.target_language}
+          task={promptOf(exercise)}
+          submit={submit}
+          next={next}
+        />
+      ) : exercise ? (
+        <TestingCard
+          key={exercise.id}
+          exercise={exercise}
+          targetLanguage={lesson.target_language}
+          task={promptOf(exercise)}
+          submit={submit}
+          next={next}
+        />
+      ) : null}
+
+      {exercise?.explanation && checked ? (
+        <p className="mt-4 rounded-2xl bg-mist px-4 py-3 text-[14px] text-body">
+          {exercise.explanation}
         </p>
-      </header>
+      ) : null}
 
-      {exercise && (
-        <section className="card p-5 sm:p-6">
-          <div className="flex flex-wrap items-center gap-2">
-            {skill ? (
-              <span className="rounded-pill bg-tangerine-tint px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-tangerine-dark">
-                {t(SKILL_LABEL[skill])}
-              </span>
-            ) : null}
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-body">
-              {isImageExercise ? t("curriculum.imageType") : exercise.type}
-            </span>
-          </div>
-
-          {isImageExercise && exercise.image_url && !imageFailed && (
-            <figure className="mt-3">
-              <img
-                src={exercise.image_url}
-                alt={t("curriculum.imageAlt")}
-                width={512}
-                height={512}
-                onError={() => setImageFailed(true)}
-                className="w-full max-w-sm rounded-2xl border border-line bg-white object-cover"
-              />
-            </figure>
-          )}
-          {isImageExercise && imageFailed && (
-            <p className="mt-3 rounded-xl bg-mist px-4 py-3 text-xs text-body">
-              {t("curriculum.imageUnavailable")}
-            </p>
-          )}
-
-          <p className="mt-2 text-lg font-medium text-ink">
-            {promptOf(exercise)}
-          </p>
-
-          {exercise.explanation && checked ? (
-            <p className="mt-2 text-sm text-body">{exercise.explanation}</p>
-          ) : null}
-
-          {skill === "speaking" ? (
-            <SpeakingExercise
-              key={exercise.id}
-              exercise={exercise}
-              targetLanguage={lesson.target_language}
-              onChecked={(result) => void record(exercise.id, result)}
-            />
-          ) : skill === "listening" ? (
-            <ListeningExercise
-              key={exercise.id}
-              exercise={exercise}
-              targetLanguage={lesson.target_language}
-              onChecked={(result) => void record(exercise.id, result)}
-            />
-          ) : skill === "writing" ? (
-            <WritingExercise
-              key={exercise.id}
-              exercise={exercise}
-              targetLanguage={lesson.target_language}
-              onChecked={(result) => void record(exercise.id, result)}
-            />
-          ) : (
-            <TestingExercise
-              key={exercise.id}
-              exercise={exercise}
-              targetLanguage={lesson.target_language}
-              onChecked={(result) => void record(exercise.id, result)}
-            />
-          )}
-        </section>
-      )}
-
-      <div className="flex flex-wrap items-center gap-2">
-        {!isLast ? (
-          <button
-            type="button"
-            onClick={next}
-            disabled={!checked}
-            className="rounded-pill bg-tangerine px-5 py-2 text-sm font-semibold text-white transition hover:bg-tangerine-dark disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
-          >
-            {t("lesson.next")}
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => void finish()}
-            disabled={busy}
-            className="rounded-pill bg-tangerine px-5 py-2 text-sm font-semibold text-white transition hover:bg-tangerine-dark disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
-          >
-            {busy ? t("curriculum.completing") : t("curriculum.complete")}
-          </button>
-        )}
+      <div className="mt-6 flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={() => void hint()}
-          disabled={busy}
-          className="rounded-pill border border-line px-4 py-2 text-xs font-medium text-body transition hover:border-tangerine disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+          disabled={busy || finished}
+          className="rounded-pill border border-line bg-white px-4 py-2 text-xs font-medium text-body transition hover:border-tangerine disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
         >
           💡 {t("lesson.hint")}
         </button>
         <a
           href="/curriculum"
-          className="rounded-pill border border-line px-5 py-2 text-sm font-medium text-body transition hover:border-tangerine focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+          className="rounded-pill border border-line bg-white px-5 py-2 text-sm font-medium text-body transition hover:border-tangerine focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
         >
           {t("lesson.backToPath")}
         </a>
       </div>
 
       {notice ? (
-        <p role="status" className="rounded-xl bg-mist px-4 py-3 text-sm text-body">
+        <p role="status" className="mt-4 rounded-xl bg-mist px-4 py-3 text-sm text-body">
           {notice}
         </p>
       ) : null}
