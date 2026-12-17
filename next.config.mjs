@@ -10,8 +10,14 @@ const nextConfig = {
     return [{ source: "/api/:path*", destination: `${apiUrl}/:path*` }];
   },
   async redirects() {
-    // A rota antiga da trilha continua funcionando para links e bookmarks.
-    return [{ source: "/curriculum", destination: "/sua-trilha", permanent: true }];
+    // Rota antiga da trilha e telas por habilidade (absorvidas pelo player
+    // da trilha) continuam funcionando via redirect para links e bookmarks.
+    return [
+      { source: "/curriculum", destination: "/sua-trilha", permanent: true },
+      { source: "/fala", destination: "/sua-trilha", permanent: true },
+      { source: "/escuta", destination: "/sua-trilha", permanent: true },
+      { source: "/escrita", destination: "/sua-trilha", permanent: true },
+    ];
   },
   async headers() {
     // Assets públicos não têm hash no nome; um cache curto com revalidação

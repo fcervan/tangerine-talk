@@ -56,7 +56,7 @@ npm run dev     # http://localhost:3000
 ```
 
 Rotas: `/` (landing), `/privacy`, `/login`, `/cadastro`, `/convite/{token}`,
-`/onboarding`, `/app`, `/fala`, `/escuta`, `/escrita`, `/cartas`, `/sua-trilha`
+`/onboarding`, `/app`, `/cartas`, `/sua-trilha`, `/revisao` (as antigas `/curriculum`, `/fala`, `/escuta` e `/escrita` redirecionam para `/sua-trilha`)
 e `/providers`.
 Todas as rotas autenticadas exigem sessão; o middleware redireciona para o
 login.
@@ -229,15 +229,24 @@ usando o cookie da sessão, e entrega os dados já renderizados ao
 `DashboardProvider`; se a API falhar, o cliente tenta de novo. Isso elimina o
 layout shift da home e adianta o LCP.
 
+O menu principal tem quatro itens: **Início** (`/app`), **Sua trilha**
+(`/sua-trilha`), **Cartas** (`/cartas`) e **Revisão** (`/revisao`). As antigas
+telas por habilidade (`/fala`, `/escuta`, `/escrita`) foram absorvidas pelo
+player da trilha (`/lesson/{id}`), que reutiliza os cartões de prática e
+termina na tela de finalização (`ExerciseSummary`) com placar e faixa de elogio;
+as rotas antigas redirecionam para `/sua-trilha`.
+
 | Tela | Arquivo | O que faz |
 |---|---|---|
 | `/app` | `components/home/HomeDashboard.tsx` | saudação, meta de XP, sequência, progresso da geração do programa por idioma, trilha, missões, liga e selos |
-| `/fala` | `components/practice/SpeakingPractice.tsx` | ouve o modelo, grava, recebe nota por palavra e revisa os erros |
-| `/escuta` | `components/practice/ListeningPractice.tsx` | toca o áudio (com "mais devagar"), escolhe ou digita |
-| `/escrita` | `components/practice/WritingPractice.tsx` | peças para montar a frase (`sentence_tiles`/`order_words`) ou texto aberto com correção estruturada (score, ajustes e texto corrigido) |
+| `/sua-trilha` | `components/CurriculumPanel.tsx` | trilha, baralhos oficiais e decks próprios; abre o player em `/lesson/{id}` |
+| `/lesson/{id}` | `components/LessonPlayer.tsx` | player da lição com os cartões de fala, escuta, escrita e testes (`components/practice/*`) e resumo final |
 | `/cartas` | `components/practice/CardsPractice.tsx` | revisão de cartas (baralho oficial ou próprio, virar carta e Errei/Acertei, SRS) |
+| `/revisao` | `app/(learn)/revisao/page.tsx` | caderno de erros do aluno |
 
-Decisões que valem para as quatro telas:
+As telas de prática (`SpeakingPractice`, `ListeningPractice`, `WritingPractice`,
+`TestingPractice`) continuam existindo como componentes, mas o fluxo principal
+é o player da trilha. Decisões que valem para elas:
 
 - a meta diária é em **XP** (`user_gamification.daily_goal_xp`, padrão 50); os
   minutos continuam só como estatística;

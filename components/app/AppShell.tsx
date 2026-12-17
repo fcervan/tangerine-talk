@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 
-import { BoltIcon, CardsIcon, EarIcon, FlameIcon, HomeIcon, MicIcon, PenIcon, UserIcon, ArrowIcon } from "@/components/icons";
+import { BoltIcon, CardsIcon, FlameIcon, HomeIcon, RotateIcon, TreeIcon, UserIcon, ArrowIcon } from "@/components/icons";
 import Logo from "@/components/Logo";
 import NotificationsBell from "./NotificationsBell";
 import { clearConsent } from "@/lib/analytics";
@@ -16,14 +16,15 @@ import { useDashboard } from "./DashboardProvider";
 
 const NAV = [
   { href: "/app", key: "nav.home", Icon: HomeIcon },
-  { href: "/escrita", key: "nav.writing", Icon: PenIcon },
-  { href: "/escuta", key: "nav.listening", Icon: EarIcon },
-  { href: "/fala", key: "nav.speaking", Icon: MicIcon },
+  { href: "/sua-trilha", key: "nav.curriculum", Icon: TreeIcon },
   { href: "/cartas", key: "nav.cards", Icon: CardsIcon },
+  { href: "/revisao", key: "nav.review", Icon: RotateIcon },
 ] as const;
 
 function isActive(pathname: string, href: string): boolean {
   if (href === "/app") return pathname === "/app";
+  // Uma lição aberta pertence à trilha: mantém o item ativo.
+  if (href === "/sua-trilha" && pathname.startsWith("/lesson/")) return true;
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
@@ -109,12 +110,6 @@ export default function AppShell({ children }: { children: ReactNode }) {
                 className="block rounded-xl px-3 py-2 text-[14px] text-body hover:bg-mist hover:text-ink"
               >
                 {t("nav.providers")}
-              </Link>
-              <Link
-                href="/sua-trilha"
-                className="block rounded-xl px-3 py-2 text-[14px] text-body hover:bg-mist hover:text-ink"
-              >
-                {t("nav.curriculum")}
               </Link>
               {dashboard && dashboard.study_languages.length > 1 ? (
                 <label className="mt-1 block border-t border-line px-3 pt-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-body-light">
@@ -239,7 +234,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       {/* ── Bottom nav (mobile) ───────────────────────────────────────── */}
       <nav
         aria-label={t("nav.main")}
-        className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 bg-white px-2 pb-3 pt-2 shadow-[0_-1px_0_#EDEDED] lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 bg-white px-2 pb-3 pt-2 shadow-[0_-1px_0_#EDEDED] lg:hidden"
       >
         {NAV.map(({ href, key, Icon }) => {
           const active = isActive(pathname, href);
