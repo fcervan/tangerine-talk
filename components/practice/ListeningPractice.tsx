@@ -12,6 +12,7 @@ import {
   PlayIcon,
   RotateIcon,
 } from "@/components/icons";
+import ExerciseSummary from "@/components/practice/ExerciseSummary";
 import PracticeHeader from "@/components/practice/PracticeHeader";
 import LessonCompletedNotice from "@/components/practice/LessonCompletedNotice";
 import PracticeState from "@/components/practice/PracticeState";
@@ -263,8 +264,22 @@ export function ListeningCard({
 
 export default function ListeningPractice() {
   const { t } = useI18n();
-  const { session, exercise, position, total, status, submit, next, retry, replay, lessonDoneXp } =
+  const { session, exercise, position, total, status, submit, next, retry, replay, lessonDoneXp, summary } =
     useSkillSession("listening");
+
+  if (summary) {
+    return (
+      <ExerciseSummary
+        correct={summary.correct}
+        total={summary.total}
+        xp={lessonDoneXp}
+        lessonTitle={session?.lesson.title}
+        unitTitle={session?.unit.title}
+        reviewLessons={session?.review_lessons ?? []}
+        onReplay={replay}
+      />
+    );
+  }
 
   if (status !== "ready" || !exercise || !session) {
     return <PracticeState

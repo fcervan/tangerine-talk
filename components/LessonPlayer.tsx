@@ -13,6 +13,7 @@ import {
 } from "@/lib/api";
 import { instructionOf, skillOf, type ExerciseSkill } from "@/lib/lesson";
 import { useI18n } from "./LocaleProvider";
+import ExerciseSummary from "./practice/ExerciseSummary";
 import PracticeHeader from "./practice/PracticeHeader";
 import { ListeningCard as ListeningExerciseCard } from "./practice/ListeningPractice";
 import { SpeakingCard as SpeakingExerciseCard } from "./practice/SpeakingPractice";
@@ -46,7 +47,12 @@ export default function LessonPlayer({ lessonId }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
-  const [finished, setFinished] = useState(false);
+  const [summary, setSummary] = useState<{
+    correct: number;
+    total: number;
+    xp: number | null;
+    alreadyCompleted: boolean;
+  } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -169,12 +175,14 @@ export default function LessonPlayer({ lessonId }: Props) {
         `/curriculum/lessons/${lesson.id}/complete`,
         { method: "POST", body: jsonBody({}) },
       );
-      setFinished(true);
-      setNotice(
-        result.status === "completed"
-          ? t("curriculum.completedNotice", { xp: result.xp_earned })
-          : t("curriculum.alreadyCompleted"),
-      );
+      const graded = Object.values(attempts);
+      setSummary({
+        correct: graded.filter((item) => item.correct === true).length,
+        total: exercises.length,
+        xp: result.status === "completed" ? result.xp_earned : null,
+        alreadyCompleted: result.status !== "completed",
+      });
+      reload();
     } catch {
       setError(true);
     } finally {
@@ -183,7 +191,7 @@ export default function LessonPlayer({ lessonId }: Props) {
   }
 
   function next() {
-    if (finished) return;
+    if (summary) return;
     setNotice(null);
     if (index + 1 < total) {
       setIndex((value) => value + 1);
@@ -197,6 +205,18 @@ export default function LessonPlayer({ lessonId }: Props) {
   }
   if (!lesson) {
     return <p className="text-sm text-body">{t("common.loading")}</p>;
+  }
+
+  if (summary) {
+    return (
+      <ExerciseSummary
+        correct={summary.correct}
+        total={summary.total}
+        xp={summary.xp}
+        alreadyCompleted={summary.alreadyCompleted}
+        lessonTitle={lesson.title}
+      />
+    );
   }
 
   const progress = total ? index / total : 0;
@@ -266,7 +286,7 @@ export default function LessonPlayer({ lessonId }: Props) {
         <button
           type="button"
           onClick={() => void hint()}
-          disabled={busy || finished}
+          disabled={busy || summary !== null}
           className="rounded-pill border border-line bg-white px-4 py-2 text-xs font-medium text-body transition hover:border-tangerine disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
         >
           💡 {t("lesson.hint")}

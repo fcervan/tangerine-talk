@@ -6,6 +6,7 @@ import { useI18n } from "@/components/LocaleProvider";
 import { ArrowIcon } from "@/components/icons";
 import TestingExercise from "@/components/lesson/TestingExercise";
 import type { ExerciseResult } from "@/components/lesson/types";
+import ExerciseSummary from "@/components/practice/ExerciseSummary";
 import PracticeHeader from "@/components/practice/PracticeHeader";
 import LessonCompletedNotice from "@/components/practice/LessonCompletedNotice";
 import PracticeState from "@/components/practice/PracticeState";
@@ -111,8 +112,22 @@ export function TestingCard({ exercise, task, submit, next }: TestingCardProps) 
 /** Exercícios de teste da lição; a revisão SRS fica na outra aba de /cartas. */
 export default function TestingPractice() {
   const { t, locale } = useI18n();
-  const { session, exercise, position, total, status, submit, next, retry, replay, lessonDoneXp } =
+  const { session, exercise, position, total, status, submit, next, retry, replay, lessonDoneXp, summary } =
     useSkillSession("testing");
+
+  if (summary) {
+    return (
+      <ExerciseSummary
+        correct={summary.correct}
+        total={summary.total}
+        xp={lessonDoneXp}
+        lessonTitle={session?.lesson.title}
+        unitTitle={session?.unit.title}
+        reviewLessons={session?.review_lessons ?? []}
+        onReplay={replay}
+      />
+    );
+  }
 
   if (status !== "ready" || !exercise || !session) {
     return <PracticeState

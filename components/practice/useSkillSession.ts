@@ -13,12 +13,17 @@ import {
 
 export interface AnswerPayload {
   answer: string;
-  correct: boolean | null;
-  score: number | null;
   durationMs: number;
 }
 
-type Status = "loading" | "ready" | "empty" | "completed" | "error";
+type Status =
+  | "loading"
+  | "ready"
+  | "empty"
+  | "completed"
+  | "skillDone"
+  | "skillMissing"
+  | "error";
 
 interface SkillSessionValue {
   session: SkillSession | null;
@@ -28,6 +33,10 @@ interface SkillSessionValue {
   total: number;
   status: Status;
   result: AttemptResult | null;
+  /** XP de bônus quando a última tentativa fechou a lição; `null` caso contrário. */
+  lessonDoneXp: number | null;
+  /** Placar da rodada ao terminar a fila de exercícios (null enquanto não terminou). */
+  summary: { correct: number; total: number } | null;
   submitting: boolean;
   submit: (payload: AnswerPayload) => Promise<AttemptResult | null>;
   next: () => void;
@@ -48,14 +57,25 @@ export function useSkillSession(skill: string): SkillSessionValue {
   const [index, setIndex] = useState(0);
   const [status, setStatus] = useState<Status>("loading");
   const [result, setResult] = useState<AttemptResult | null>(null);
+  const [lessonDoneXp, setLessonDoneXp] = useState<number | null>(null);
+  const [summary, setSummary] = useState<{ correct: number; total: number } | null>(
+    null,
+  );
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
+  // Placar da rodada atual por exercício (o retry atualiza o mesmo exercício).
+  const runRef = useRef<Map<string, boolean>>(new Map());
   // `null` = fila normal; id = revisão daquela lição concluída.
   const replayId = useRef<string | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (resetRun = true) => {
     setStatus("loading");
     setResult(null);
+    if (resetRun) {
+      setLessonDoneXp(null);
+      runRef.current = new Map();
+      setSummary(null);
+    }
     try {
       const query = replayId.current
         ? `&replay=${encodeURIComponent(replayId.current)}`
@@ -64,7 +84,15 @@ export function useSkillSession(skill: string): SkillSessionValue {
       setSession(data);
       setIndex(Math.max(0, Math.min(data.position - 1, data.exercises.length - 1)));
       setStatus(
-        data.completed ? "completed" : data.exercises.length > 0 ? "ready" : "empty",
+        data.completed
+          ? "completed"
+          : data.skill_missing
+            ? "skillMissing"
+            : data.skill_done && !data.replay
+              ? "skillDone"
+              : data.exercises.length > 0
+                ? "ready"
+                : "empty",
       );
     } catch (error) {
       setStatus(error instanceof ApiError && error.status === 404 ? "empty" : "error");
@@ -91,13 +119,15 @@ export function useSkillSession(skill: string): SkillSessionValue {
             method: "POST",
             body: jsonBody({
               answer: payload.answer,
-              correct: payload.correct,
-              score: payload.score,
               duration_ms: payload.durationMs,
             }),
           },
         );
         setResult(attempt);
+        runRef.current.set(exercise.id, attempt.correct === true);
+        // A lição fecha quando o último exercício dela é tentado em qualquer
+        // tela; o aviso precisa aparecer também fora dos testes.
+        if (attempt.lesson_completed) setLessonDoneXp(attempt.lesson_xp);
         return attempt;
       } finally {
         submittingRef.current = false;
@@ -110,13 +140,21 @@ export function useSkillSession(skill: string): SkillSessionValue {
   const next = useCallback(() => {
     if (!session || submittingRef.current) return;
     setResult(null);
+    setLessonDoneXp(null);
     if (index + 1 < session.exercises.length) {
       setIndex((value) => value + 1);
       return;
     }
+    // Fim da fila: guarda o placar da rodada antes de recarregar a sessão,
+    // que passa a devolver o estado de conclusão (ou a próxima lição).
+    const results = Array.from(runRef.current.values());
+    setSummary({
+      correct: results.filter(Boolean).length,
+      total: results.length,
+    });
     // Fim da revisão: volta para a fila normal.
     replayId.current = null;
-    void load();
+    void load(false);
   }, [session, index, load]);
 
   const replay = useCallback(
@@ -140,6 +178,8 @@ export function useSkillSession(skill: string): SkillSessionValue {
     total: session?.total ?? 0,
     status,
     result,
+    lessonDoneXp,
+    summary,
     submitting,
     submit,
     next,

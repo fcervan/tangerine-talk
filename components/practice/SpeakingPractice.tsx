@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "@/components/LocaleProvider";
 import { ArrowIcon, MicIcon, RotateIcon, SpeakerIcon } from "@/components/icons";
 import { useRecorder } from "@/components/lesson/useRecorder";
+import ExerciseSummary from "@/components/practice/ExerciseSummary";
 import PracticeHeader from "@/components/practice/PracticeHeader";
 import LessonCompletedNotice from "@/components/practice/LessonCompletedNotice";
 import PracticeState from "@/components/practice/PracticeState";
@@ -370,8 +371,22 @@ export function SpeakingCard({
 
 export default function SpeakingPractice() {
   const { t } = useI18n();
-  const { session, exercise, position, total, status, submit, next, retry, replay, lessonDoneXp } =
+  const { session, exercise, position, total, status, submit, next, retry, replay, lessonDoneXp, summary } =
     useSkillSession("speaking");
+
+  if (summary) {
+    return (
+      <ExerciseSummary
+        correct={summary.correct}
+        total={summary.total}
+        xp={lessonDoneXp}
+        lessonTitle={session?.lesson.title}
+        unitTitle={session?.unit.title}
+        reviewLessons={session?.review_lessons ?? []}
+        onReplay={replay}
+      />
+    );
+  }
 
   if (status !== "ready" || !exercise || !session) {
     return <PracticeState

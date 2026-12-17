@@ -277,6 +277,7 @@ const enUS: Dictionary = {
     typeYourAnswer: "Your answer…",
     check: "Check",
     checking: "Checking…",
+    gradingLocal: "Local grading (the provider did not answer now).",
     correct: "Correct!",
     wrong: "Expected answer: {expected}",
     transcript: "Transcript:",
@@ -529,6 +530,7 @@ const enUS: Dictionary = {
     skillWritingDesc: "Write and see the tutor's correction.",
     skillCards: "Cards",
     skillCardsDesc: "Think, say it out loud and check.",
+    skillTesting: "Testing",
     error: "Could not load your dashboard.",
     retry: "Try again",
   },
@@ -572,6 +574,36 @@ const enUS: Dictionary = {
     error: "Could not load the exercise.",
     saveFailed: "Your answer could not be saved. Try again.",
     lessonCompleted: "Lesson completed! +{xp} bonus XP.",
+    summary: {
+      correctOf: "{correct} of {total} correct",
+      xpBonus: "+{xp} bonus XP",
+      alreadyCompleted:
+        "You reviewed a lesson you had already completed: its XP was counted before. The score above is from this round.",
+      backToTrail: "Back to path",
+      home: "Go to home",
+      reviewTitle: "Review to earn stars",
+      review: "Review",
+      excellent: {
+        title: "Excellent!",
+        body: "You got every one right. Keep it up, you're flying!",
+      },
+      great: {
+        title: "Great job!",
+        body: "You nailed almost everything. Just one detail away from 100%.",
+      },
+      good: {
+        title: "Good work!",
+        body: "You're on the right track. Review the mistakes and keep going.",
+      },
+      almost: {
+        title: "Almost there!",
+        body: "You already got a good chunk of it. Reread the explanations and try again — every round gets better.",
+      },
+      keepGoing: {
+        title: "Keep trying!",
+        body: "Mistakes are part of learning. Review calmly and try again.",
+      },
+    },
     completed: {
       title: "You finished this track!",
       body: "All exercises for this skill in the unlocked lessons are done. Go back home to practice another skill or review your cards.",
@@ -579,12 +611,23 @@ const enUS: Dictionary = {
       reviewTitle: "Review to earn stars",
       review: "Review",
     },
+    skillDone: {
+      title: "Skill finished in this lesson.",
+      body: "You have done every exercise for this skill in the current lesson. The full lesson may still have exercises for other skills.",
+    },
+    skillMissing: {
+      title: "This lesson has no exercises for this skill.",
+      body: "The trail stays on the same lesson: open the full lesson to practice the other skills.",
+    },
     trail: {
       lesson: "Lesson {number} of {count}",
       stars: "Stars for this lesson",
+      lessonProgress: "Lesson: {done}/{total} exercises",
       replay: "Review",
       reviewLabel: "Review:",
       next: "Next: {title}",
+      backToTrail: "View in trail",
+      openLesson: "Open lesson",
     },
     speaking: {
       eyebrow: "Speaking · Exercise {current} of {total}",
@@ -650,9 +693,6 @@ const enUS: Dictionary = {
       imageAlt: "Exercise image",
     },
     cards: {
-      modeAria: "Cards screen mode",
-      exercisesTab: "Exercises",
-      reviewTab: "Card review",
       deck: "Deck: {title} · {level}",
       position: "{current} of {total}",
       eyebrow: "Card test",

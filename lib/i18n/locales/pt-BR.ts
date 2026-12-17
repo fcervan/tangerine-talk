@@ -274,6 +274,7 @@ const ptBR = {
     typeYourAnswer: "Sua resposta…",
     check: "Verificar",
     checking: "Verificando…",
+    gradingLocal: "Correção local (o provedor não respondeu agora).",
     correct: "Correto!",
     wrong: "Resposta esperada: {expected}",
     transcript: "Transcrição:",
@@ -528,6 +529,7 @@ const ptBR = {
     skillWritingDesc: "Escreva e veja a correção do tutor.",
     skillCards: "Cartas",
     skillCardsDesc: "Pense, fale em voz alta e confira.",
+    skillTesting: "Testes",
     error: "Não foi possível carregar seu painel.",
     retry: "Tentar de novo",
   },
@@ -571,6 +573,36 @@ const ptBR = {
     error: "Não foi possível carregar o exercício.",
     saveFailed: "Não foi possível salvar sua resposta. Tente de novo.",
     lessonCompleted: "Lição concluída! +{xp} XP de bônus.",
+    summary: {
+      correctOf: "{correct} de {total} acertos",
+      xpBonus: "+{xp} XP de bônus",
+      alreadyCompleted:
+        "Você revisou uma lição já concluída: o XP dela já foi contado antes. A nota acima é desta rodada.",
+      backToTrail: "Voltar à trilha",
+      home: "Ir para o início",
+      reviewTitle: "Revise para ganhar estrelas",
+      review: "Revisar",
+      excellent: {
+        title: "Excelente!",
+        body: "Você acertou tudo. Continue assim, está voando!",
+      },
+      great: {
+        title: "Muito bem!",
+        body: "Você dominou quase tudo. Só falta um detalhe para chegar ao 100%.",
+      },
+      good: {
+        title: "Bom trabalho!",
+        body: "Você está no caminho certo. Revise os erros e siga em frente.",
+      },
+      almost: {
+        title: "Quase lá!",
+        body: "Você já entendeu boa parte. Releia as explicações e tente de novo — cada rodada melhora.",
+      },
+      keepGoing: {
+        title: "Continue tentando!",
+        body: "Errar faz parte do aprendizado. Revise com calma e tente outra vez.",
+      },
+    },
     completed: {
       title: "Você concluiu esta trilha!",
       body: "Todos os exercícios desta habilidade nas lições liberadas já foram feitos. Volte ao início para praticar outra habilidade ou revisar suas cartas.",
@@ -578,12 +610,23 @@ const ptBR = {
       reviewTitle: "Revise para ganhar estrelas",
       review: "Revisar",
     },
+    skillDone: {
+      title: "Habilidade concluída nesta lição.",
+      body: "Você já fez todos os exercícios desta habilidade na lição atual. A lição completa ainda pode ter exercícios de outras habilidades.",
+    },
+    skillMissing: {
+      title: "Esta lição não tem exercícios desta habilidade.",
+      body: "A trilha continua na mesma lição: abra a lição completa para praticar as outras habilidades.",
+    },
     trail: {
       lesson: "Lição {number} de {count}",
       stars: "Estrelas desta lição",
+      lessonProgress: "Lição: {done}/{total} exercícios",
       replay: "Revisão",
       reviewLabel: "Revisar:",
       next: "Depois: {title}",
+      backToTrail: "Ver na trilha",
+      openLesson: "Abrir a lição",
     },
     speaking: {
       eyebrow: "Fala · Exercício {current} de {total}",
@@ -649,9 +692,6 @@ const ptBR = {
       imageAlt: "Imagem do exercício",
     },
     cards: {
-      modeAria: "Modo da tela de cartas",
-      exercisesTab: "Exercícios",
-      reviewTab: "Revisão de cartas",
       deck: "Baralho: {title} · {level}",
       position: "{current} de {total}",
       eyebrow: "Teste de cartas",
