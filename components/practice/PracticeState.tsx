@@ -12,7 +12,7 @@ export default function PracticeState({
   session,
   onReplay,
 }: {
-  status: "loading" | "empty" | "completed" | "error";
+  status: "loading" | "empty" | "completed" | "skillDone" | "skillMissing" | "error";
   onRetry: () => void;
   session?: SkillSession | null;
   onReplay?: (lessonId: string) => void;
@@ -70,6 +70,50 @@ export default function PracticeState({
         >
           {t("practice.completed.back")}
         </Link>
+      </div>
+    );
+  }
+
+  if (status === "skillDone" || status === "skillMissing") {
+    const lesson = session?.lesson;
+    return (
+      <div className="card p-8 text-center">
+        <p className="text-[20px] font-semibold text-ink">
+          {t(
+            status === "skillDone"
+              ? "practice.skillDone.title"
+              : "practice.skillMissing.title",
+          )}
+        </p>
+        <p className="mt-2 text-sm text-body">
+          {t(
+            status === "skillDone"
+              ? "practice.skillDone.body"
+              : "practice.skillMissing.body",
+          )}
+        </p>
+        {lesson ? (
+          <p className="mt-4 text-[13px] font-medium text-tangerine-darker">
+            {lesson.title}
+            {session?.unit ? ` · ${session.unit.title}` : ""}
+          </p>
+        ) : null}
+        <div className="mt-5 flex flex-wrap justify-center gap-3">
+          {lesson ? (
+            <Link
+              href={`/lesson/${lesson.id}`}
+              className="inline-flex items-center gap-2 rounded-pill bg-tangerine-dark px-5 py-2.5 text-sm font-semibold text-white shadow-cta focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+            >
+              {t("practice.trail.openLesson")}
+            </Link>
+          ) : null}
+          <Link
+            href="/sua-trilha"
+            className="inline-flex items-center gap-2 rounded-pill bg-tangerine-soft px-5 py-2.5 text-sm font-semibold text-tangerine-darker transition hover:bg-tangerine-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+          >
+            {t("practice.trail.backToTrail")}
+          </Link>
+        </div>
       </div>
     );
   }

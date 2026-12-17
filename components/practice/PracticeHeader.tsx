@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import ProgressBar from "@/components/ui/ProgressBar";
 import RichText from "@/components/ui/RichText";
 import Stars from "@/components/ui/Stars";
@@ -29,18 +31,26 @@ export default function PracticeHeader({
   const { t } = useI18n();
   const lessonNumber = session?.lesson_number ?? 0;
   const lessonCount = session?.lesson_count ?? 0;
+  const lessonDone = session?.lesson_done ?? 0;
+  const lessonTotal = session?.lesson_total ?? 0;
   return (
     <div className="mb-6">
       <ProgressBar value={value} label={progressLabel} />
       {session ? (
         <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl bg-mist px-4 py-2.5 text-[12px] text-body">
-          <span className="font-semibold text-ink">{session.unit.title}</span>
+          <span className="font-semibold text-ink">{session.lesson.title}</span>
+          <span>{session.unit.title}</span>
           {lessonCount > 0 ? (
             <span>
               {t("practice.trail.lesson", { number: lessonNumber, count: lessonCount })}
             </span>
           ) : null}
           <Stars value={session.lesson.stars ?? 0} label={t("practice.trail.stars")} />
+          {lessonTotal > 0 ? (
+            <span className="rounded-pill bg-white px-2 py-0.5 font-medium text-body ring-1 ring-line">
+              {t("practice.trail.lessonProgress", { done: lessonDone, total: lessonTotal })}
+            </span>
+          ) : null}
           {session.replay ? (
             <span className="rounded-pill bg-tangerine-soft px-2 py-0.5 font-semibold text-tangerine-darker">
               {t("practice.trail.replay")}
@@ -52,6 +62,22 @@ export default function PracticeHeader({
               {t("practice.trail.next", { title: session.next_unit_title })}
             </span>
           ) : null}
+        </div>
+      ) : null}
+      {session ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px]">
+          <Link
+            href="/sua-trilha"
+            className="rounded-pill bg-white px-2.5 py-1 font-medium text-body ring-1 ring-line transition hover:text-tangerine-darker hover:ring-tangerine-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+          >
+            {t("practice.trail.backToTrail")}
+          </Link>
+          <Link
+            href={`/lesson/${session.lesson.id}`}
+            className="rounded-pill bg-white px-2.5 py-1 font-medium text-tangerine-darker ring-1 ring-tangerine-tint transition hover:bg-tangerine-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+          >
+            {t("practice.trail.openLesson")}
+          </Link>
         </div>
       ) : null}
       {session && !session.replay && onReplay && (session.review_lessons?.length ?? 0) > 0 ? (

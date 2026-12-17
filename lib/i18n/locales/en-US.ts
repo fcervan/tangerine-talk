@@ -468,7 +468,7 @@ const enUS: Dictionary = {
     cards: "Cards",
     account: "Your account",
     providers: "AI providers",
-    curriculum: "My path",
+    curriculum: "Your path",
     certificates: "Certificates",
     roleplay: "Scenarios",
     review: "Error notebook",

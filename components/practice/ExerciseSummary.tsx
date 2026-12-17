@@ -48,7 +48,7 @@ export default function ExerciseSummary({
   unitTitle,
   reviewLessons = [],
   onReplay,
-  backHref = "/curriculum",
+  backHref = "/sua-trilha",
   backLabel,
 }: Props) {
   const { t } = useI18n();

@@ -9,6 +9,10 @@ const nextConfig = {
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${apiUrl}/:path*` }];
   },
+  async redirects() {
+    // A rota antiga da trilha continua funcionando para links e bookmarks.
+    return [{ source: "/curriculum", destination: "/sua-trilha", permanent: true }];
+  },
   async headers() {
     // Assets públicos não têm hash no nome; um cache curto com revalidação
     // evita baixar o mascote e os SVGs de exercício em toda navegação.

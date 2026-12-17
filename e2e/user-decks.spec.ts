@@ -9,7 +9,7 @@ import { login } from "./helpers";
 test.describe("baralhos próprios", () => {
   test("cria, importa, revisa e apaga um baralho", async ({ page }) => {
     await login(page);
-    await page.goto("/curriculum");
+    await page.goto("/sua-trilha");
 
     const name = `E2E ${Date.now()}`;
     await page.getByLabel("Nome do baralho").fill(name);

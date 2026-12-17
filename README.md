@@ -16,14 +16,15 @@ próprio progresso e sua própria chave.
 > lembrete diário que chega com o app fechado) e acessibilidade AA. **Fase 9:** landing com 165 kB de First Load JS (GSAP/Lenis
 > sob demanda), Web Vitals anônimos com opt-in, `/privacy`, copy da landing em
 > pt-BR/en-US e 11 testes E2E.
-> Há telas de login, convite, onboarding, `/curriculum` e `/providers`. A área
+> Há telas de login, convite, onboarding, `/sua-trilha` e `/providers`. A área
 > autenticada foi redesenhada no padrão do protótipo: home em `/app` (meta de XP,
 > sequência, trilha, missões, liga e selos) e uma tela por habilidade —
 > `/fala`, `/escuta`, `/escrita` e `/cartas` — com pontuação determinística,
-> correção estruturada e progresso por usuário. `/cartas` tem duas abas:
-> exercícios de teste da lição e revisão de cartas (SRS). Quando não há mais
-> exercício novo de uma habilidade, a tela mostra a trilha concluída. O player linear
-> `/lesson/{id}` continua disponível como prévia da trilha.
+> correção estruturada e progresso por usuário. As telas de habilidade seguem a
+> **lição atual da trilha** (sem pular adiante) e avisam quando a habilidade não
+> existe ou já acabou naquela lição. `/cartas` é a revisão de cartas (SRS); os
+> exercícios de teste da lição ficam no player. O player `/lesson/{id}` é o
+> destino do nó da trilha e reúne as quatro habilidades.
 >
 > **Configuração de modelos:** credencial (chave por provedor) é diferente de rota
 > (provedor + modelo + voz por papel). Papéis: `text`, `stt`, `tts` e `image`.
@@ -55,7 +56,7 @@ npm run dev     # http://localhost:3000
 ```
 
 Rotas: `/` (landing), `/privacy`, `/login`, `/cadastro`, `/convite/{token}`,
-`/onboarding`, `/app`, `/fala`, `/escuta`, `/escrita`, `/cartas`, `/curriculum`
+`/onboarding`, `/app`, `/fala`, `/escuta`, `/escrita`, `/cartas`, `/sua-trilha`
 e `/providers`.
 Todas as rotas autenticadas exigem sessão; o middleware redireciona para o
 login.
@@ -199,7 +200,7 @@ sem duplicar exercícios.
 | `GET /decks/{id}/due` | cartas vencidas (ou nunca revisadas) do baralho próprio |
 | `GET /decks/{id}` | cartões com glosas no idioma da interface |
 | `POST /decks/{deck_id}/review` | "Errei/Acertei" de uma carta (`item_id` oficial ou `card_id` próprio): 5 XP, contadores do dia e SRS (SM-2) automático |
-| `GET /me/session?skill=speaking` | fila de exercícios de uma habilidade; avança de lição e devolve `completed: true` quando não há exercício novo |
+| `GET /me/session?skill=speaking` | fila de exercícios de uma habilidade **na lição atual da trilha**, sem pular adiante; devolve `skill_missing`, `skill_done` e o progresso da lição inteira, além de `completed: true` quando a trilha acaba |
 | `GET /me/session?skill=speaking&replay={lesson_id}` | revisão de uma lição concluída (estrelas), sem XP nem missão |
 | `GET /me/dashboard` | tudo o que a home mostra: streak, XP do dia/semana, trilha, missões, selos e liga |
 | `GET /me/certificates` · `POST /me/certificates` | certificados emitidos e níveis concluídos prontos para emitir |
@@ -215,7 +216,7 @@ sem duplicar exercícios.
 
 O progresso de lição e as tentativas por habilidade entram em `GET /me/export` e
 são apagados em `DELETE /me`.
-A tela `/curriculum` mostra a trilha: "Iniciar lição" abre o player e a prévia abre inline na própria lição, além dos baralhos oficiais e dos decks próprios.
+A tela `/sua-trilha` mostra a trilha: "Iniciar lição" abre o player e a prévia abre inline na própria lição, além dos baralhos oficiais e dos decks próprios.
 
 ### Home e telas por habilidade
 
@@ -234,7 +235,7 @@ layout shift da home e adianta o LCP.
 | `/fala` | `components/practice/SpeakingPractice.tsx` | ouve o modelo, grava, recebe nota por palavra e revisa os erros |
 | `/escuta` | `components/practice/ListeningPractice.tsx` | toca o áudio (com "mais devagar"), escolhe ou digita |
 | `/escrita` | `components/practice/WritingPractice.tsx` | peças para montar a frase (`sentence_tiles`/`order_words`) ou texto aberto com correção estruturada (score, ajustes e texto corrigido) |
-| `/cartas` | `components/practice/CardsPractice.tsx` | abas **Exercícios** (`TestingPractice`) e **Revisão de cartas** (baralho oficial, virar carta e Errei/Acertei) |
+| `/cartas` | `components/practice/CardsPractice.tsx` | revisão de cartas (baralho oficial ou próprio, virar carta e Errei/Acertei, SRS) |
 
 Decisões que valem para as quatro telas:
 
@@ -253,15 +254,37 @@ Decisões que valem para as quatro telas:
 - **revisão** (`replay`): refazer uma lição concluída conta para as estrelas,
   mas não paga XP nem missão de novo (evita farm). A tela da habilidade mostra
   as lições revisáveis com as estrelas atuais;
-- a barra da tela de prática mostra unidade, "lição N de M", estrelas e a
-  próxima unidade bloqueada; a home mostra as estrelas em cada lição concluída;
+- a barra da tela de prática mostra o título da lição, a unidade, "lição N de
+  M", estrelas, o progresso da lição inteira e a próxima unidade bloqueada, com
+  atalhos para a trilha (`/sua-trilha`) e para o player (`/lesson/{id}`); a home mostra
+  as estrelas e os chips por habilidade em cada lição;
+- a fila para na lição atual: quando a habilidade não existe ali, a tela mostra
+  `skill_missing`; quando todos os exercícios daquela habilidade já foram
+  tentados, mostra `skill_done` com o atalho para a lição completa — em vez de
+  saltar para outra lição;
+- a home mostra, por lição, quantos exercícios de cada habilidade existem e
+  quantos já foram feitos (a lição mistura as quatro habilidades de propósito);
+- quando a tentativa fecha a lição, as quatro telas avisam com o bônus de XP
+  (`lesson_completed`/`lesson_xp`), não só os testes;
 - missões por contador (`speaking_ok`, `cards_streak`, `write_words`) são
   reconciliadas no backend a cada tentativa/carta e pagam o XP uma única vez;
-- a correção de escrita chama `/tutor/correct` com `task`/`min_words`; sem
-  provedor, o endpoint devolve score e ajustes determinísticos em vez de falhar;
+- a correção de escrita é **híbrida e feita no servidor** (`app/grading/`):
+  a comparação determinística resolve o caso comum (incluindo contrações,
+  `What's` = `What is`); quando a resposta diverge ou é texto aberto, o juiz
+  semântico (`chat_with_fallback(task="correction")`, temperatura 0) decide com
+  o contexto do exercício e o veredito fica em cache (`exercise_grade_cache`).
+  Sem provedor, timeout ou JSON inválido, vale a correção local e a UI avisa;
+- o cliente **não decide mais a nota**: `POST /curriculum/exercises/{id}/attempt`
+  recebe só a resposta, calcula `correct`/`score`, devolve feedback, resposta
+  esperada e ajustes, e grava `graded_by`/provedor/modelo na tentativa. Payloads
+  legados sem `answer` ainda aceitam `correct` (`client_legacy`);
 - o seed oficial ganhou exercícios **derivados** das 4 habilidades (falar, ouvir
   e traduzir cada item), idempotentes e casados por ordem, para que `/fala`,
-  `/escuta` e `/escrita` tenham conteúdo em toda lição.
+  `/escuta` e `/escrita` tenham conteúdo em toda lição. Os itens derivados são
+  rotacionados por lição e os distratores variam (a alternativa correta não fica
+  sempre na primeira posição);
+- a fila de uma habilidade **deduplica** o mesmo item repetido na lição e fica
+  escopada na lição atual: o menu nunca abre uma lição diferente da trilha.
 
 ### Player por habilidade (`/lesson/{id}`)
 
@@ -277,9 +300,9 @@ interface traduzida no idioma ativo (pt-BR ou en-US):
 
 Regras:
 
-- a comparação é **determinística** (`/tutor/score/text` e
-  `/tutor/score/pronunciation`): ignora acentos, pontuação e caixa — nenhum
-  modelo é chamado para dizer se a resposta está certa;
+- a comparação base é **determinística** (`answers_equivalent`, em
+  `app/tutor/scoring.py`): ignora acentos, pontuação, caixa e expande contrações
+  do idioma estudado; o juiz semântico só entra quando ela não basta;
 - a **fala** usa o STT configurado e, se ele falhar, o reconhecimento de voz do
   navegador; sem microfone, o aluno pode digitar a resposta;
 - o **áudio** usa o TTS configurado (incluindo o Kokoro local) e cai para a voz
@@ -373,6 +396,11 @@ tentativa com a lista de erros no contexto. No modo currículo, exercícios e
 itens sem `source_ref` herdam a seção aprovada no outline, e o worker envia ao
 modelo o trecho do material em torno daquela seção. Se o material rendeu menos
 de cinco unidades, completa com "Prática e revisão".
+
+Além da validação por lição, o worker acompanha o vocabulário já gravado no
+programa: a mesma resposta pode aparecer no máximo duas vezes e lições de
+revisão ficam fora do limite. O prompt também pede vocabulário novo a cada
+lição, e a fila do aluno deduplica o que ainda repetir.
 
 **Resiliência com provedores lentos ou limitados.** A geração usa timeouts
 próprios (`GENERATION_TIMEOUT_SECONDS`, padrão 180 s), bem acima do limite do
@@ -575,7 +603,7 @@ docker compose --profile web up -d --build   # http://localhost:3110
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (271 testes)
+cd api && uv run pytest -q            # backend (287 testes)
 cd api && uv run ruff check . && uv run mypy app
 npx playwright test                   # E2E (front :3000 + API :8010)
 ```
@@ -643,7 +671,7 @@ Cobre:
 
 | Spec | O que valida |
 |---|---|
-| `e2e/app.spec.ts` | landing em 390px e em inglês, `/privacy`, proteção de rota, login, home, as quatro telas de prática, abas de `/cartas` e overflow horizontal |
+| `e2e/app.spec.ts` | landing em 390px e em inglês, `/privacy`, proteção de rota, login, home, as quatro telas de prática, revisão de `/cartas` e overflow horizontal |
 | `e2e/onboarding.spec.ts` | cadastro público, wizard completo com Ollama Local (sem chave), redirect para `/app` e configuração persistida em `/me`; apaga a conta no fim |
 | `e2e/lesson.spec.ts` | responde a trilha de escuta com a pontuação determinística, confere feedback, XP, conclusão da habilidade e persistência na home |
 | `e2e/analytics.spec.ts` | banner de consentimento, recusa lembrada, aceite liberando a medição e revisão da preferência em `/privacy` |
@@ -689,9 +717,9 @@ O venv local (`api/.venv`) fica em ~390 MB pelo mesmo motivo.
 app/
   (marketing)/    landing
   (auth)/         login, cadastro e convite
-  (app)/          onboarding, /app, /curriculum e /providers
+  (app)/          onboarding, /app e /providers
   layout.tsx      locale vindo do cookie + LocaleProvider
-middleware.ts     portão de UX para /app, /onboarding, /curriculum e /providers
+middleware.ts     portão de UX para /app, /onboarding, /sua-trilha e /providers
 components/       landing, formulários, LocaleSwitcher, wizard, Provider/CurriculumPanel,
                   ProviderSelect (combobox), ModelRoutesPanel (papéis), banner de
                   analytics/privacidade e ícones
@@ -710,6 +738,7 @@ api/
                   currículo, programas, rotas e worker de geração
   app/media/      cache de imagens em disco e rota pública /media/images
   app/tutor/      chat, correção, TTS/STT com cadeia BYOK e fallback
+  app/grading/    correção híbrida dos exercícios e cache de vereditos
   app/models/     usuário, sessão, convite, credencial, rota, conteúdo,
                   programa/currículo/jobs/tentativas (UUIDv7 em BINARY(16))
   app/security/   Argon2id, JWT/refresh, limite de tentativas e Fernet
@@ -726,8 +755,9 @@ api/
                   0017 caderno de erros do aluno ·
                   0018 inbox de notificações ·
                   0019 certificados por idioma e nível ·
-                  0020 inscrições Web Push + marca de push enviado
-  tests/          271 testes, incluindo isolamento entre usuários
+                  0020 inscrições Web Push + marca de push enviado ·
+                  0021 correção híbrida + cache de vereditos
+  tests/          287 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote, service worker (`sw.js`) e pacote estático de imagens dos exercícios
@@ -928,7 +958,7 @@ dados pessoais) e verificação de segredos no CI.
 | 10 | **Conteúdo expandido** | ✅ entregue | P1 |
 | 10 | Mais idiomas/níveis no seed | ✅ 7 idiomas no seed (ES, EN, FR, JA, ZH, IT e PT até B2); C1-C2 vem do programa gerado pelo LLM | P1 |
 | 10 | Decks próprios do usuário (CRUD) | ✅ criar/renomear/apagar, cartas, SRS próprio e revisão | P1 |
-| 10 | Painel admin de conteúdo (owner) | ✅ resumo por idioma e reaplicação do seed em `/curriculum` | P1 |
+| 10 | Painel admin de conteúdo (owner) | ✅ resumo por idioma e reaplicação do seed em `/sua-trilha` | P1 |
 | 10 | Importação de decks (CSV/JSON/Anki) | ✅ CSV, JSON e `.apkg` (SQLite legado); `.apkg` comprimido com zstd pede exportação legacy | P2 |
 | 11 | **Qdrant** (integração completa) | ✅ worker, grounding, busca híbrida e reindex blue/green | P1 |
 | 12 | **TTS/STT dedicado** (Azure/Speechace) | ✅ Azure Speech em TTS e STT (o front envia WAV 16 kHz) | P2 |

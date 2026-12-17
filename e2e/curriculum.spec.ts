@@ -6,7 +6,7 @@ import { login } from "./helpers";
 test.describe("trilha", () => {
   test("abrir lição leva ao player e a prévia abre inline", async ({ page }) => {
     await login(page);
-    await page.goto("/curriculum");
+    await page.goto("/sua-trilha");
 
     const start = page.getByRole("link", { name: "Iniciar lição" }).first();
     await expect(start).toBeVisible();

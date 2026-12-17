@@ -292,7 +292,7 @@ export default function LessonPlayer({ lessonId }: Props) {
           💡 {t("lesson.hint")}
         </button>
         <a
-          href="/curriculum"
+          href="/sua-trilha"
           className="rounded-pill border border-line bg-white px-5 py-2 text-sm font-medium text-body transition hover:border-tangerine focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
         >
           {t("lesson.backToPath")}

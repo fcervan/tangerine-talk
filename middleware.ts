@@ -21,6 +21,7 @@ export const config = {
     "/onboarding",
     "/providers",
     "/curriculum",
+    "/sua-trilha",
     "/lesson/:path*",
     "/fala",
     "/escuta",

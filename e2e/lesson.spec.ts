@@ -20,6 +20,7 @@ interface SessionExercise {
 interface SkillSessionBody {
   position: number;
   completed?: boolean;
+  skill_done?: boolean;
   exercises: SessionExercise[];
 }
 
@@ -78,23 +79,24 @@ test.describe("lição", () => {
       }
     }
 
-    // Sem exercício novo desta habilidade, a tela encerra a trilha.
-    await expect(page.getByText("Você concluiu esta trilha!")).toBeVisible();
-    await expect(page.getByRole("link", { name: "Voltar para o início" })).toBeVisible();
+    // Terminada a escuta da lição atual, a fila fica na mesma lição e
+    // sinaliza que a habilidade acabou (a trilha inteira não acabou).
+    await expect(page.getByText("Habilidade concluída nesta lição.")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Abrir a lição" })).toBeVisible();
 
     const after = await listeningSession(page);
-    expect(after.completed).toBe(true);
+    expect(after.skill_done).toBe(true);
 
     const xpAfter = await dailyXp(page);
     expect(xpAfter - xpBefore).toBeGreaterThanOrEqual(10 * before.exercises.length);
 
-    // A conclusão continua valendo ao recarregar a tela (persistiu no banco).
+    // O estado continua valendo ao recarregar a tela (persistiu no banco).
     await page.reload();
-    await expect(page.getByText("Você concluiu esta trilha!")).toBeVisible();
+    await expect(page.getByText("Habilidade concluída nesta lição.")).toBeVisible();
 
-    // E a home mostra o XP novo.
-    await page.getByRole("link", { name: "Voltar para o início" }).click();
-    await expect(page).toHaveURL(/\/app$/);
+    // E a trilha completa mostra o XP novo.
+    await page.getByRole("link", { name: "Ver na trilha" }).click();
+    await expect(page).toHaveURL(/\/sua-trilha$/);
     const dashboardXp = await dailyXp(page);
     expect(dashboardXp).toBe(xpAfter);
   });

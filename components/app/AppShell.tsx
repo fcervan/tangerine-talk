@@ -111,7 +111,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
                 {t("nav.providers")}
               </Link>
               <Link
-                href="/curriculum"
+                href="/sua-trilha"
                 className="block rounded-xl px-3 py-2 text-[14px] text-body hover:bg-mist hover:text-ink"
               >
                 {t("nav.curriculum")}

@@ -262,7 +262,7 @@ export default function ProgramProgress({
                     ) : null}
                     {program.status === "ready" || program.status === "partial" ? (
                       <a
-                        href="/curriculum"
+                        href="/sua-trilha"
                         className="rounded-pill border border-line px-3 py-1 font-medium text-body transition hover:border-tangerine focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
                       >
                         {t("app.generationOpen")}

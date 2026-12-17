@@ -467,7 +467,7 @@ const ptBR = {
     cards: "Cartas",
     account: "Sua conta",
     providers: "Provedores de IA",
-    curriculum: "Minha trilha",
+    curriculum: "Sua trilha",
     certificates: "Certificados",
     roleplay: "Cenários",
     review: "Caderno de erros",

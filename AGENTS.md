@@ -31,7 +31,7 @@ habilidade** (fala, escuta, escrita, testes) com pontuação determinística
 (sem LLM), progresso por tentativa e missões por habilidade; **enunciado do
 player bilíngue** (instrução montada no front a partir da glosa, `translation`
 como Escrita e "mostrar a resposta" só no flashcard).
-271 testes passam (incluindo isolamento entre usuários).
+287 testes passam (incluindo isolamento entre usuários).
 **Performance (Fase 9):** landing em 165 kB de First Load JS com GSAP/Lenis sob
 demanda, Web Vitals com opt-in (sem dados pessoais), copy da landing em
 `landing.*` (pt-BR/en-US) e 11 testes E2E.
@@ -73,7 +73,7 @@ npx tsc --noEmit                              # front
 
 cd api
 uv sync                                        # instala o backend
-uv run pytest -q                               # 271 testes
+uv run pytest -q                               # 287 testes
 uv run ruff check . && uv run mypy app
 uv run alembic upgrade head                    # aplica migrações no MySQL
 uv run python -m app.cli create-owner --help   # bootstrap do owner
@@ -131,7 +131,7 @@ app/
   (app)/                # onboarding, app, curriculum e providers (área autenticada)
   globals.css           # tokens utilitários, keyframes, .bubble, .dot-grid, .marquee, reduced motion
 middleware.ts           # portão de UX: /app, /fala, /escuta, /escrita, /cartas,
-                        # /onboarding, /curriculum, /providers e /lesson
+                        # /onboarding, /sua-trilha, /providers e /lesson
 components/
   app/                  # AppShell (sidebar/header/bottom nav) e DashboardProvider
                         # (a home recebe o painel já renderizado pelo layout SSR)
@@ -188,6 +188,8 @@ api/
   app/dashboard/        # GET /me/dashboard (home em uma chamada)
   app/notifications/    # inbox, inscrições Web Push (VAPID) e worker do lembrete diário
   app/tutor/            # chat, correção estruturada, TTS/STT e pontuação
+  app/grading/          # correção híbrida dos exercícios (determinística +
+                         # juiz LLM) e cache de vereditos
   app/gamification/     # XP, streak, selos, SRS (SM-2), ligas, missões
   app/analytics/        # POST /analytics/vitals (anônimo) e resumo p75 (owner)
   app/qdrant/           # client, embed (BGE-M3 híbrido denso+esparso), sync por outbox
@@ -206,6 +208,8 @@ api/
                          # 0017 caderno de erros do aluno
                          # 0018 inbox de notificações
                          # 0019 certificados por idioma e nível
+                         # 0020 inscrições Web Push
+                         # 0021 correção híbrida + cache de vereditos
   tests/                # SQLite em memória + httpx assíncrono
   scripts/              # e2e_imagem.py (fluxo HTTP do papel `image`)
 scripts/                # validação no browser (papéis, exercício de imagem, overflow,
@@ -402,7 +406,7 @@ A home **nunca** cita o motor — só os idiomas.
     "Programa em preparação" (sem lição, `/fala` abriria vazia); ao terminar, a
     home recarrega o dashboard. Não monte o painel só em telas legadas: o
     `AppDashboard.tsx` antigo era código morto e foi removido.
-32. **Trilha: abrir lição é link, prévia é inline:** em `/curriculum` o botão
+32. **Trilha: abrir lição é link, prévia é inline:** em `/sua-trilha` o botão
     "Iniciar lição" navega para `/lesson/{id}` (o player). A prévia é ação
     secundária e renderiza **logo abaixo da própria lição**, com carregamento e
     erro no mesmo lugar. Não volte a renderizar a prévia no fim da página: o
@@ -415,6 +419,21 @@ A home **nunca** cita o motor — só os idiomas.
     worker.py`) roda dentro da API e envia no fuso local gravado na inscrição —
     `PUSH_REMINDER_HOUR` (19) é a hora de referência. Push exige HTTPS ou
     `localhost`; em produção com HTTP o navegador não assina.
+34. **STT: Whisper não aceita BCP-47 completo:** Groq/OpenAI esperam
+    `language` em ISO-639-1 (`en`, `es`, `zh`). Mandar o locale da interface
+    (`en-US`) devolve **400** e o player mostra "não foi possível transcrever".
+    `stt_transcribe` reduz para a base antes de enviar; o Azure (tratado à
+    parte) continua recebendo o locale completo.
+
+35. **A nota do exercício é do servidor:** `POST /curriculum/exercises/{id}/attempt`
+    recebe só a resposta e corrige em `app/grading/` (comparação determinística,
+    expandindo contrações, e juiz LLM quando diverge ou é texto aberto). O campo
+    `correct` do cliente só vale em payloads legados **sem** `answer`
+    (`client_legacy`). O veredito do LLM fica em `exercise_grade_cache` por
+    usuário + exercício + hash da resposta + versão do prompt; não pague duas
+    vezes pela mesma dúvida nem compartilhe cache entre usuários. Falha do
+    provedor cai na correção local com `degraded=true` — nunca derrube a
+    tentativa por causa do juiz.
 
 ---
 
