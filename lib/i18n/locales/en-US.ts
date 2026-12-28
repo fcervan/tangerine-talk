@@ -1191,7 +1191,11 @@ const enUS: Dictionary = {
     xpNote: "Worth {xp} XP the first time you finish it.",
     learned: "{count} expressions learned",
     learnedSample: "You have already learned",
-    handsFree: "Hands-free",
+    handsFree: "Hands-free (continuous)",
+    handsFreeHint:
+      "The interviewer speaks, you answer and the conversation flows by itself. Speak over her to interrupt.",
+    bargeInNote: "You interrupted the interviewer. Go ahead.",
+    interim: "Hearing: {text}",
     pushToTalk: "Tap to talk",
     progress: "Turn {current} of {total}",
     progressOpen: "Turn {current}",

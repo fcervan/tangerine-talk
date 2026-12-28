@@ -13,6 +13,8 @@ export interface Recorder {
   state: RecorderState;
   /** Transcrição do que o aluno falou. */
   transcript: string;
+  /** Texto provisório do reconhecimento do navegador durante a fala. */
+  interim: string;
   error: string | null;
   /** Começa a gravar (ou a ouvir, no fallback do navegador). */
   start: () => Promise<void>;
@@ -109,6 +111,7 @@ interface BrowserRecognitionAlternative {
 
 interface BrowserRecognitionResult {
   0: BrowserRecognitionAlternative;
+  isFinal?: boolean;
 }
 
 interface BrowserRecognitionEvent {
@@ -143,12 +146,14 @@ export function useRecorder(
 ): Recorder {
   const [state, setState] = useState<RecorderState>("idle");
   const [transcript, setTranscript] = useState("");
+  const [interim, setInterim] = useState("");
   const [error, setError] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const recognitionRef = useRef<BrowserRecognition | null>(null);
   const browserTextRef = useRef("");
+  const lastInterimRef = useRef("");
   // Detecção de fala no modo mãos livres (RMS do sinal do microfone).
   const vadRef = useRef<{
     context: AudioContext;
@@ -161,6 +166,7 @@ export function useRecorder(
   const stopBrowserRecognition = useCallback(() => {
     const recognition = recognitionRef.current;
     recognitionRef.current = null;
+    setInterim("");
     if (!recognition) return;
     try {
       recognition.stop();
@@ -195,9 +201,11 @@ export function useRecorder(
 
   const reset = useCallback(() => {
     setTranscript("");
+    setInterim("");
     setError(null);
     setState("idle");
     browserTextRef.current = "";
+    lastInterimRef.current = "";
   }, []);
 
   const startBrowserRecognition = useCallback(() => {
@@ -208,18 +216,28 @@ export function useRecorder(
       return false;
     }
     recognition.lang = language;
-    recognition.interimResults = false;
-    recognition.continuous = false;
+    recognition.interimResults = true;
+    recognition.continuous = true;
     recognition.onresult = (event: BrowserRecognitionEvent) => {
-      const parts: string[] = [];
+      const finals: string[] = [];
+      let draft = "";
       for (let index = 0; index < event.results.length; index += 1) {
-        const alternative = event.results[index][0];
-        if (alternative?.transcript) parts.push(alternative.transcript);
+        const result = event.results[index];
+        const alternative = result[0];
+        if (!alternative?.transcript) continue;
+        if (result.isFinal) finals.push(alternative.transcript);
+        else draft += `${draft ? " " : ""}${alternative.transcript}`;
       }
-      browserTextRef.current = parts.join(" ");
+      if (finals.length > 0) browserTextRef.current = finals.join(" ");
+      const trimmed = draft.trim();
+      lastInterimRef.current = trimmed;
+      setInterim(trimmed);
     };
     recognition.onerror = () => {
       /* o texto parcial continua valendo */
+    };
+    recognition.onend = () => {
+      if (recognitionRef.current === recognition) setInterim("");
     };
     recognitionRef.current = recognition;
     try {
@@ -315,7 +333,13 @@ export function useRecorder(
     else stopBrowserRecognition();
 
     // O navegador pode ter ouvido algo durante a gravação.
-    const browserText = browserTextRef.current.trim();
+    setInterim("");
+    const finalText = browserTextRef.current.trim();
+    const interimText = lastInterimRef.current.trim();
+    const browserText =
+      finalText && interimText && !finalText.endsWith(interimText)
+        ? `${finalText} ${interimText}`
+        : finalText || interimText;
 
     if (blob.size > 0) {
       try {
@@ -356,7 +380,9 @@ export function useRecorder(
   const start = useCallback(async () => {
     setError(null);
     setTranscript("");
+    setInterim("");
     browserTextRef.current = "";
+    lastInterimRef.current = "";
 
     const canRecord =
       typeof navigator !== "undefined" &&
@@ -400,5 +426,5 @@ export function useRecorder(
     };
   }, [stopBrowserRecognition, stopVad]);
 
-  return { state, transcript, error, start, stop, reset };
+  return { state, transcript, interim, error, start, stop, reset };
 }

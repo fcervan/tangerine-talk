@@ -99,7 +99,6 @@ function formatBytes(value: number, locale: string): string {
 
 export default function InterviewCenter() {
   const { t, locale } = useI18n();
-  const media = useInterviewMedia();
   const [meta, setMeta] = useState<InterviewMeta | null>(null);
   const [history, setHistory] = useState<InterviewSummary[]>([]);
   const [resumes, setResumes] = useState<ResumeItem[]>([]);
@@ -126,16 +125,24 @@ export default function InterviewCenter() {
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<"ok" | "retry" | null>(null);
   const [candidateSaid, setCandidateSaid] = useState("");
+  const [interrupted, setInterrupted] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const startedAtRef = useRef<number>(0);
   const submittedRef = useRef(false);
   const mediaActiveRef = useRef(false);
   const finalizingRef = useRef(false);
+  const startingListenRef = useRef(false);
+  const handleBargeInRef = useRef<() => void>(() => undefined);
 
   const [uploadState, setUploadState] = useState<UploadState>("idle");
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadQuota, setUploadQuota] = useState(false);
   const [pendingVideo, setPendingVideo] = useState<RecordedVideo | null>(null);
+
+  const media = useInterviewMedia({
+    bargeIn: handsFree && view === "call" && session?.status === "active" && !typing,
+    onBargeIn: () => handleBargeInRef.current(),
+  });
 
   const targetLanguage = meta?.target_language ?? "en-US";
   const recorder = useRecorder(targetLanguage, {
@@ -275,7 +282,13 @@ export default function InterviewCenter() {
     mediaActiveRef.current = false;
     media.stopSpeaking();
     media.discardRecording();
-  }, [media]);
+    submittedRef.current = false;
+    if (recorder.state === "recording") {
+      void recorder.stop().then(() => recorder.reset());
+    } else {
+      recorder.reset();
+    }
+  }, [media, recorder]);
 
   // ── Iniciar entrevista ──────────────────────────────────────────────────
   async function startInterview(stage: number, jobText?: string) {
@@ -309,6 +322,7 @@ export default function InterviewCenter() {
       setTyped("");
       setFeedback(null);
       setCandidateSaid("");
+      setInterrupted(false);
       setConfirmEnd(false);
       setSubmitting(false);
       setView("call");
@@ -333,6 +347,7 @@ export default function InterviewCenter() {
       if (!cleaned) return;
       setSubmitting(true);
       setError(null);
+      setInterrupted(false);
       setTyping(false);
       try {
         const result = await apiFetch<InterviewTurnResult>(
@@ -381,21 +396,83 @@ export default function InterviewCenter() {
     recorder.reset();
   }, [recorder, submitAnswer]);
 
+  async function beginListening(wasInterrupted = false) {
+    if (!session || submitting) return;
+    if (recorder.state !== "idle" || startingListenRef.current) return;
+    startingListenRef.current = true;
+    try {
+      if (wasInterrupted) setInterrupted(true);
+      setFeedback(null);
+      setError(null);
+      startedAtRef.current = Date.now();
+      submittedRef.current = true;
+      await recorder.start();
+    } finally {
+      startingListenRef.current = false;
+    }
+  }
+
   async function toggleRecording() {
-    if (!session || submitting || media.speaking) return;
+    if (!session || submitting) return;
     if (recorder.state === "recording") {
       await recorder.stop();
       return;
     }
-    setFeedback(null);
-    setError(null);
-    startedAtRef.current = Date.now();
-    submittedRef.current = true;
-    await recorder.start();
+    if (media.speaking) return;
+    await beginListening(false);
+  }
+
+  // Interrupção (barge-in) no modo contínuo: a IA para e a escuta já começa.
+  useEffect(() => {
+    handleBargeInRef.current = () => {
+      if (view !== "call" || recorder.state !== "idle") return;
+      void beginListening(true);
+    };
+  });
+
+  // Modo contínuo (full-duplex): depois que a IA termina de falar, a escuta
+  // abre sozinha; ao parar de falar (silêncio), a resposta é enviada e o ciclo
+  // recomeça até o relatório.
+  useEffect(() => {
+    if (view !== "call" || !handsFree || !session || session.status !== "active") return;
+    if (typing || submitting || confirmEnd || error) return;
+    if (!currentLine || media.speaking) return;
+    if (recorder.state !== "idle" || recorder.error) return;
+    const timer = window.setTimeout(() => {
+      if (startingListenRef.current || recorder.state !== "idle") return;
+      if (media.speaking || submitting) return;
+      void beginListening(false);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [
+    confirmEnd,
+    currentLine,
+    error,
+    handsFree,
+    media.speaking,
+    recorder.error,
+    recorder.state,
+    session,
+    submitting,
+    typing,
+    view,
+  ]);
+
+  function toggleTyping() {
+    if (!typing && recorder.state === "recording") {
+      submittedRef.current = false;
+      void recorder.stop().then(() => recorder.reset());
+    }
+    setTyping((value) => !value);
   }
 
   async function repeatLine() {
     if (!session || !currentLine) return;
+    if (recorder.state === "recording") {
+      submittedRef.current = false;
+      void recorder.stop().then(() => recorder.reset());
+    }
+    setInterrupted(false);
     let nextAudio = audio;
     if (!nextAudio?.audio_base64) {
       try {
@@ -413,6 +490,11 @@ export default function InterviewCenter() {
   async function endInterview() {
     if (!session) return;
     setConfirmEnd(false);
+    setInterrupted(false);
+    if (recorder.state === "recording") {
+      submittedRef.current = false;
+      void recorder.stop().then(() => recorder.reset());
+    }
     media.stopSpeaking();
     try {
       const ended = await apiFetch<InterviewSession>(`/interviews/${session.id}/end`, {
@@ -463,6 +545,7 @@ export default function InterviewCenter() {
         setAudio(resumedAudio);
         setFeedback(null);
         setCandidateSaid("");
+        setInterrupted(false);
         setShowHint(false);
         setTyping(false);
         setTyped("");
@@ -564,7 +647,7 @@ export default function InterviewCenter() {
 
   function backToLobby() {
     stopMediaForInterview();
-    recorder.reset();
+    setInterrupted(false);
     setView("lobby");
     setSession(null);
     setCurrentLine(null);
@@ -606,6 +689,8 @@ export default function InterviewCenter() {
         recordingNotice={media.recordingError ? t("interviews.videoUnsupported") : null}
         recorderState={recorder.state}
         recorderError={recorder.error}
+        interim={recorder.interim}
+        interrupted={interrupted}
         submitting={submitting}
         feedback={feedback}
         showHint={showHint}
@@ -623,7 +708,7 @@ export default function InterviewCenter() {
         onSpeak={toggleRecording}
         onRepeat={repeatLine}
         onToggleHint={() => setShowHint((value) => !value)}
-        onToggleTyping={() => setTyping((value) => !value)}
+        onToggleTyping={toggleTyping}
         onTypedChange={setTyped}
         onSendTyped={() => void submitAnswer(typed)}
         onAskEnd={() => setConfirmEnd(true)}
@@ -1202,6 +1287,8 @@ interface CallViewProps {
   recordingNotice: string | null;
   recorderState: "idle" | "recording" | "processing";
   recorderError: string | null;
+  interim: string;
+  interrupted: boolean;
   submitting: boolean;
   feedback: "ok" | "retry" | null;
   showHint: boolean;
@@ -1236,6 +1323,8 @@ function CallView(props: CallViewProps) {
     recordingNotice,
     recorderState,
     recorderError,
+    interim,
+    interrupted,
     submitting,
     feedback,
     showHint,
@@ -1344,6 +1433,11 @@ function CallView(props: CallViewProps) {
                   {t("interviews.handsFree")}
                 </label>
               </div>
+              {handsFree ? (
+                <p className="mt-2 text-[12px] leading-relaxed text-body-light">
+                  {t("interviews.handsFreeHint")}
+                </p>
+              ) : null}
             </div>
           </div>
         </section>
@@ -1366,6 +1460,15 @@ function CallView(props: CallViewProps) {
           }`}
         >
           {feedback === "ok" ? t("interviews.matchedNote") : t("interviews.retryNote")}
+        </p>
+      ) : null}
+
+      {interrupted ? (
+        <p
+          aria-live="polite"
+          className="mt-3 rounded-2xl bg-tangerine-soft px-4 py-3 text-[14px] text-tangerine-darker"
+        >
+          {t("interviews.bargeInNote")}
         </p>
       ) : null}
 
@@ -1432,6 +1535,11 @@ function CallView(props: CallViewProps) {
                   ? t("interviews.handsFree")
                   : t("interviews.pushToTalk")}
         </p>
+        {recording && interim ? (
+          <p className="max-w-md text-center text-[13px] italic text-body-light">
+            {t("interviews.interim", { text: interim })}
+          </p>
+        ) : null}
         {!typing ? (
           <button
             type="button"

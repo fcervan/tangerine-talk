@@ -28,7 +28,8 @@ próprio progresso e sua própria chave.
 > (`/entrevistas`): conversa falada com o mascote como entrevistador — etapas
 > guiadas com o que o aluno já aprendeu, entrevistas generativas por currículo
 > profissional (CV), por descrição de vaga e aberta (geradas uma vez pelo
-> provedor de texto do usuário), relatório com nota e XP, currículo
+> provedor de texto do usuário), **modo contínuo (full-duplex)** que escuta
+> sozinho e aceita interrupção da IA, relatório com nota e XP, currículo
 > profissional (CV) e **gravação em vídeo** da chamada (câmera + microfone com
 > a voz da IA mixada), com painel de vídeos, cotas, player, tamanho do arquivo,
 > limpeza de parciais e exclusão da gravação.
@@ -668,6 +669,18 @@ provedor ou reconhecimento do navegador), com opção de digitar.
   completude das respostas, fluência por palavras/minuto e vocabulário por
   expressões aprendidas), sem chamada extra ao modelo, e cada etapa paga 40 XP
   só na primeira conclusão completa por idioma.
+- **Modo contínuo (full-duplex):** com "Mãos livres (contínuo)" ligado, a
+  conversa anda sozinha: quando a fala da IA termina, a escuta abre depois de
+  350 ms, o silêncio de ~1,2 s encerra a resposta, o turno é enviado e o ciclo
+  recomeça até o relatório — sem precisar tocar no microfone. Durante a fala
+  da IA o microfone é vigiado por RMS (com cancelamento de eco, tolerância de
+  350 ms e ~100 ms de fala sustentada); falar por cima **interrompe o TTS**
+  (barge-in) e já abre a escuta, mostrando um aviso de interrupção. No
+  fallback de voz do navegador, o texto provisório aparece em tempo real
+  (`interim`, com `continuous`/`interimResults` no `useRecorder`). Com a
+  gravação em vídeo ativa o analisador usa o próprio stream da câmera; sem
+  vídeo, um stream de áudio avulso é aberto sob demanda. O botão manual
+  continua funcionando e encerrar/descartar cancela a escuta em andamento.
 - **Gravação em vídeo (480p/15 fps):** com a opção ligada (padrão), o navegador
   abre câmera + microfone e grava a chamada em WebM/MP4 via `MediaRecorder`
   (`components/interviews/useInterviewMedia.ts`). A voz do entrevistador (TTS
@@ -1088,7 +1101,7 @@ dados pessoais) e verificação de segredos no CI.
 | 11 | **Qdrant** (integração completa) | ✅ worker, grounding, busca híbrida e reindex blue/green | P1 |
 | 12 | **TTS/STT dedicado** (Azure/Speechace) | ✅ Azure Speech em TTS e STT (o front envia WAV 16 kHz) | P2 |
 | 12 | Pronúncia avançada (sílaba/fonema, IPA) | ✅ score por palavra, sílabas e IPA (espeak-ng) | P2 |
-| 12 | Push-to-talk vs full-duplex | ✅ decisão: toque-para-falar + mãos livres (VAD); full-duplex fora do MVP | P2 |
+| 12 | Push-to-talk vs full-duplex | ✅ toque-para-falar + mãos livres (VAD); entrevistas em modo contínuo (full-duplex) com barge-in | P2 |
 | 12 | Feedback de fala dentro da conversa | ✅ feedback falado (TTS) na prática de fala | P2 |
 | 13 | **Cenários/Roleplay** | ✅ 4 cenários (A1–B2), persona no servidor e grounding | P1 |
 | 13 | Nivelamento (placement test) | ✅ quiz por nível com nível gravado no perfil | P1 |

@@ -1190,7 +1190,11 @@ const ptBR = {
     xpNote: "Vale {xp} XP na primeira conclusão.",
     learned: "{count} expressões aprendidas",
     learnedSample: "Você já aprendeu",
-    handsFree: "Mãos livres",
+    handsFree: "Mãos livres (contínuo)",
+    handsFreeHint:
+      "A entrevistadora fala, você responde e a conversa segue sozinha. Fale por cima para interromper.",
+    bargeInNote: "Você interrompeu a entrevistadora. Pode falar.",
+    interim: "Ouvindo: {text}",
     pushToTalk: "Tocar para falar",
     progress: "Fala {current} de {total}",
     progressOpen: "Fala {current}",

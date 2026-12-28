@@ -15,6 +15,12 @@ export interface RecordedVideo {
   height: number;
 }
 
+export interface InterviewMediaOptions {
+  /** Interrompe a fala da IA quando o aluno começa a falar por cima. */
+  bargeIn?: boolean;
+  onBargeIn?: () => void;
+}
+
 export interface InterviewMedia {
   /** Fluxo da câmera para o preview local (mudo). */
   previewStream: MediaStream | null;
@@ -59,7 +65,8 @@ function base64ToArrayBuffer(value: string): ArrayBuffer {
  * (TTS) diretamente no áudio gravado, via Web Audio API. Sem câmera, cai na
  * reprodução normal do TTS pelo navegador (a entrevista continua).
  */
-export function useInterviewMedia(): InterviewMedia {
+export function useInterviewMedia(options: InterviewMediaOptions = {}): InterviewMedia {
+  const { bargeIn = false, onBargeIn } = options;
   const [previewStream, setPreviewStream] = useState<MediaStream | null>(null);
   const [recording, setRecording] = useState(false);
   const [recordingError, setRecordingError] = useState<"permission" | "unsupported" | null>(null);
@@ -81,8 +88,88 @@ export function useInterviewMedia(): InterviewMedia {
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const playbackTokenRef = useRef(0);
   const pendingSettleRef = useRef<(() => void) | null>(null);
+  const micAnalyserRef = useRef<AnalyserNode | null>(null);
+  // Microfone avulso para o barge-in quando não há gravação de vídeo ativa.
+  const monitorStreamRef = useRef<MediaStream | null>(null);
+  const monitorContextRef = useRef<AudioContext | null>(null);
+  const monitorAnalyserRef = useRef<AnalyserNode | null>(null);
+  const monitorRequestRef = useRef(false);
+  const monitorTokenRef = useRef(0);
+  const bargeInRafRef = useRef(0);
+  const bargeInArmedRef = useRef(false);
+  const bargeInStartRef = useRef(0);
+  const bargeInLoudRef = useRef(0);
+  const bargeInEnabledRef = useRef(false);
+  const onBargeInRef = useRef<(() => void) | undefined>(undefined);
+
+  useEffect(() => {
+    bargeInEnabledRef.current = bargeIn;
+    onBargeInRef.current = onBargeIn;
+  }, [bargeIn, onBargeIn]);
+
+  const stopBargeInMonitor = useCallback(() => {
+    bargeInArmedRef.current = false;
+    bargeInLoudRef.current = 0;
+    if (bargeInRafRef.current) {
+      cancelAnimationFrame(bargeInRafRef.current);
+      bargeInRafRef.current = 0;
+    }
+  }, []);
+
+  const closeMonitor = useCallback(() => {
+    monitorTokenRef.current += 1;
+    monitorAnalyserRef.current = null;
+    monitorRequestRef.current = false;
+    monitorStreamRef.current?.getTracks().forEach((track) => track.stop());
+    monitorStreamRef.current = null;
+    const context = monitorContextRef.current;
+    monitorContextRef.current = null;
+    if (context && context.state !== "closed") {
+      void context.close().catch(() => undefined);
+    }
+  }, []);
+
+  const ensureMonitor = useCallback(async () => {
+    if (monitorAnalyserRef.current || monitorRequestRef.current) return;
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) return;
+    monitorRequestRef.current = true;
+    const token = monitorTokenRef.current;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      if (monitorTokenRef.current !== token) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      const AudioCtor =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtor) {
+        stream.getTracks().forEach((track) => track.stop());
+        monitorRequestRef.current = false;
+        return;
+      }
+      const context = new AudioCtor();
+      await context.resume().catch(() => undefined);
+      if (monitorTokenRef.current !== token) {
+        stream.getTracks().forEach((track) => track.stop());
+        void context.close().catch(() => undefined);
+        return;
+      }
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 1024;
+      context.createMediaStreamSource(stream).connect(analyser);
+      monitorStreamRef.current = stream;
+      monitorContextRef.current = context;
+      monitorAnalyserRef.current = analyser;
+    } catch {
+      if (monitorTokenRef.current === token) monitorRequestRef.current = false;
+    }
+  }, []);
 
   const stopSpeakingInternal = useCallback(() => {
+    stopBargeInMonitor();
     playbackTokenRef.current += 1;
     const source = sourceRef.current;
     sourceRef.current = null;
@@ -106,11 +193,58 @@ export function useInterviewMedia(): InterviewMedia {
     }
     const settle = pendingSettleRef.current;
     pendingSettleRef.current = null;
+    closeMonitor();
     setSpeaking(false);
     settle?.();
-  }, []);
+  }, [closeMonitor, stopBargeInMonitor]);
+
+  /** Vigia o microfone durante a fala da IA para detectar interrupção. */
+  const armBargeInMonitor = useCallback(() => {
+    stopBargeInMonitor();
+    bargeInArmedRef.current = true;
+    bargeInStartRef.current = performance.now();
+    bargeInLoudRef.current = 0;
+    const data = new Uint8Array(1024);
+    const step = () => {
+      bargeInRafRef.current = 0;
+      if (!bargeInArmedRef.current) return;
+      const analyser = micAnalyserRef.current ?? monitorAnalyserRef.current;
+      if (!analyser) {
+        if (bargeInEnabledRef.current) void ensureMonitor();
+        bargeInRafRef.current = requestAnimationFrame(step);
+        return;
+      }
+      const elapsed = performance.now() - bargeInStartRef.current;
+      if (bargeInEnabledRef.current && elapsed > 350) {
+        analyser.getByteTimeDomainData(data);
+        let sum = 0;
+        for (const sample of data) {
+          const value = (sample - 128) / 128;
+          sum += value * value;
+        }
+        const rms = Math.sqrt(sum / data.length);
+        if (rms > 0.07) {
+          bargeInLoudRef.current += 1;
+        } else {
+          bargeInLoudRef.current = Math.max(0, bargeInLoudRef.current - 1);
+        }
+        if (bargeInLoudRef.current >= 6) {
+          bargeInArmedRef.current = false;
+          bargeInLoudRef.current = 0;
+          const callback = onBargeInRef.current;
+          stopSpeakingInternal();
+          callback?.();
+          return;
+        }
+      }
+      bargeInRafRef.current = requestAnimationFrame(step);
+    };
+    bargeInRafRef.current = requestAnimationFrame(step);
+  }, [ensureMonitor, stopBargeInMonitor, stopSpeakingInternal]);
 
   const cleanupRecorder = useCallback(() => {
+    stopBargeInMonitor();
+    micAnalyserRef.current = null;
     recorderRef.current = null;
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
@@ -128,7 +262,7 @@ export function useInterviewMedia(): InterviewMedia {
     }
     setPreviewStream(null);
     setRecording(false);
-  }, []);
+  }, [stopBargeInMonitor]);
 
   const discardRecording = useCallback(() => {
     const recorder = recorderRef.current;
@@ -143,7 +277,8 @@ export function useInterviewMedia(): InterviewMedia {
     }
     chunksRef.current = [];
     cleanupRecorder();
-  }, [cleanupRecorder]);
+    closeMonitor();
+  }, [cleanupRecorder, closeMonitor]);
 
   const stopRecording = useCallback(async (): Promise<RecordedVideo | null> => {
     const recorder = recorderRef.current;
@@ -179,6 +314,7 @@ export function useInterviewMedia(): InterviewMedia {
 
   const startRecording = useCallback(async (): Promise<boolean> => {
     if (recorderRef.current) return true;
+    closeMonitor();
     if (
       typeof navigator === "undefined" ||
       !navigator.mediaDevices?.getUserMedia ||
@@ -207,7 +343,11 @@ export function useInterviewMedia(): InterviewMedia {
       if (stream.getAudioTracks().length > 0) {
         const micSource = context.createMediaStreamSource(stream);
         micSource.connect(destination);
+        const analyser = context.createAnalyser();
+        analyser.fftSize = 1024;
+        micSource.connect(analyser);
         micSourceRef.current = micSource;
+        micAnalyserRef.current = analyser;
       }
       const mime = pickMimeType();
       const mixed = new MediaStream([
@@ -248,12 +388,14 @@ export function useInterviewMedia(): InterviewMedia {
       cleanupRecorder();
       return false;
     }
-  }, [cleanupRecorder]);
+  }, [cleanupRecorder, closeMonitor]);
 
   const speak = useCallback(
     (text: string, audio: PlaybackAudio | null, language: string): Promise<void> => {
       stopSpeakingInternal();
       const token = playbackTokenRef.current;
+      armBargeInMonitor();
+      setSpeaking(true);
       setUsingBrowserVoice(false);
       return new Promise<void>((resolve) => {
         let settled = false;
@@ -343,7 +485,7 @@ export function useInterviewMedia(): InterviewMedia {
         speakWithBrowser();
       });
     },
-    [stopSpeakingInternal],
+    [armBargeInMonitor, stopSpeakingInternal],
   );
 
   useEffect(() => {
