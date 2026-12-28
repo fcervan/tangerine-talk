@@ -766,6 +766,7 @@ export interface InterviewStage {
   key: string;
   unlocked: boolean;
   available: boolean;
+  requires_cv?: boolean;
 }
 
 export interface InterviewMeta {
@@ -871,6 +872,7 @@ export interface InterviewSession {
   report: InterviewReport | null;
   xp_awarded: number;
   turns: InterviewTurn[];
+  question_count: number | null;
   recording: InterviewRecording | null;
   started_at: string;
   ended_at: string | null;

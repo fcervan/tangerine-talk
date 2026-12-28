@@ -54,7 +54,8 @@ class ResumeUpdateIn(BaseModel):
 
 
 class InterviewCreateIn(BaseModel):
-    stage: int = Field(default=0, ge=0, le=1)
+    stage: int = Field(default=0, ge=0, le=4)
+    job_description: str | None = Field(default=None, max_length=8000)
 
 
 class InterviewTurnIn(BaseModel):
@@ -145,6 +146,7 @@ class InterviewOut(BaseModel):
     report: dict[str, Any] | None
     xp_awarded: int
     turns: list[InterviewTurnOut]
+    question_count: int | None = None
     recording: InterviewRecordingOut | None = None
     started_at: datetime
     ended_at: datetime | None

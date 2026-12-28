@@ -40,11 +40,17 @@ const SCRIPT_TURNS: Record<number, number> = { 0: 4, 1: 5 };
 const STAGE_TITLE: Record<number, TranslationKey> = {
   0: "interviews.stage0",
   1: "interviews.stage1",
+  2: "interviews.stage2",
+  3: "interviews.stage3",
+  4: "interviews.stage4",
 };
 
 const STAGE_DESC: Record<number, TranslationKey> = {
   0: "interviews.stage0Desc",
   1: "interviews.stage1Desc",
+  2: "interviews.stage2Desc",
+  3: "interviews.stage3Desc",
+  4: "interviews.stage4Desc",
 };
 
 type View = "lobby" | "call" | "report";
@@ -110,6 +116,7 @@ export default function InterviewCenter() {
   const [audio, setAudio] = useState<InterviewAudio | null>(null);
   const [startingStage, setStartingStage] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [jobDescription, setJobDescription] = useState("");
 
   const [wantVideo, setWantVideo] = useState(true);
   const [handsFree, setHandsFree] = useState(false);
@@ -271,7 +278,7 @@ export default function InterviewCenter() {
   }, [media]);
 
   // ── Iniciar entrevista ──────────────────────────────────────────────────
-  async function startInterview(stage: number) {
+  async function startInterview(stage: number, jobText?: string) {
     setStartingStage(stage);
     setError(null);
     setUploadState("idle");
@@ -288,7 +295,11 @@ export default function InterviewCenter() {
     try {
       const result = await apiFetch<InterviewStartResult>("/interviews", {
         method: "POST",
-        body: jsonBody({ stage }),
+        body: jsonBody(
+          stage === 3
+            ? { stage, job_description: (jobText ?? "").trim() }
+            : { stage },
+        ),
       });
       setSession(result.session);
       setCurrentLine(result.reply);
@@ -303,12 +314,12 @@ export default function InterviewCenter() {
       setView("call");
       void media.speak(result.reply.text, result.audio, result.session.target_language);
       void refreshHistory();
-    } catch {
+    } catch (err) {
       if (mediaActiveRef.current) {
         mediaActiveRef.current = false;
         media.discardRecording();
       }
-      setError(t("interviews.startError"));
+      setError(err instanceof ApiError ? err.message : t("interviews.startError"));
     } finally {
       setStartingStage(null);
     }
@@ -575,7 +586,7 @@ export default function InterviewCenter() {
 
   const progress = useMemo(() => {
     if (!session) return null;
-    const total = SCRIPT_TURNS[session.stage] ?? 4;
+    const total = session.question_count ?? SCRIPT_TURNS[session.stage] ?? 4;
     const answered = session.turns.filter((turn) => turn.role === "candidate").length;
     return { current: Math.min(total, answered + 1), total };
   }, [session]);
@@ -735,9 +746,11 @@ export default function InterviewCenter() {
                     </p>
                     {locked ? (
                       <p className="mt-3 text-[13px] text-body-light">
-                        {t("interviews.lockedHint", {
-                          items: meta.next_stage_hint?.items_needed ?? 15,
-                        })}
+                        {stage.requires_cv
+                          ? t("interviews.cvLockedHint")
+                          : t("interviews.lockedHint", {
+                              items: meta.next_stage_hint?.items_needed ?? 15,
+                            })}
                       </p>
                     ) : (
                       <p className="mt-3 flex items-center gap-1.5 text-[13px] text-body-light">
@@ -745,10 +758,42 @@ export default function InterviewCenter() {
                         {t("interviews.xpNote", { xp: meta.xp_reward })}
                       </p>
                     )}
+                    {!locked && stage.stage >= 2 ? (
+                      <p className="mt-2 text-[12px] leading-relaxed text-body-light">
+                        {t("interviews.generativeNote")}
+                      </p>
+                    ) : null}
+                    {!locked && stage.stage === 3 ? (
+                      <label className="mt-3 block text-[13px] font-medium text-body">
+                        {t("interviews.jobLabel")}
+                        <textarea
+                          value={jobDescription}
+                          onChange={(event) => setJobDescription(event.target.value)}
+                          placeholder={t("interviews.jobPlaceholder")}
+                          rows={3}
+                          maxLength={8000}
+                          className="mt-1 w-full rounded-2xl border border-line px-3 py-2 text-[14px] text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+                        />
+                        {jobDescription.trim().length < 30 ? (
+                          <span className="mt-1 block text-[12px] font-normal text-body-light">
+                            {t("interviews.jobTooShort")}
+                          </span>
+                        ) : null}
+                      </label>
+                    ) : null}
                     <button
                       type="button"
-                      disabled={locked || startingStage !== null}
-                      onClick={() => void startInterview(stage.stage)}
+                      disabled={
+                        locked ||
+                        startingStage !== null ||
+                        (stage.stage === 3 && jobDescription.trim().length < 30)
+                      }
+                      onClick={() =>
+                        void startInterview(
+                          stage.stage,
+                          stage.stage === 3 ? jobDescription : undefined,
+                        )
+                      }
                       className="mt-4 inline-flex items-center justify-center gap-2 rounded-pill bg-tangerine px-5 py-2.5 text-[14px] font-semibold text-white transition hover:bg-tangerine-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <MicIcon size={17} />
@@ -1614,6 +1659,8 @@ function ReportView({
           </section>
 
           <section className="mt-5">
+            {report.phrases.length > 0 ? (
+              <>
             <h2 className="text-[16px] font-semibold">{t("interviews.phrasesTitle")}</h2>
             <ul className="mt-3 space-y-2">
               {report.phrases.map((phrase) => (
@@ -1637,6 +1684,8 @@ function ReportView({
                 </li>
               ))}
             </ul>
+              </>
+            ) : null}
           </section>
         </>
       ) : (

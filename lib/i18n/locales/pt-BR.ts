@@ -1169,8 +1169,22 @@ const ptBR = {
     stage0Desc: "Uma conversa curta de saudação, como você está, seu nome e despedida.",
     stage1: "Apresentação pessoal",
     stage1Desc: "Perguntas simples sobre você, seus gostos e por que estuda o idioma.",
+    stage2: "Entrevista por currículo",
+    stage2Desc:
+      "Perguntas geradas a partir do seu currículo profissional, no idioma estudado, com base no que você já sabe.",
+    stage3: "Entrevista para uma vaga",
+    stage3Desc:
+      "Cole a descrição da vaga: as perguntas ligam o seu currículo aos requisitos e desafios da posição.",
+    stage4: "Entrevista aberta",
+    stage4Desc:
+      "Conversa livre com perguntas geradas para o seu nível e para o vocabulário que você já aprendeu.",
     locked: "Bloqueada",
     lockedHint: "Conclua mais lições ou aprenda {items} expressões para desbloquear.",
+    cvLockedHint: "Cadastre seu currículo profissional abaixo para desbloquear.",
+    jobLabel: "Descrição da vaga",
+    jobPlaceholder: "Cole aqui a descrição da vaga (requisitos, responsabilidades)...",
+    jobTooShort: "Cole a descrição da vaga (mínimo 30 caracteres) para iniciar.",
+    generativeNote: "As perguntas são geradas pelo seu provedor de texto configurado.",
     start: "Iniciar entrevista",
     starting: "Preparando...",
     xpNote: "Vale {xp} XP na primeira conclusão.",

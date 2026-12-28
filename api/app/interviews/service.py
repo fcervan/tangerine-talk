@@ -1,8 +1,11 @@
-"""Motor das entrevistas: progresso, roteiro guiado, fala (TTS) e relatório.
+"""Motor das entrevistas: progresso, roteiros, fala (TTS) e relatório.
 
 Os estágios 0 e 1 são determinísticos: a fala do entrevistador vem de
 `scripts.py` (nada de LLM por turno) e a avaliação compara a resposta do aluno
 com as respostas aceitas usando a mesma regra dos exercícios (`scoring.py`).
+Os estágios 2–4 (currículo, vaga e aberta) geram o roteiro uma vez com o
+provedor de texto do usuário (`generative.py`) e seguem o mesmo fluxo de
+turnos e relatório determinístico.
 """
 
 from __future__ import annotations
@@ -37,12 +40,16 @@ from ..models import (
 )
 from ..providers.client import resolve_chain, tts_with_fallback
 from ..tutor.scoring import answers_equivalent, normalize
+from . import generative
 from .scripts import Script, ScriptStep, script_for, translate
 
 XP_PER_INTERVIEW = 40
 INTERVIEW_PASS_SCORE = 60
 STAGE1_MIN_ITEMS = 15
 ADVANCED_LEVELS = frozenset({"B1", "B2", "C1", "C2"})
+STAGE_MODES: dict[int, str] = {0: "vocab", 1: "vocab", 2: "resume", 3: "job", 4: "open"}
+MAX_STAGE = 4
+MIN_JOB_DESCRIPTION = 30
 
 
 class InterviewError(ValueError):
@@ -115,7 +122,9 @@ async def learned_vocabulary(
     return LearnedVocabulary(items=list(seen.values()), completed_lessons=int(completed or 0))
 
 
-def stage_unlocked(stage: int, vocab: LearnedVocabulary, user: User) -> bool:
+def stage_unlocked(
+    stage: int, vocab: LearnedVocabulary, user: User, *, has_resume: bool = False
+) -> bool:
     if stage <= 0:
         return True
     if stage == 1:
@@ -124,11 +133,33 @@ def stage_unlocked(stage: int, vocab: LearnedVocabulary, user: User) -> bool:
             or vocab.completed_lessons >= 1
             or _user_level(user) in ADVANCED_LEVELS
         )
+    if stage in (2, 3):
+        return has_resume
+    if stage == 4:
+        return stage_unlocked(1, vocab, user)
     return False
 
 
 def stage_key(stage: int) -> str:
-    return {0: "first_words", 1: "introduction"}.get(stage, f"stage_{stage}")
+    return {
+        0: "first_words",
+        1: "introduction",
+        2: "resume_interview",
+        3: "job_interview",
+        4: "open_interview",
+    }.get(stage, f"stage_{stage}")
+
+
+def question_count(row: InterviewSession) -> int | None:
+    """Quantas perguntas o roteiro (fixo ou gerado) tem para a UI de progresso."""
+    state = row.script or {}
+    if row.mode == "vocab":
+        script = script_for(row.stage, language_base(row.target_language))
+        return len(script.steps) if script is not None else None
+    prompts = state.get("prompts")
+    if isinstance(prompts, list) and prompts:
+        return len(prompts)
+    return None
 
 
 async def progress_meta(session: AsyncSession, user: User) -> dict[str, Any]:
@@ -136,18 +167,47 @@ async def progress_meta(session: AsyncSession, user: User) -> dict[str, Any]:
     vocab = (
         await learned_vocabulary(session, user.id, target) if target else LearnedVocabulary([], 0)
     )
+    has_resume = (
+        await session.scalar(
+            select(Resume.id).where(Resume.user_id == user.id, Resume.is_active.is_(True)).limit(1)
+        )
+    ) is not None
+    stage1_open = stage_unlocked(1, vocab, user)
     stages = [
         {
             "stage": 0,
             "key": stage_key(0),
             "unlocked": True,
             "available": script_for(0, language_base(target)) is not None,
+            "requires_cv": False,
         },
         {
             "stage": 1,
             "key": stage_key(1),
-            "unlocked": stage_unlocked(1, vocab, user),
+            "unlocked": stage1_open,
             "available": script_for(1, language_base(target)) is not None,
+            "requires_cv": False,
+        },
+        {
+            "stage": 2,
+            "key": stage_key(2),
+            "unlocked": has_resume,
+            "available": True,
+            "requires_cv": True,
+        },
+        {
+            "stage": 3,
+            "key": stage_key(3),
+            "unlocked": has_resume,
+            "available": True,
+            "requires_cv": True,
+        },
+        {
+            "stage": 4,
+            "key": stage_key(4),
+            "unlocked": stage1_open,
+            "available": True,
+            "requires_cv": False,
         },
     ]
     return {
@@ -160,9 +220,7 @@ async def progress_meta(session: AsyncSession, user: User) -> dict[str, Any]:
         "stages": stages,
         "xp_reward": XP_PER_INTERVIEW,
         "next_stage_hint": (
-            None
-            if stage_unlocked(1, vocab, user)
-            else {"stage": 1, "items_needed": STAGE1_MIN_ITEMS}
+            None if stage1_open else {"stage": 1, "items_needed": STAGE1_MIN_ITEMS}
         ),
     }
 
@@ -266,21 +324,115 @@ async def _script_for_row(row: InterviewSession) -> Script:
     return script
 
 
+async def _start_generative_session(
+    session: AsyncSession,
+    user: User,
+    *,
+    stage: int,
+    target: str,
+    vocab: LearnedVocabulary,
+    resume: Resume | None,
+    job_description: str | None,
+) -> tuple[InterviewSession, InterviewTurn, dict[str, Any] | None]:
+    mode = STAGE_MODES[stage]
+    job: str | None = None
+    if mode == "job":
+        cleaned_job = (job_description or "").strip()
+        if len(cleaned_job) < MIN_JOB_DESCRIPTION:
+            raise InterviewError(
+                "Descreva a vaga com pelo menos 30 caracteres para gerar a entrevista.",
+                422,
+            )
+        job = cleaned_job[:8_000]
+    try:
+        generated = await generative.generate_interview(
+            session,
+            user,
+            mode=mode,
+            target_language=target,
+            ui_language=user.ui_language or "pt-BR",
+            level=_user_level(user) or None,
+            resume=resume if mode in ("resume", "job") else None,
+            job_description=job,
+            learned_sample=vocab.items,
+        )
+    except generative.GenerativeError as exc:
+        raise InterviewError(str(exc), 503) from exc
+    prompts = [
+        {"text": prompt.text, "translation": prompt.translation} for prompt in generated.prompts
+    ]
+    state: dict[str, Any] = {
+        "mode": mode,
+        "step": 0,
+        "prompts": prompts,
+        "closing": generated.closing.text,
+        "closing_translation": generated.closing.translation,
+        # Expressões já aprendidas que o relatório vai conferir nas respostas.
+        "targets": vocab.items[:5],
+    }
+    row = InterviewSession(
+        user_id=user.id,
+        target_language=target,
+        ui_language=user.ui_language or "pt-BR",
+        stage=stage,
+        mode=mode,
+        resume_id=resume.id if resume is not None and mode in ("resume", "job") else None,
+        job_description=job,
+        script_key=stage_key(stage),
+        script=state,
+        status="active",
+        turn_count=0,
+    )
+    session.add(row)
+    await session.flush()
+    first = generated.prompts[0]
+    turn = _add_turn(row, "interviewer", first.text, first.translation)
+    session.add(turn)
+    await session.flush()
+    audio = await synthesize_line(session, user, first.text, row.target_language)
+    row.last_provider = generated.provider or (
+        str(audio["provider"]) if audio and audio.get("provider") else None
+    )
+    row.last_model = generated.model or (str(audio.get("model") or "") or None if audio else None)
+    await session.commit()
+    return row, turn, audio
+
+
 async def start_session(
-    session: AsyncSession, user: User, stage: int = 0
+    session: AsyncSession,
+    user: User,
+    stage: int = 0,
+    *,
+    job_description: str | None = None,
 ) -> tuple[InterviewSession, InterviewTurn, dict[str, Any] | None]:
     target = user.target_language or ""
     if not target:
         raise InterviewError("Defina o idioma estudado antes de iniciar a entrevista.", 400)
+    if stage < 0 or stage > MAX_STAGE:
+        raise InterviewError("Este estágio ainda não está disponível.", 400)
     base = language_base(target)
+    vocab = await learned_vocabulary(session, user.id, target)
+    resume = await active_resume(session, user.id)
+    if stage in (2, 3) and resume is None:
+        raise InterviewError(
+            "Cadastre seu currículo profissional para desbloquear esta entrevista.", 409
+        )
+    if not stage_unlocked(stage, vocab, user, has_resume=resume is not None):
+        raise InterviewError("Conclua mais lições no idioma para desbloquear esta etapa.", 409)
+    if stage >= 2:
+        return await _start_generative_session(
+            session,
+            user,
+            stage=stage,
+            target=target,
+            vocab=vocab,
+            resume=resume,
+            job_description=job_description,
+        )
+
     script = script_for(stage, base)
     if script is None:
         raise InterviewError("Idioma ainda não tem entrevista guiada disponível.", 400)
-    if stage not in (0, 1):
-        raise InterviewError("Este estágio ainda não está disponível.", 400)
-    vocab = await learned_vocabulary(session, user.id, target)
-    if not stage_unlocked(stage, vocab, user):
-        raise InterviewError("Conclua mais lições no idioma para desbloquear esta etapa.", 409)
     row = InterviewSession(
         user_id=user.id,
         target_language=target,
@@ -346,6 +498,8 @@ async def answer(
     cleaned = (text or "").strip()
     if not cleaned:
         raise InterviewError("Nenhuma fala foi reconhecida. Tente de novo.", 422)
+    if row.mode != "vocab":
+        return await _answer_generative(session, user, row, cleaned, duration_ms)
     script = await _script_for_row(row)
     step = _current_step(row, script)
     state = dict(row.script or {"step": 0, "retries": 0})
@@ -414,6 +568,70 @@ async def answer(
     await _finalize(session, user, row)
     await session.commit()
     return TurnResult(closing, audio, cleaned, matched, "end", row.status)
+
+
+async def _answer_generative(
+    session: AsyncSession,
+    user: User,
+    row: InterviewSession,
+    cleaned: str,
+    duration_ms: int | None,
+) -> TurnResult:
+    state = dict(row.script or {})
+    prompts = state.get("prompts")
+    if not isinstance(prompts, list) or not prompts:
+        raise InterviewError(
+            "O roteiro desta entrevista está incompleto. Encerre e comece de novo.", 409
+        )
+    step_index = int(state.get("step", 0))
+    step_index = max(0, min(step_index, len(prompts) - 1))
+    candidate_turn = _add_turn(
+        row,
+        "candidate",
+        cleaned,
+        duration_ms=duration_ms,
+        meta={"step": step_index, "matched": True},
+    )
+    session.add(candidate_turn)
+    await session.flush()
+    next_index = step_index + 1
+    if next_index < len(prompts):
+        state["step"] = next_index
+        row.script = state
+        prompt = prompts[next_index] if isinstance(prompts[next_index], dict) else {}
+        text = str(prompt.get("text") or "").strip()
+        translation_value = prompt.get("translation")
+        translation = str(translation_value).strip() if translation_value else None
+        reply = _add_turn(
+            row,
+            "interviewer",
+            text,
+            translation or None,
+            meta={"kind": "question"},
+        )
+        session.add(reply)
+        await session.flush()
+        audio = await synthesize_line(session, user, text, row.target_language)
+        await session.commit()
+        return TurnResult(reply, audio, cleaned, True, "ask", row.status)
+
+    state["step"] = next_index
+    row.script = state
+    closing_text = str(state.get("closing") or "").strip() or "Thank you!"
+    closing_translation = state.get("closing_translation")
+    closing = _add_turn(
+        row,
+        "interviewer",
+        closing_text,
+        str(closing_translation).strip() if closing_translation else None,
+        meta={"kind": "closing"},
+    )
+    session.add(closing)
+    await session.flush()
+    audio = await synthesize_line(session, user, closing_text, row.target_language)
+    await _finalize(session, user, row)
+    await session.commit()
+    return TurnResult(closing, audio, cleaned, True, "end", row.status)
 
 
 def _short_phrase_present(phrase: str, texts: list[str]) -> bool:
@@ -485,12 +703,84 @@ def _build_report(
     }
 
 
+def _build_generative_report(row: InterviewSession, turns: list[InterviewTurn]) -> dict[str, Any]:
+    """Relatório determinístico para entrevistas generativas (sem LLM extra)."""
+    state = row.script or {}
+    prompts = state.get("prompts")
+    prompt_count = len(prompts) if isinstance(prompts, list) else 0
+    candidate_turns = [t for t in turns if t.role == "candidate"]
+    texts = [t.text or "" for t in candidate_turns]
+    answered = len(candidate_turns)
+    total_words = sum(len(text.split()) for text in texts)
+
+    # Compreensão: quanto cada resposta cobre a pergunta (até 12 palavras = 100%).
+    words_by_step: dict[int, int] = {}
+    for turn in candidate_turns:
+        meta = turn.meta or {}
+        step = meta.get("step")
+        if isinstance(step, int):
+            words_by_step[step] = max(words_by_step.get(step, 0), len(turn.text.split()))
+    if prompt_count:
+        coverage = sum(min(1.0, words_by_step.get(i, 0) / 12) for i in range(prompt_count))
+        comprehension = round(40 * coverage / prompt_count)
+        participation = round(30 * min(1.0, answered / prompt_count))
+        answered_prompts = sum(1 for i in range(prompt_count) if words_by_step.get(i, 0) > 0)
+    else:
+        comprehension = 0
+        participation = 0
+        answered_prompts = 0
+
+    timed_ms = sum(t.duration_ms or 0 for t in candidate_turns)
+    wpm: int | None = None
+    fluency = 0
+    if timed_ms >= 1500 and total_words:
+        minutes = timed_ms / 60000
+        wpm = round(total_words / minutes)
+        fluency = 15 if wpm >= 30 else round(15 * wpm / 30)
+
+    tokens = [word for word in normalize(" ".join(texts)).split() if len(word) >= 3]
+    unique_tokens = len(set(tokens))
+    lexical = round(15 * min(1.0, unique_tokens / (5 * prompt_count))) if prompt_count else 0
+    raw_targets = state.get("targets")
+    targets = [
+        str(value).strip()
+        for value in (raw_targets if isinstance(raw_targets, list) else [])
+        if str(value).strip()
+    ]
+    used = [phrase for phrase in targets if _short_phrase_present(phrase, texts)]
+    target_score = min(15, 5 * len(used))
+    vocabulary = min(15, max(lexical, target_score))
+
+    score = max(0, min(100, participation + comprehension + fluency + vocabulary))
+    return {
+        "score": score,
+        "pass_score": INTERVIEW_PASS_SCORE,
+        "stage": row.stage,
+        "mode": row.mode,
+        "script_key": stage_key(row.stage),
+        "generative": True,
+        "turns": answered,
+        "matched_prompts": answered_prompts,
+        "prompts": prompt_count,
+        "matched_answers": answered,
+        "words": total_words,
+        "wpm": wpm,
+        "used_phrases": used,
+        "phrases": [{"text": phrase, "used": phrase in used} for phrase in targets],
+        "dimensions": [
+            {"key": "participation", "score": participation, "max": 30},
+            {"key": "comprehension", "score": comprehension, "max": 40},
+            {"key": "fluency", "score": fluency, "max": 15, "measured": wpm is not None},
+            {"key": "vocabulary", "score": vocabulary, "max": 15},
+        ],
+    }
+
+
 async def _finalize(
     session: AsyncSession, user: User, row: InterviewSession, *, abandoned: bool = False
 ) -> None:
     if row.status != "active":
         return
-    script = await _script_for_row(row)
     # Recarrega os turnos do banco (o objeto em memória pode não tê-los).
     turns = list(
         await session.scalars(
@@ -505,7 +795,15 @@ async def _finalize(
     row.ended_at = now
     if started is not None:
         row.duration_ms = max(0, int((now - started).total_seconds() * 1000))
-    report = _build_report(row, script, turns)
+    if row.mode == "vocab":
+        script = await _script_for_row(row)
+        report = _build_report(row, script, turns)
+        natural_end = int((row.script or {}).get("step", 0)) >= len(script.steps)
+    else:
+        report = _build_generative_report(row, turns)
+        prompts = (row.script or {}).get("prompts")
+        total_prompts = len(prompts) if isinstance(prompts, list) else 0
+        natural_end = int((row.script or {}).get("step", 0)) >= total_prompts > 0
     if abandoned or not candidate_turns:
         row.status = "abandoned"
         row.report = None
@@ -517,7 +815,6 @@ async def _finalize(
 
     # Só a entrevista que percorreu o roteiro inteiro conta como conclusão.
     # Encerrar no meio guarda o relatório parcial, mas não paga XP nem streak.
-    natural_end = int((row.script or {}).get("step", 0)) >= len(script.steps)
     if not natural_end:
         return
     previous = await session.scalar(
@@ -552,15 +849,26 @@ async def repeat_line(
     session: AsyncSession, user: User, row: InterviewSession
 ) -> dict[str, Any] | None:
     """Reenvia o áudio da última fala do entrevistador (cacheada)."""
-    script = await _script_for_row(row)
-    step = _current_step(row, script)
+    default_text = ""
+    if row.mode == "vocab":
+        script = await _script_for_row(row)
+        default_text = _current_step(row, script).say
+    else:
+        state = row.script or {}
+        prompts = state.get("prompts")
+        if isinstance(prompts, list) and prompts:
+            index = max(0, min(int(state.get("step", 0)), len(prompts) - 1))
+            prompt = prompts[index] if isinstance(prompts[index], dict) else {}
+            default_text = str(prompt.get("text") or "")
+        if not default_text:
+            default_text = str(state.get("closing") or "")
     last = await session.scalar(
         select(InterviewTurn)
         .where(InterviewTurn.session_id == row.id, InterviewTurn.role == "interviewer")
         .order_by(InterviewTurn.seq.desc())
         .limit(1)
     )
-    text = last.text if last is not None else step.say
+    text = last.text if last is not None else default_text
     return await synthesize_line(session, user, text, row.target_language)
 
 

@@ -25,12 +25,13 @@ próprio progresso e sua própria chave.
 > existe ou já acabou naquela lição. `/cartas` é a revisão de cartas (SRS); os
 > exercícios de teste da lição ficam no player. O player `/lesson/{id}` é o
 > destino do nó da trilha e reúne as quatro habilidades. **Entrevistas com IA**
-> (`/entrevistas`): conversa falada com o mascote como entrevistador, começando
-> por roteiros guiados com o que o aluno já aprendeu, relatório com nota e XP,
-> currículo profissional (CV) salvo para personalizar as próximas etapas e
-> **gravação em vídeo** da chamada (câmera + microfone com a voz da IA mixada),
-> com painel de vídeos, cotas, player, tamanho do arquivo, limpeza de parciais
-> e exclusão da gravação.
+> (`/entrevistas`): conversa falada com o mascote como entrevistador — etapas
+> guiadas com o que o aluno já aprendeu, entrevistas generativas por currículo
+> profissional (CV), por descrição de vaga e aberta (geradas uma vez pelo
+> provedor de texto do usuário), relatório com nota e XP, currículo
+> profissional (CV) e **gravação em vídeo** da chamada (câmera + microfone com
+> a voz da IA mixada), com painel de vídeos, cotas, player, tamanho do arquivo,
+> limpeza de parciais e exclusão da gravação.
 >
 > **Configuração de modelos:** credencial (chave por provedor) é diferente de rota
 > (provedor + modelo + voz por papel). Papéis: `text`, `stt`, `tts` e `image`.
@@ -651,8 +652,22 @@ provedor ou reconhecimento do navegador), com opção de digitar.
   (`resumes`, um ativo por vez). Aceita upload (PDF/DOCX/TXT/MD, leitores
   reaproveitados de `generation/curriculum.py`) ou texto colado; o perfil é
   estruturado pelo provedor de texto (com extrator heurístico de reserva) e
-  pode ser editado. As etapas 2+ (entrevista por CV/vaga/aberta, com voz
-  generativa) ainda não existem — o CV já fica salvo para elas.
+  pode ser editado.
+- **Etapas generativas (2, 3 e 4):** o roteiro é gerado **uma única vez** no
+  início da entrevista pelo provedor de texto do próprio usuário
+  (`api/app/interviews/generative.py`), em JSON validado (abertura + até 4
+  perguntas + despedida), e fica guardado em `interview_sessions.script` — os
+  turnos não fazem nova chamada ao LLM. A **etapa 2 (por currículo)** usa o CV
+  ativo e o vocabulário já aprendido; a **etapa 3 (para uma vaga)** exige o CV
+  e uma descrição de vaga com pelo menos 30 caracteres, ligando o perfil aos
+  requisitos; a **etapa 4 (aberta)** conversa sem CV e abre com a etapa 1 (15
+  itens, 1 lição ou B1+). A tradução para a língua da interface vem no próprio
+  JSON (com fallback local para a despedida). Sem provedor, resposta inválida
+  ou menos de 3 falas, a rota responde 503 com mensagem clara e não cria
+  sessão. O relatório é determinístico (participação, compreensão por
+  completude das respostas, fluência por palavras/minuto e vocabulário por
+  expressões aprendidas), sem chamada extra ao modelo, e cada etapa paga 40 XP
+  só na primeira conclusão completa por idioma.
 - **Gravação em vídeo (480p/15 fps):** com a opção ligada (padrão), o navegador
   abre câmera + microfone e grava a chamada em WebM/MP4 via `MediaRecorder`
   (`components/interviews/useInterviewMedia.ts`). A voz do entrevistador (TTS
@@ -689,7 +704,9 @@ provedor ou reconhecimento do navegador), com opção de digitar.
   essa limpeza a cada 6h dentro da API (desligado no ambiente de teste), e a
   ação devolve quantos arquivos saíram e quantos bytes foram liberados.
 - **Rotas:** `GET/POST /resumes`, `PATCH/DELETE /resumes/{id}`,
-  `POST /resumes/{id}/activate`, `GET /interviews/meta`, `POST/GET /interviews`,
+  `POST /resumes/{id}/activate`, `GET /interviews/meta`, `POST/GET /interviews`
+  (`POST` aceita `stage` 0–4 e `job_description` na etapa 3; `GET /interviews/{id}`
+  devolve `question_count`),
   `GET/DELETE /interviews/{id}`, `POST /interviews/{id}/turn`,
   `POST /interviews/{id}/repeat`, `POST /interviews/{id}/end`,
   `POST /interviews/{id}/recording`, `PUT /interviews/{id}/recording/chunk`,
@@ -707,7 +724,7 @@ provedor ou reconhecimento do navegador), com opção de digitar.
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (313 testes)
+cd api && uv run pytest -q            # backend (316 testes)
 cd api && uv run ruff check . && uv run mypy app
 npx playwright test                   # E2E (front :3000 + API :8010)
 ```
@@ -865,7 +882,7 @@ api/
                   0020 inscrições Web Push + marca de push enviado ·
                   0021 correção híbrida + cache de vereditos ·
                   0022 entrevistas com IA + currículo profissional + gravações
-  tests/          313 testes, incluindo isolamento entre usuários
+  tests/          316 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote, service worker (`sw.js`) e pacote estático de imagens dos exercícios

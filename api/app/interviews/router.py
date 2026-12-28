@@ -251,6 +251,7 @@ async def _interview_out(session: AsyncSession, row: InterviewSession) -> Interv
         report=row.report,
         xp_awarded=row.xp_awarded,
         turns=[_turn_out(turn) for turn in turns],
+        question_count=service.question_count(row),
         recording=_recording_out(recording) if recording else None,
         started_at=row.started_at,
         ended_at=row.ended_at,
@@ -296,7 +297,9 @@ async def create_interview(
     payload: InterviewCreateIn, user: CurrentUser, session: SessionDep
 ) -> InterviewStartOut:
     try:
-        row, turn, audio = await service.start_session(session, user, payload.stage)
+        row, turn, audio = await service.start_session(
+            session, user, payload.stage, job_description=payload.job_description
+        )
     except InterviewError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     return InterviewStartOut(
