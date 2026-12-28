@@ -1,15 +1,11 @@
 "use client";
 
-import type { CurriculumExercise } from "@/lib/api";
+import type { AttemptResult, CurriculumExercise } from "@/lib/api";
 
 /** O que o componente de habilidade devolve quando o aluno responde. */
 export interface ExerciseResult {
-  /** Resposta dada (texto, transcrição ou par selecionado). */
+  /** Resposta dada (texto, transcrição ou pares selecionados). */
   answer: string;
-  /** `null` quando o tipo de exercício não tem acerto/erro binário. */
-  correct: boolean | null;
-  /** Nota de 0 a 100 (pronúncia) ou percentual de acerto. */
-  score: number | null;
   /** Tempo que o aluno levou, em milissegundos. */
   durationMs: number;
 }
@@ -18,5 +14,9 @@ export interface SkillExerciseProps {
   exercise: CurriculumExercise;
   /** Idioma estudado: define a voz do TTS e o idioma do STT. */
   targetLanguage: string;
-  onChecked: (result: ExerciseResult) => void;
+  /**
+   * Registra a tentativa no servidor. A correção volta no `AttemptResult`;
+   * o componente usa o veredito do servidor para exibir o feedback.
+   */
+  onChecked: (result: ExerciseResult) => Promise<AttemptResult | null>;
 }

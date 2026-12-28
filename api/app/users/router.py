@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from datetime import timedelta
 
@@ -18,18 +19,26 @@ from ..auth.schemas import (
     InviteCreated,
     InviteIn,
     InviteOut,
+    LanguageAddIn,
     MemberOut,
     MeUpdateIn,
     OnboardingIn,
     OnboardingOut,
     PasswordChangeIn,
     ProviderKeyIn,
+    UserLanguageOut,
+    UserLanguagesOut,
     UserOut,
 )
 from ..config import settings
 from ..generation.schemas import CurriculumOutline
 from ..generation.service import create_program, deactivate_user_programs, latest_job
-from ..i18n import exercise_mode, normalize_locale
+from ..i18n import (
+    SUPPORTED_TARGET_LANGUAGES,
+    base_language,
+    exercise_mode,
+    normalize_locale,
+)
 from ..mail import send_invite
 from ..models import (
     AuthSession,
@@ -86,6 +95,142 @@ async def update_me(payload: MeUpdateIn, user: CurrentUser, session: SessionDep)
         user.target_language = language
     await session.commit()
     return user
+
+
+def _study_codes(user: User) -> list[str]:
+    """Idiomas estudados normalizados; legado sem lista usa o idioma ativo."""
+
+    codes: list[str] = []
+    for raw in user.study_languages or []:
+        try:
+            code = normalize_locale(raw)
+        except ValueError:
+            continue
+        if code not in codes:
+            codes.append(code)
+    if not codes and user.target_language:
+        with contextlib.suppress(ValueError):
+            codes.append(normalize_locale(user.target_language))
+    return codes
+
+
+async def _languages_overview(session: AsyncSession, user: User) -> UserLanguagesOut:
+    """Todos os idiomas suportados, marcando os que estão habilitados."""
+
+    studied = _study_codes(user)
+    studied_bases = {base_language(code) for code in studied}
+    active_base = base_language(user.target_language) if user.target_language else None
+
+    programs = list(
+        await session.scalars(
+            select(LearningProgram)
+            .where(
+                LearningProgram.user_id == user.id,
+                LearningProgram.is_active.is_(True),
+            )
+            .order_by(LearningProgram.created_at.desc())
+        )
+    )
+    by_base: dict[str, LearningProgram] = {}
+    for program in programs:
+        by_base.setdefault(base_language(program.target_language), program)
+
+    settings = user.settings if isinstance(user.settings, dict) else {}
+    default_level = user.level or settings.get("level") or "ZERO"
+
+    return UserLanguagesOut(
+        languages=[
+            UserLanguageOut(
+                code=code,
+                enabled=base_language(code) in studied_bases,
+                active=active_base is not None
+                and base_language(code) == active_base,
+                level=by_base[base_language(code)].level
+                if base_language(code) in by_base
+                else None,
+                program_status=by_base[base_language(code)].status
+                if base_language(code) in by_base
+                else None,
+            )
+            for code in SUPPORTED_TARGET_LANGUAGES
+        ],
+        target_language=user.target_language,
+        default_level=str(default_level),
+    )
+
+
+@router.get("/me/languages", response_model=UserLanguagesOut)
+async def list_my_languages(user: CurrentUser, session: SessionDep) -> UserLanguagesOut:
+    """Idiomas suportados + quais o usuário habilitou para a trilha."""
+
+    return await _languages_overview(session, user)
+
+
+@router.post("/me/languages", response_model=UserLanguagesOut, status_code=status.HTTP_201_CREATED)
+async def add_my_language(
+    payload: LanguageAddIn, user: CurrentUser, session: SessionDep
+) -> UserLanguagesOut:
+    """Habilita um idioma novo e enfileira o programa no nível escolhido."""
+
+    language = normalize_locale(payload.language)
+    current = _study_codes(user)
+    language_base = base_language(language)
+    if any(base_language(code) == language_base for code in current):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Este idioma já está nos seus estudos.",
+        )
+
+    # Materializa a lista mesmo para legado que só tinha `target_language`.
+    user.study_languages = [*current, language]
+    if not user.target_language:
+        user.target_language = language
+    # Idioma adicional sempre nasce no blueprint padrão: o currículo importado
+    # é de um idioma só, como no onboarding.
+    await create_program(
+        session,
+        user_id=user.id,
+        target_language=language,
+        level=payload.level,
+        mode="standard",
+    )
+    await session.commit()
+    return await _languages_overview(session, user)
+
+
+@router.delete("/me/languages/{language}", response_model=UserLanguagesOut)
+async def remove_my_language(
+    language: str, user: CurrentUser, session: SessionDep
+) -> UserLanguagesOut:
+    """Desabilita o idioma, para a geração e tira os exercícios da trilha."""
+
+    try:
+        target = normalize_locale(language)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    target_base = base_language(target)
+
+    current = _study_codes(user)
+    matches = [code for code in current if base_language(code) == target_base]
+    if not matches:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Idioma não está nos seus estudos.",
+        )
+    remaining = [code for code in current if base_language(code) != target_base]
+    if not remaining:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Mantenha ao menos um idioma nos seus estudos.",
+        )
+
+    user.study_languages = remaining
+    if user.target_language and base_language(user.target_language) == target_base:
+        user.target_language = remaining[0]
+    for code in {*matches, target, target_base}:
+        await deactivate_user_programs(session, user.id, code)
+    await session.commit()
+    return await _languages_overview(session, user)
 
 
 async def _save_inference_credentials(

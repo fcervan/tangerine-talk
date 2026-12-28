@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from ..models.constants import SKILL_EXERCISE_TYPES
@@ -25,6 +26,10 @@ MAX_ANSWER_WORDS: dict[str, int] = {
     "C1": 40,
     "C2": 60,
 }
+
+# Quantas vezes a mesma resposta pode aparecer no programa antes de o
+# validador reprovar a lição. Revisão fica fora da contagem.
+MAX_PROGRAM_REPEATS = 2
 
 # Subtipos que precisam de alternativas e de áudio.
 OPTION_TYPES = frozenset({"multiple_choice", "listen_choose", "quiz"})
@@ -184,8 +189,14 @@ def validate_lesson_draft(
     *,
     require_curriculum_refs: bool = False,
     partial: bool = False,
+    seen_answers: Mapping[str, int] | None = None,
 ) -> ValidationReport:
-    """Valida uma lição inteira (ou um lote parcial de exercícios)."""
+    """Valida uma lição inteira (ou um lote parcial de exercícios).
+
+    `seen_answers` é a contagem do vocabulário já usado em outras lições do
+    mesmo programa (resposta normalizada → ocorrências). Lições de revisão
+    passam `None`.
+    """
 
     errors: list[str] = []
     warnings: list[str] = []
@@ -230,6 +241,27 @@ def validate_lesson_draft(
             )
     else:
         checks["curriculum_refs"] = True
+
+    if seen_answers is not None:
+        repeated: list[str] = []
+        counts_in_draft: dict[str, int] = {}
+        for exercise in draft.exercises:
+            key = normalize_text(exercise.answer)
+            if not key:
+                continue
+            prior = seen_answers.get(key, 0) + counts_in_draft.get(key, 0)
+            if prior >= MAX_PROGRAM_REPEATS:
+                repeated.append(
+                    f"«{exercise.answer}» já apareceu {MAX_PROGRAM_REPEATS} vezes no programa"
+                )
+            counts_in_draft[key] = counts_in_draft.get(key, 0) + 1
+        checks["cross_lesson_repeats"] = not repeated
+        if repeated:
+            errors.append(
+                "Conteúdo repetido entre lições do programa: " + "; ".join(repeated[:4])
+            )
+    else:
+        checks["cross_lesson_repeats"] = True
 
     if not draft.items:
         warnings.append("A lição não trouxe itens de vocabulário.")

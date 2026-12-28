@@ -158,11 +158,13 @@ async def test_tentativa_registrada_e_missao_avanca(
     mission = await ensure_mission(session, "aluno@example.com", "practice_speaking")
     response = await client.post(
         f"/curriculum/exercises/{exercise.id}/attempt",
-        json={"answer": "uma resposta", "correct": True, "score": 90, "skill": "speaking"},
+        json={"answer": exercise.answer, "skill": "speaking"},
     )
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["ok"] is True
+    assert body["correct"] is True
+    assert body["graded_by"] == "deterministic"
     assert body["xp_earned"] == 10
     assert body["missions_updated"] == 1
 
@@ -170,7 +172,8 @@ async def test_tentativa_registrada_e_missao_avanca(
     assert len(attempts) == 1
     assert attempts[0].skill == "speaking"
     assert attempts[0].is_correct is True
-    assert attempts[0].score == 90
+    assert attempts[0].score == 100
+    assert attempts[0].graded_by == "deterministic"
 
     # A missão do dia de fala avançou.
     await session.refresh(mission)
@@ -278,7 +281,7 @@ async def test_conclusao_usa_a_media_das_tentativas(
     for exercise in exercises[:2]:
         response = await client.post(
             f"/curriculum/exercises/{exercise['id']}/attempt",
-            json={"answer": "ok", "correct": True, "score": 80, "skill": "speaking"},
+            json={"answer": exercise["answer"], "skill": "speaking"},
         )
         assert response.status_code == 200, response.text
 
@@ -291,7 +294,7 @@ async def test_conclusao_usa_a_media_das_tentativas(
         select(UserLessonProgress).where(UserLessonProgress.lesson_id == uuid.UUID(lesson_id))
     )
     assert progress is not None
-    assert progress.score == 80
+    assert progress.score == 100
 
 
 async def test_total_de_tentativas_por_habilidade(

@@ -189,10 +189,20 @@ class CompleteOut(BaseModel):
     completed_at: datetime
 
 
+class AttemptItemOut(BaseModel):
+    """Ajuste apontado pela correção (usado na tela de escrita)."""
+
+    wrong: str
+    right: str
+    why: str = ""
+
+
 class AttemptIn(BaseModel):
     """Tentativa do aluno em um exercício (alimenta o progresso por habilidade)."""
 
     answer: str | None = Field(default=None, max_length=1000)
+    # Compatibilidade com clientes antigos. O front atual manda só `answer`;
+    # com `allow_client_grading=False` (padrão) este campo é ignorado.
     correct: bool | None = None
     score: int | None = Field(default=None, ge=0, le=100)
     duration_ms: int | None = Field(default=None, ge=0, le=3_600_000)
@@ -268,6 +278,16 @@ class PlacementOut(BaseModel):
 class AttemptOut(BaseModel):
     ok: bool
     attempt_id: uuid.UUID
+    # Veredito do servidor. O cliente não decide mais se acertou.
+    correct: bool | None = None
+    score: int | None = None
+    expected: str = ""
+    feedback: str = ""
+    corrected_answer: str | None = None
+    items: list[AttemptItemOut] = Field(default_factory=list)
+    graded_by: str = "deterministic"
+    cached: bool = False
+    degraded: bool = False
     # Exercício já tentado antes (revisão): a tentativa conta para as
     # estrelas, mas não paga XP nem avança missão de novo.
     replay: bool = False
@@ -314,6 +334,13 @@ class SessionOut(BaseModel):
     # com essa habilidade já foram tentadas. A tela mostra a trilha concluída
     # em vez de repetir o último exercício.
     completed: bool = False
+    # A lição atual não tem exercício desta habilidade (não pulamos adiante).
+    skill_missing: bool = False
+    # Todos os exercícios desta habilidade na lição atual já foram tentados.
+    skill_done: bool = False
+    # Progresso da lição inteira (todas as habilidades), igual ao da trilha.
+    lesson_done: int = 0
+    lesson_total: int = 0
     # Revisão de uma lição já concluída (`?replay=<lesson_id>`): repete os
     # exercícios para melhorar as estrelas, sem XP nem missões duplicados.
     replay: bool = False

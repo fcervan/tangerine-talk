@@ -2,9 +2,10 @@
 
 import { useMemo, useState } from "react";
 
+import type { AttemptResult } from "@/lib/api";
 import { pairsOf, shuffle } from "@/lib/lesson";
 import { useI18n } from "../LocaleProvider";
-import { ChoiceButtons, FeedbackBox, TextField, useTextCheck } from "./parts";
+import { ChoiceButtons, FeedbackBox, TextField } from "./parts";
 import type { SkillExerciseProps } from "./types";
 
 /**
@@ -20,9 +21,11 @@ export default function TestingExercise({
 }: SkillExerciseProps) {
   const { t } = useI18n();
   const [answer, setAnswer] = useState("");
-  const [checked, setChecked] = useState(false);
+  const [result, setResult] = useState<AttemptResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
   const [revealed, setRevealed] = useState(false);
-  const checker = useTextCheck();
+  const checked = result !== null;
 
   const pairs = useMemo(() => pairsOf(exercise), [exercise]);
   const isMatching = exercise.type === "matching" && pairs.length >= 2;
@@ -51,35 +54,35 @@ export default function TestingExercise({
       return next;
     });
     setSelectedLeft(null);
-    setChecked(false);
-    checker.reset();
+    setResult(null);
+    setError(false);
   }
 
-  function checkMatching() {
-    const total = pairs.length;
-    const hits = pairs.filter((pair) => links[pair.left] === pair.right).length;
-    const score = total ? Math.round((hits / total) * 100) : 0;
-    setChecked(true);
-    onChecked({
-      answer: pairs
-        .map((pair) => `${pair.left}=${links[pair.left] ?? "?"}`)
-        .join(", "),
-      correct: hits === total,
-      score,
-      durationMs: 0,
-    });
+  async function checkMatching() {
+    const payload = pairs
+      .map((pair) => `${pair.left}=${links[pair.left] ?? "?"}`)
+      .join(", ");
+    await record(payload);
   }
 
   /* ------------------------------------------------------------- alternativas */
   async function checkText() {
-    const result = await checker.check(exercise.answer, answer);
-    setChecked(true);
-    onChecked({
-      answer,
-      correct: result ? result.correct : null,
-      score: result ? (result.correct ? 100 : 0) : null,
-      durationMs: 0,
-    });
+    await record(answer);
+  }
+
+  async function record(value: string) {
+    setBusy(true);
+    setError(false);
+    try {
+      const attempt = await onChecked({ answer: value, durationMs: 0 });
+      if (!attempt) {
+        setError(true);
+        return;
+      }
+      setResult(attempt);
+    } finally {
+      setBusy(false);
+    }
   }
 
   if (isMatching) {
@@ -134,16 +137,18 @@ export default function TestingExercise({
 
         <button
           type="button"
-          onClick={checkMatching}
-          disabled={Object.keys(links).length === 0}
+          onClick={() => void checkMatching()}
+          disabled={busy || Object.keys(links).length === 0 || checked}
           className="mt-4 rounded-pill bg-tangerine px-5 py-2 text-sm font-semibold text-white transition hover:bg-tangerine-dark disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
         >
-          {t("lesson.check")}
+          {busy ? t("lesson.checking") : t("lesson.check")}
         </button>
 
-        {checked ? (
-          <FeedbackBox tone={hits === pairs.length ? "ok" : "error"}>
-            {hits === pairs.length
+        {error ? <FeedbackBox tone="error">{t("practice.saveFailed")}</FeedbackBox> : null}
+
+        {result ? (
+          <FeedbackBox tone={result.correct ? "ok" : "error"}>
+            {result.correct
               ? t("lesson.correct")
               : t("lesson.matchingHits", { hits, total: pairs.length })}
           </FeedbackBox>
@@ -170,8 +175,8 @@ export default function TestingExercise({
           value={answer}
           onChange={(option) => {
             setAnswer(option);
-            setChecked(false);
-            checker.reset();
+            setResult(null);
+            setError(false);
           }}
           disabled={checked}
         />
@@ -181,8 +186,8 @@ export default function TestingExercise({
             value={answer}
             onChange={(value) => {
               setAnswer(value);
-              setChecked(false);
-              checker.reset();
+              setResult(null);
+              setError(false);
             }}
             placeholder={t("lesson.typeYourAnswer")}
             disabled={checked || revealed}
@@ -210,20 +215,23 @@ export default function TestingExercise({
       <button
         type="button"
         onClick={() => void checkText()}
-        disabled={checker.busy || !answer.trim() || checked}
+        disabled={busy || !answer.trim() || checked}
         className="mt-4 rounded-pill bg-tangerine px-5 py-2 text-sm font-semibold text-white transition hover:bg-tangerine-dark disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
       >
-        {checker.busy ? t("lesson.checking") : t("lesson.check")}
+        {busy ? t("lesson.checking") : t("lesson.check")}
       </button>
 
-      {checker.error ? <FeedbackBox tone="error">{checker.error}</FeedbackBox> : null}
+      {error ? <FeedbackBox tone="error">{t("practice.saveFailed")}</FeedbackBox> : null}
 
-      {checked && checker.result ? (
-        <FeedbackBox tone={checker.result.correct ? "ok" : "error"}>
-          {checker.result.correct
+      {result ? (
+        <FeedbackBox tone={result.correct ? "ok" : "error"}>
+          {result.correct
             ? t("lesson.correct")
-            : t("lesson.wrong", { expected: exercise.answer })}
+            : result.feedback || t("lesson.wrong", { expected: result.expected || exercise.answer })}
         </FeedbackBox>
+      ) : null}
+      {result?.degraded ? (
+        <p className="mt-2 text-xs text-body">{t("lesson.gradingLocal")}</p>
       ) : null}
     </div>
   );

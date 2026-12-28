@@ -41,7 +41,12 @@ async def test_curriculo_e_home_mostram_estrelas_da_licao(
     for exercise in body["exercises"]:
         response = await client.post(
             f"/curriculum/exercises/{exercise['id']}/attempt",
-            json={"answer": "Hola", "correct": True, "score": 95, "duration_ms": 800},
+            json={
+                "answer": exercise["answer"],
+                "correct": True,
+                "score": 95,
+                "duration_ms": 800,
+            },
         )
         assert response.status_code == 200, response.text
 

@@ -410,6 +410,7 @@ async def _generate_draft(
     document: CurriculumDocument | None,
     chat: ChatFn,
     ui_language: str,
+    seen_answers: dict[str, int] | None = None,
 ) -> LessonDraft:
     prompt = lesson_generation_prompt(
         blueprint,
@@ -466,6 +467,7 @@ async def _generate_draft(
                     draft,
                     blueprint,
                     require_curriculum_refs=program.mode == "curriculum",
+                    seen_answers=seen_answers,
                 )
                 if report.approved:
                     return draft
@@ -496,6 +498,12 @@ def _lesson_blueprint(lesson: PlannedLesson) -> LessonBlueprint:
         objective=lesson.objective,
         can_do=lesson.objective,
     )
+
+
+def _is_review_lesson(lesson: PlannedLesson) -> bool:
+    """Lição de revisão pode retomar o vocabulário das anteriores."""
+    text = f"{lesson.slug} {lesson.title}".casefold()
+    return "revis" in text or "review" in text
 
 
 async def _ensure_units(
@@ -748,6 +756,20 @@ async def execute_job(
         program.generated_units = len(units)
         await session.commit()
 
+        # Vocabulário já gravado: retomar um job não repete o que as lições
+        # anteriores do mesmo programa já usaram.
+        seen_answers: dict[str, int] = {}
+        existing_rows = await session.execute(
+            select(Exercise.answer, Lesson.title)
+            .join(Lesson, Lesson.id == Exercise.lesson_id)
+            .join(Unit, Unit.id == Lesson.unit_id)
+            .where(Unit.program_id == program.id)
+        )
+        for answer, _title in existing_rows.all():
+            key = normalize_text(answer or "")
+            if key:
+                seen_answers[key] = seen_answers.get(key, 0) + 1
+
         total = program.total_lessons or 1
         done = sum(1 for plan in planned for lesson in plan.lessons if lesson.slug in done_slugs)
         failed_lessons: list[str] = []
@@ -798,6 +820,9 @@ async def execute_job(
                         document,
                         chat,
                         ui_language,
+                        seen_answers=(
+                            None if _is_review_lesson(lesson_plan) else seen_answers
+                        ),
                     )
                 except GenerationError as exc:
                     # Uma lição problemática não pode derrubar as outras 19:
@@ -833,6 +858,11 @@ async def execute_job(
                 job.done_exercises += len(draft.exercises)
                 program.generated_lessons = done
                 program.generated_exercises += len(draft.exercises)
+                if not _is_review_lesson(lesson_plan):
+                    for exercise in draft.exercises:
+                        key = normalize_text(exercise.answer)
+                        if key:
+                            seen_answers[key] = seen_answers.get(key, 0) + 1
                 await session.commit()
 
         ready = program.generated_lessons >= program.total_lessons

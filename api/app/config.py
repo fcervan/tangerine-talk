@@ -11,6 +11,7 @@ from __future__ import annotations
 import secrets
 import sys
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -56,6 +57,15 @@ class Settings(BaseSettings):
     provider_timeout_seconds: float = 15.0
     # Chat do tutor: uma resposta normal pode levar bem mais que o teste.
     chat_timeout_seconds: float = 90.0
+
+    # Correção dos exercícios. O modo híbrido usa a comparação local e só
+    # chama o LLM quando a resposta é de produção/escuta ou quando a
+    # comparação local reprova. `always_llm` manda também os acertos locais;
+    # `deterministic` desliga o juiz semântico por completo.
+    grading_mode: Literal["hybrid", "always_llm", "deterministic"] = "hybrid"
+    grading_timeout_seconds: float = 20.0
+    grading_min_confidence: float = 0.6
+    grading_cache_ttl_days: int = 30
 
     # Motor de voz local (Kokoro). O modelo fica num volume, fora da imagem.
     kokoro_enabled: bool = True

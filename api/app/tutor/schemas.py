@@ -150,6 +150,8 @@ class TextScoreIn(BaseModel):
 
     expected: str = Field(min_length=1, max_length=500)
     answer: str = Field(min_length=1, max_length=1000)
+    # Idioma estudado: permite aceitar contrações equivalentes ("What's").
+    language: str | None = Field(default=None, max_length=35)
 
 
 class TextScoreOut(BaseModel):

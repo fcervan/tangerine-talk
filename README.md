@@ -56,7 +56,7 @@ npm run dev     # http://localhost:3000
 ```
 
 Rotas: `/` (landing), `/privacy`, `/login`, `/cadastro`, `/convite/{token}`,
-`/onboarding`, `/app`, `/cartas`, `/sua-trilha`, `/revisao` (as antigas `/curriculum`, `/fala`, `/escuta` e `/escrita` redirecionam para `/sua-trilha`)
+`/onboarding`, `/app`, `/cartas`, `/sua-trilha`, `/idiomas`, `/revisao` (as antigas `/curriculum`, `/fala`, `/escuta` e `/escrita` redirecionam para `/sua-trilha`)
 e `/providers`.
 Todas as rotas autenticadas exigem sessão; o middleware redireciona para o
 login.
@@ -183,8 +183,11 @@ sem duplicar exercícios.
 
 | Rota | O que faz |
 |---|---|
-| `GET /curriculum/languages` | idiomas que têm conteúdo publicado |
-| `GET /curriculum?target_language=es` | unidades, lições e status (`locked`, `available`, `completed`) |
+| `GET /curriculum/languages` | idiomas habilitados pelo usuário que têm conteúdo publicado (o código do usuário é preservado: `es-ES` em vez de `es`) |
+| `GET /me/languages` | todos os idiomas suportados, marcando habilitados, idioma ativo, nível e status do programa |
+| `POST /me/languages` | habilita um idioma no nível escolhido e enfileira o programa (`{"language":"fr-FR","level":"A1"}`) |
+| `DELETE /me/languages/{language}` | desabilita o idioma, cancela/desativa o programa e troca o idioma ativo se preciso (não remove o último) |
+| `GET /curriculum?target_language=es` | unidades, lições e status (`locked`, `available`, `completed`); 403 se o idioma não estiver em `study_languages` |
 | `GET /curriculum/units/{id}` | detalhe da unidade (403 se bloqueada) |
 | `GET /curriculum/lessons/{id}` | itens com glosa + exercícios (403 se bloqueada) |
 | `POST /curriculum/lessons/{id}/complete` | registra conclusão e XP (nota = média das tentativas) |
@@ -216,7 +219,7 @@ sem duplicar exercícios.
 
 O progresso de lição e as tentativas por habilidade entram em `GET /me/export` e
 são apagados em `DELETE /me`.
-A tela `/sua-trilha` mostra a trilha: "Iniciar lição" abre o player e a prévia abre inline na própria lição, além dos baralhos oficiais e dos decks próprios.
+A tela `/sua-trilha` mostra apenas os idiomas habilitados pelo usuário: "Iniciar lição" abre o player e a prévia abre inline na própria lição, além dos baralhos oficiais e dos decks próprios. Idiomas fora de `study_languages` são recusados pela API (`403`). A tela `/idiomas` (link no menu da conta) permite habilitar outros idiomas — perguntando o nível do novo programa e disparando a geração em segundo plano — e desabilitar idiomas, removendo-os da trilha.
 
 ### Home e telas por habilidade
 
@@ -239,7 +242,8 @@ as rotas antigas redirecionam para `/sua-trilha`.
 | Tela | Arquivo | O que faz |
 |---|---|---|
 | `/app` | `components/home/HomeDashboard.tsx` | saudação, meta de XP, sequência, progresso da geração do programa por idioma, trilha, missões, liga e selos |
-| `/sua-trilha` | `components/CurriculumPanel.tsx` | trilha, baralhos oficiais e decks próprios; abre o player em `/lesson/{id}` |
+| `/sua-trilha` | `components/CurriculumPanel.tsx` | trilha dos idiomas habilitados, baralhos oficiais e decks próprios; abre o player em `/lesson/{id}` |
+| `/idiomas` | `components/LanguagesPanel.tsx` | habilita/desabilita idiomas estudados; ao habilitar, pergunta o nível e enfileira o programa |
 | `/lesson/{id}` | `components/LessonPlayer.tsx` | player da lição com os cartões de fala, escuta, escrita e testes (`components/practice/*`) e resumo final |
 | `/cartas` | `components/practice/CardsPractice.tsx` | revisão de cartas (baralho oficial ou próprio, virar carta e Errei/Acertei, SRS) |
 | `/revisao` | `app/(learn)/revisao/page.tsx` | caderno de erros do aluno |
@@ -562,8 +566,9 @@ A aplicação tem **dois eixos independentes**:
   atende **sete idiomas**: português brasileiro, inglês, chinês, espanhol,
   francês, italiano e japonês. A frase avaliada permanece nesse idioma.
 - `study_languages` — lista de idiomas que o usuário quer estudar (multi-seleção
-  no onboarding com os mesmos sete idiomas). `target_language` guarda o primeiro
-  da lista e continua sendo o idioma usado nas trilhas.
+  no onboarding com os mesmos sete idiomas, ajustável depois em `/idiomas`).
+  `target_language` guarda o primeiro da lista e é o idioma ativo; a trilha e os
+  baralhos só aceitam idiomas dessa lista.
 - `level` — nível unitário: `ZERO` ("não sei nada!"), `A1`, `A2`, `B1`, `B2`,
   `C1` ou `C2`. A migração `0011` faz o backfill das faixas antigas
   (`A1_A2 → A1`, `B1_B2 → B1`, `C1_C2 → C1`, `NONE → ZERO`). O campo
@@ -726,9 +731,9 @@ O venv local (`api/.venv`) fica em ~390 MB pelo mesmo motivo.
 app/
   (marketing)/    landing
   (auth)/         login, cadastro e convite
-  (app)/          onboarding, /app e /providers
+  (app)/          onboarding, /app e /providers (a área autenticada usa (learn)/ com /app, /sua-trilha, /idiomas etc.)
   layout.tsx      locale vindo do cookie + LocaleProvider
-middleware.ts     portão de UX para /app, /onboarding, /sua-trilha e /providers
+middleware.ts     portão de UX para /app, /onboarding, /sua-trilha, /idiomas e /providers
 components/       landing, formulários, LocaleSwitcher, wizard, Provider/CurriculumPanel,
                   ProviderSelect (combobox), ModelRoutesPanel (papéis), banner de
                   analytics/privacidade e ícones

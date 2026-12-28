@@ -7,6 +7,7 @@ import pytest
 from app.tutor.scoring import (
     WORD_MISSING,
     WORD_OK,
+    answers_equivalent,
     compare_text,
     normalize,
     score_words,
@@ -139,3 +140,39 @@ def test_ipa_segue_o_idioma_e_degrada_sem_suporte() -> None:
     assert any(char in result for char in "ˈβð")
     # Idioma sem mapeamento: sem IPA, sem erro.
     assert ipa("hola", "xx-XX") is None
+
+
+@pytest.mark.parametrize(
+    ("expected", "answer", "language"),
+    [
+        ("What's your name?", "What is your name?", "en-US"),
+        ("What is your name?", "What's your name?", "en-US"),
+        ("I don't know", "I do not know", "en"),
+        ("She's here", "She is here", "en-US"),
+        # "he's" também pode ser "he has": as duas variantes valem.
+        ("He's finished", "He has finished", "en"),
+    ],
+)
+def test_answers_equivalent_expande_contracoes(
+    expected: str, answer: str, language: str
+) -> None:
+    assert answers_equivalent(expected, answer, language)
+
+
+@pytest.mark.parametrize(
+    ("expected", "answer"),
+    [
+        # Expandir não pode aceitar uma resposta com outro sentido.
+        ("What's your name?", "What is her name?"),
+        ("I'm happy", "I am sad"),
+        ("Me llamo Ana", "Me llamo Carlos"),
+    ],
+)
+def test_answers_equivalent_reprova_sentido_diferente(expected: str, answer: str) -> None:
+    assert not answers_equivalent(expected, answer, "en-US")
+
+
+def test_answers_equivalent_sem_idioma_nao_expande() -> None:
+    # Sem idioma, a comparação é a de sempre (não inventa equivalência).
+    assert not answers_equivalent("What's your name?", "What is your name?")
+    assert answers_equivalent("Me llamo Ana.", "me llamo ana")

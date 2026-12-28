@@ -17,6 +17,10 @@ from app.content.seed import seed_content
 from app.models import (
     Deck,
     DeckItem,
+    Exercise,
+    Lesson,
+    Unit,
+    User,
     UserDailyStat,
     UserGamification,
     UserMission,
@@ -26,13 +30,14 @@ from app.models import (
 from .helpers import login, make_user
 
 
-async def prepared_user(session: AsyncSession, email: str = "aluno@example.com") -> None:
+async def prepared_user(session: AsyncSession, email: str = "aluno@example.com") -> User:
     user = await make_user(session, email, role="owner")
     user.ui_language = "pt-BR"
     user.target_language = "es"
     user.settings = {"level": "A1"}
     user.onboarding_completed = True
     await session.commit()
+    return user
 
 
 async def test_dashboard_entrega_home_completa(
@@ -50,6 +55,12 @@ async def test_dashboard_entrega_home_completa(
     assert len(body["xp"]["week"]) == 7
     assert body["unit"] is not None
     assert body["lessons"], "a unidade atual deve listar as lições"
+    # Cada lição traz os chips por habilidade (total e feitos).
+    assert any(lesson["skills"] for lesson in body["lessons"])
+    first_skill = next(
+        skill for lesson in body["lessons"] for skill in lesson["skills"]
+    )
+    assert {"skill", "total", "done"} <= set(first_skill)
     assert 1 <= len(body["badges"]) <= 11
     assert body["league"]["tier"] == "bronze"
     assert any(entry["me"] for entry in body["league"]["entries"])
@@ -74,13 +85,13 @@ async def test_sessao_por_habilidade_filtra_os_exercicios(
     )
 
 
-async def test_sessao_avanca_quando_a_habilidade_da_licao_acaba(
+async def test_sessao_fica_na_licao_quando_a_habilidade_acaba(
     client: AsyncClient, session: AsyncSession
 ) -> None:
-    """Terminar a fala de uma lição não pode devolver o último exercício de novo.
+    """Terminar a fala de uma lição não pula para outra lição.
 
-    A lição só fecha depois das quatro habilidades, mas a fila de uma habilidade
-    já pode seguir para a próxima lição com exercício ainda não tentado.
+    A trilha manda: a fila continua na lição atual e sinaliza `skill_done`;
+    avançar só acontece quando a lição inteira fecha.
     """
     await seed_content(session, target_language="es")
     await prepared_user(session)
@@ -97,8 +108,9 @@ async def test_sessao_avanca_quando_a_habilidade_da_licao_acaba(
     second_response = await client.get("/me/session", params={"skill": "speaking"})
     assert second_response.status_code == 200, second_response.text
     second = second_response.json()
-    assert second["lesson"]["id"] != first["lesson"]["id"]
-    assert second["position"] == 1
+    assert second["lesson"]["id"] == first["lesson"]["id"]
+    assert second["skill_done"] is True
+    assert second["completed"] is False
 
 
 async def test_sessao_recusa_habilidade_invalida(
@@ -193,10 +205,15 @@ async def test_missao_de_fala_concede_xp_ao_atingir_a_meta(
     await session.commit()
 
     session_body = (await client.get("/me/session", params={"skill": "speaking"})).json()
-    exercise_id = session_body["exercises"][0]["id"]
+    exercise = session_body["exercises"][0]
     response = await client.post(
-        f"/curriculum/exercises/{exercise_id}/attempt",
-        json={"answer": "Hola", "correct": True, "score": 95, "duration_ms": 1000},
+        f"/curriculum/exercises/{exercise['id']}/attempt",
+        json={
+            "answer": exercise["answer"],
+            "correct": True,
+            "score": 95,
+            "duration_ms": 1000,
+        },
     )
     assert response.status_code == 200, response.text
     body = response.json()
@@ -222,8 +239,14 @@ async def test_repetir_exercicio_conta_para_estrelas_sem_pagar_xp(
     await login(client, "aluno@example.com")
 
     session_body = (await client.get("/me/session", params={"skill": "speaking"})).json()
-    exercise_id = session_body["exercises"][0]["id"]
-    payload = {"answer": "Hola", "correct": True, "score": 95, "duration_ms": 1000}
+    exercise = session_body["exercises"][0]
+    exercise_id = exercise["id"]
+    payload = {
+        "answer": exercise["answer"],
+        "correct": True,
+        "score": 95,
+        "duration_ms": 1000,
+    }
 
     first = (await client.post(f"/curriculum/exercises/{exercise_id}/attempt", json=payload)).json()
     assert first["replay"] is False
@@ -301,34 +324,107 @@ async def test_bonus_da_licao_tambem_entra_na_liga(
     assert gam.league_xp_this_week == 10
 
 
+async def owned_lesson(
+    session: AsyncSession, user: User, slug: str, title: str
+) -> Lesson:
+    """Unidade própria do usuário na frente da trilha (para testar escopo)."""
+    unit = Unit(
+        target_language="es",
+        level="A1",
+        slug=slug,
+        title=f"Unidade {title}",
+        scope=f"program:{slug}",
+        owner_user_id=user.id,
+        order_index=-1,
+    )
+    session.add(unit)
+    await session.flush()
+    lesson = Lesson(unit_id=unit.id, slug=slug, title=title)
+    session.add(lesson)
+    await session.flush()
+    return lesson
+
+
+async def test_sessao_fica_na_licao_e_sinaliza_habilidade_ausente(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    """A fila não pula para outra lição quando a habilidade não existe na atual."""
+    await seed_content(session, target_language="es")
+    user = await prepared_user(session)
+    lesson = await owned_lesson(session, user, "escopo-sessao", "Lição só de fala")
+    session.add(
+        Exercise(
+            lesson_id=lesson.id,
+            type="read_aloud",
+            skill="speaking",
+            prompt="Leia",
+            answer="Hola",
+        )
+    )
+    await session.commit()
+    await login(client, "aluno@example.com")
+
+    speaking = (await client.get("/me/session", params={"skill": "speaking"})).json()
+    assert speaking["lesson"]["id"] == str(lesson.id)
+    assert speaking["skill_missing"] is False
+
+    listening = (await client.get("/me/session", params={"skill": "listening"})).json()
+    assert listening["lesson"]["id"] == str(lesson.id)
+    assert listening["skill_missing"] is True
+    assert listening["exercises"] == []
+
+
+async def test_sessao_deduplica_mesma_resposta_na_habilidade(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    """O mesmo item em vários exercícios da habilidade aparece uma vez na fila."""
+    await seed_content(session, target_language="es")
+    user = await prepared_user(session)
+    lesson = await owned_lesson(session, user, "dedupe-sessao", "Lição repetida")
+    for order, answer in enumerate(["Hola", "Hola", "Adiós"]):
+        session.add(
+            Exercise(
+                lesson_id=lesson.id,
+                type="read_aloud",
+                skill="speaking",
+                prompt=answer,
+                answer=answer,
+                order_index=order,
+            )
+        )
+    await session.commit()
+    await login(client, "aluno@example.com")
+
+    body = (await client.get("/me/session", params={"skill": "speaking"})).json()
+    assert [exercise["answer"] for exercise in body["exercises"]] == ["Hola", "Adiós"]
+
+
 async def test_sessao_marca_trilha_concluida_quando_nao_ha_exercicio_novo(
     client: AsyncClient, session: AsyncSession
 ) -> None:
-    """Sem exercício novo, a sessão não repete o último: sinaliza conclusão."""
+    """Sem lição pendente, a sessão não repete o último: sinaliza conclusão."""
     await seed_content(session, target_language="es")
     await prepared_user(session)
     await login(client, "aluno@example.com")
 
-    attempted: set[str] = set()
-    for _ in range(50):
-        response = await client.get("/me/session", params={"skill": "writing"})
-        assert response.status_code == 200, response.text
-        body = response.json()
-        if body["completed"]:
-            break
-        assert body["exercises"], "sem conclusão, a sessão precisa ter exercício"
-        for exercise in body["exercises"]:
-            if exercise["id"] in attempted:
-                continue
-            attempted.add(exercise["id"])
-            saved = await client.post(
-                f"/curriculum/exercises/{exercise['id']}/attempt",
-                json={"answer": "", "correct": False, "score": 0, "duration_ms": 0},
-            )
-            assert saved.status_code == 200, saved.text
-    else:  # pragma: no cover - laço de segurança
-        raise AssertionError("a sessão nunca sinalizou conclusão")
+    # Conclui a trilha inteira tentando todos os exercícios publicados de es.
+    exercise_ids = list(
+        await session.scalars(
+            select(Exercise.id)
+            .join(Lesson, Lesson.id == Exercise.lesson_id)
+            .join(Unit, Unit.id == Lesson.unit_id)
+            .where(Unit.target_language == "es")
+        )
+    )
+    assert exercise_ids
+    for exercise_id in exercise_ids:
+        saved = await client.post(
+            f"/curriculum/exercises/{exercise_id}/attempt",
+            json={"answer": "", "correct": False, "score": 0, "duration_ms": 0},
+        )
+        assert saved.status_code == 200, saved.text
 
+    body = (await client.get("/me/session", params={"skill": "writing"})).json()
     assert body["completed"] is True
     assert body["exercises"]
     assert body["position"] == body["total"]

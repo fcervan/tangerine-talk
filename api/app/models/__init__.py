@@ -28,6 +28,7 @@ from .gamification import (
 from .notifications import PushSubscription, UserNotification
 from .program import (
     CurriculumDocument,
+    ExerciseGradeCache,
     GenerationJob,
     LearningProgram,
     UserErrorNote,
@@ -44,6 +45,7 @@ __all__ = [
     "Deck",
     "DeckItem",
     "Exercise",
+    "ExerciseGradeCache",
     "GenerationJob",
     "Invite",
     "Item",

@@ -53,55 +53,71 @@ def fail(message: str = "Nenhum provedor configurado para esta tarefa.") -> Chat
     return ChatResult(False, "provider_error", "", None, None, None, message)
 
 
-def lesson_json(source_ref: str | None = None) -> str:
-    """Lição válida para o blueprint A1: 3+3+3+3 exercícios."""
+_LESSON_CALLS = {"n": 0}
 
+
+def lesson_json(source_ref: str | None = None) -> str:
+    """Lição válida para o blueprint A1: 3+3+3+3 exercícios.
+
+    Cada resposta recebe um sufixo único (chamada + índice + habilidade) para
+    não colidir com o limite de repetição entre lições do validador.
+    """
+
+    _LESSON_CALLS["n"] += 1
+    suffix = f" {_LESSON_CALLS['n']}"
     ref = {"source_ref": source_ref} if source_ref else {}
     exercises: list[dict[str, Any]] = []
 
+    def answer(base: str, index: int, skill: str) -> str:
+        return f"{base}{suffix}-{index}-{skill}"
+
     for index in range(3):
+        spoken = answer("Buenos días", index, "speaking")
         exercises.append(
             {
                 "skill": "speaking",
                 "type": "read_aloud",
                 "prompt": f"Leia em voz alta a frase {index + 1}.",
-                "answer": "Buenos días",
-                "payload": {"expected": "Buenos días", "min_score": 60},
-                "audio_text": "Buenos días",
+                "answer": spoken,
+                "payload": {"expected": spoken, "min_score": 60},
+                "audio_text": spoken,
                 "explanation": "Cumprimento usado pela manhã.",
                 **ref,
             }
         )
     for index in range(3):
+        heard = answer("Gracias", index, "listening")
         exercises.append(
             {
                 "skill": "listening",
                 "type": "listen_choose",
                 "prompt": f"O que você ouviu? ({index + 1})",
-                "answer": "Gracias",
-                "options": ["Gracias", "Adiós", "Por favor"],
-                "audio_text": "Gracias",
+                "answer": heard,
+                "options": [heard, "Adiós", "Por favor"],
+                "audio_text": heard,
                 **ref,
             }
         )
     for index in range(3):
+        written = answer("Hola", index, "writing")
         exercises.append(
             {
                 "skill": "writing",
                 "type": "fill_blank",
                 "prompt": f"Complete a saudação {index + 1}.",
-                "answer": "Hola",
+                "answer": written,
                 **ref,
             }
         )
     for index in range(3):
+        chosen = answer("Hola", index, "testing")
         exercises.append(
             {
                 "skill": "testing",
                 "type": "multiple_choice",
                 "prompt": f"Escolha a tradução correta {index + 1}.",
-                "answer": "Hola",
-                "options": ["Hola", "Adiós", "Gracias"],
+                "answer": chosen,
+                "options": [chosen, "Adiós", "Gracias"],
                 **ref,
             }
         )
@@ -113,7 +129,7 @@ def lesson_json(source_ref: str | None = None) -> str:
             "objective": "Cumprimentar e se apresentar.",
             "items": [
                 {
-                    "front_text": "Buenos días",
+                    "front_text": answer("Buenos días", 0, "speaking"),
                     "gloss": "Bom dia",
                     "example": "Buenos días, Ana.",
                     **ref,

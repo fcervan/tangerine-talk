@@ -33,6 +33,7 @@ async def test_caderno_de_erros_abre_no_erro_e_fecha_no_acerto(
 
     body = (await client.get("/me/session", params={"skill": "speaking"})).json()
     exercise_id = body["exercises"][0]["id"]
+    expected = body["exercises"][0]["answer"]
 
     wrong = await client.post(
         f"/curriculum/exercises/{exercise_id}/attempt",
@@ -58,7 +59,7 @@ async def test_caderno_de_erros_abre_no_erro_e_fecha_no_acerto(
 
     await client.post(
         f"/curriculum/exercises/{exercise_id}/attempt",
-        json={"answer": "certo", "correct": True, "score": 100},
+        json={"answer": expected},
     )
     notes = (await client.get("/me/errors")).json()
     assert notes["open_count"] == 0
@@ -92,10 +93,11 @@ async def test_progresso_por_habilidade(
     await prepared_user(session)
     await login(client, "aluno@example.com")
     body = (await client.get("/me/session", params={"skill": "speaking"})).json()
-    for correct in (True, False):
+    exercise = body["exercises"][0]
+    for correct, answer in ((True, exercise["answer"]), (False, "respuesta incorrecta")):
         await client.post(
-            f"/curriculum/exercises/{body['exercises'][0]['id']}/attempt",
-            json={"answer": "hola", "correct": correct, "duration_ms": 2000},
+            f"/curriculum/exercises/{exercise['id']}/attempt",
+            json={"answer": answer, "correct": correct, "duration_ms": 2000},
         )
 
     progress = (await client.get("/me/progress")).json()

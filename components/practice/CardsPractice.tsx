@@ -5,7 +5,6 @@ import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "@/components/LocaleProvider";
 import { ArrowIcon, CheckIcon, CloseIcon, RotateIcon, SparkleIcon } from "@/components/icons";
 import Mascot from "@/components/Mascot";
-import TestingPractice from "@/components/practice/TestingPractice";
 import ProgressBar from "@/components/ui/ProgressBar";
 import RichText from "@/components/ui/RichText";
 import {
@@ -20,7 +19,7 @@ import { useDashboard } from "../app/DashboardProvider";
 
 const CONFETTI = [0, 1, 2, 3, 4, 5];
 
-function DeckCardsPractice() {
+export default function CardsPractice() {
   const { t } = useI18n();
   const { dashboard, reload } = useDashboard();
   const [decks, setDecks] = useState<Deck[]>([]);
@@ -311,38 +310,6 @@ function DeckCardsPractice() {
           })}
         </p>
       ) : null}
-    </div>
-  );
-}
-
-/** Testes da lição e revisão de vocabulário dividem a mesma tela /cartas. */
-export default function CardsPractice() {
-  const { t } = useI18n();
-  const [mode, setMode] = useState<"exercises" | "review">("exercises");
-
-  return (
-    <div>
-      <div
-        className="mb-6 inline-flex rounded-pill bg-white p-1 shadow-card"
-        aria-label={t("practice.cards.modeAria")}
-      >
-        {(["exercises", "review"] as const).map((option) => (
-          <button
-            key={option}
-            type="button"
-            aria-pressed={mode === option}
-            onClick={() => setMode(option)}
-            className={`rounded-pill px-4 py-2 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine ${
-              mode === option
-                ? "bg-tangerine text-white"
-                : "text-body hover:bg-tangerine-soft hover:text-tangerine-darker"
-            }`}
-          >
-            {t(option === "exercises" ? "practice.cards.exercisesTab" : "practice.cards.reviewTab")}
-          </button>
-        ))}
-      </div>
-      {mode === "exercises" ? <TestingPractice /> : <DeckCardsPractice />}
     </div>
   );
 }

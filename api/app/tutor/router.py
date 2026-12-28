@@ -44,7 +44,7 @@ from .schemas import (
     TtsOut,
     WordScoreOut,
 )
-from .scoring import compare_text, normalize, normalize_words, score_words
+from .scoring import answers_equivalent, normalize, normalize_words, score_words
 
 router = APIRouter(tags=["tutor"])
 
@@ -478,8 +478,8 @@ async def score_pronunciation(
 
 @router.post("/tutor/score/text", response_model=TextScoreOut)
 async def score_text(payload: TextScoreIn, user: CurrentUser) -> TextScoreOut:
-    """Compara texto ignorando acentos, pontuação e caixa."""
-    correct = compare_text(payload.expected, payload.answer)
+    """Compara texto ignorando acentos, pontuação, caixa e contrações."""
+    correct = answers_equivalent(payload.expected, payload.answer, payload.language or "")
     return TextScoreOut(
         ok=True,
         correct=correct,

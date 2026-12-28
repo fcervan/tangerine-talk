@@ -25,6 +25,7 @@ from app.generation.blueprints import (
     all_blueprints,
 )
 from app.generation.schemas import ExerciseDraft, ItemDraft, UnitDraft
+from app.generation.validator import normalize_text
 from app.models.constants import EXERCISE_SKILLS, LEVELS
 
 
@@ -240,6 +241,17 @@ def test_validator_blocks_repeated_prompt_and_broken_options() -> None:
     assert not report.approved
     assert any("repetido" in error for error in report.errors)
     assert any("resposta correta não está" in error for error in report.errors)
+
+
+def test_validator_blocks_repeated_answer_across_lessons() -> None:
+    blueprint = get_blueprint("A1")
+    draft = make_draft(blueprint)
+    seen = {normalize_text(draft.exercises[0].answer): 2}
+
+    report = validate_lesson_draft(draft, blueprint, seen_answers=seen)
+    assert not report.approved
+    assert report.checks["cross_lesson_repeats"] is False
+    assert any("repetido entre lições" in error for error in report.errors)
 
 
 def test_validator_blocks_missing_audio_and_payload() -> None:

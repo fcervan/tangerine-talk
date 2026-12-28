@@ -18,6 +18,7 @@ from ..auth.deps import CurrentUser, SessionDep
 from ..content.mastery import lesson_mastery
 from ..content.router import (
     _completed_ids,
+    _current_lesson,
     _exercise_counts,
     _published_units,
     _unit_statuses,
@@ -42,6 +43,7 @@ from .schemas import (
     DashboardMissionOut,
     DashboardNextLessonOut,
     DashboardOut,
+    DashboardSkillOut,
     DashboardStreakOut,
     DashboardUnitOut,
     DashboardXpOut,
@@ -97,6 +99,60 @@ async def _next_skill(
     return None
 
 
+async def _skill_progress(
+    session: AsyncSession, user_id: uuid.UUID, lessons: list[Lesson]
+) -> dict[uuid.UUID, list[tuple[str, int, int]]]:
+    """Exercícios por habilidade e quantos já foram tentados, por lição."""
+    lesson_ids = [lesson.id for lesson in lessons]
+    if not lesson_ids:
+        return {}
+    rows = await session.execute(
+        select(Exercise.id, Exercise.lesson_id, Exercise.skill, Exercise.type).where(
+            Exercise.lesson_id.in_(lesson_ids)
+        )
+    )
+    skill_of: dict[uuid.UUID, tuple[uuid.UUID, str]] = {}
+    totals: dict[uuid.UUID, dict[str, int]] = {}
+    for exercise_id, lesson_id, skill, exercise_type in rows.all():
+        effective = skill or EXERCISE_TYPE_TO_SKILL.get(exercise_type)
+        if effective is None:
+            continue
+        skill_of[exercise_id] = (lesson_id, effective)
+        totals.setdefault(lesson_id, {})
+        totals[lesson_id][effective] = totals[lesson_id].get(effective, 0) + 1
+
+    attempted = set(
+        await session.scalars(
+            select(UserExerciseAttempt.exercise_id).where(
+                UserExerciseAttempt.user_id == user_id,
+                UserExerciseAttempt.lesson_id.in_(lesson_ids),
+            )
+        )
+    )
+    done: dict[uuid.UUID, dict[str, int]] = {}
+    for exercise_id in attempted:
+        entry = skill_of.get(exercise_id)
+        if entry is None:
+            continue
+        lesson_id, effective = entry
+        done.setdefault(lesson_id, {})
+        done[lesson_id][effective] = done[lesson_id].get(effective, 0) + 1
+
+    order = {
+        skill: index
+        for index, skill in enumerate(("speaking", "listening", "writing", "testing"))
+    }
+    return {
+        lesson_id: [
+            (skill, total, done.get(lesson_id, {}).get(skill, 0))
+            for skill, total in sorted(
+                by_skill.items(), key=lambda row: order.get(row[0], len(order))
+            )
+        ]
+        for lesson_id, by_skill in totals.items()
+    }
+
+
 @router.get("/me/dashboard", response_model=DashboardOut)
 async def dashboard(user: CurrentUser, session: SessionDep) -> DashboardOut:
     """Resumo completo da home do usuário autenticado."""
@@ -148,23 +204,13 @@ async def dashboard(user: CurrentUser, session: SessionDep) -> DashboardOut:
     done_map = await _attempted_by_lesson(session, user.id)
     statuses = _unit_statuses(units, lessons_by_unit, completed)
     mastery = await lesson_mastery(session, user.id, lessons, completed, counts)
+    skill_progress = await _skill_progress(session, user.id, lessons)
 
     # Lição atual: a primeira lição não concluída de uma unidade aberta.
-    current_id = None
-    current_unit = None
-    for unit in units:
-        if statuses.get(unit.id) == "locked":
-            continue
-        for lesson in lessons_by_unit.get(unit.id, []):
-            if lesson.id in completed:
-                continue
-            if counts.get(lesson.id, 0) == 0:
-                continue
-            current_id = lesson.id
-            current_unit = unit
-            break
-        if current_id is not None:
-            break
+    current_lesson, current_unit = _current_lesson(
+        units, lessons_by_unit, statuses, completed, counts
+    )
+    current_id = current_lesson.id if current_lesson is not None else None
 
     # Sem lição pendente: mostra a última unidade como referência.
     if current_unit is None and units:
@@ -188,6 +234,10 @@ async def dashboard(user: CurrentUser, session: SessionDep) -> DashboardOut:
                     exercise_done=min(done_map.get(lesson.id, 0), counts.get(lesson.id, 0)),
                     stars=mastery[lesson.id].stars if lesson.id in mastery else 0,
                     accuracy=mastery[lesson.id].accuracy if lesson.id in mastery else None,
+                    skills=[
+                        DashboardSkillOut(skill=skill, total=total, done=done)
+                        for skill, total, done in skill_progress.get(lesson.id, [])
+                    ],
                 )
             )
 

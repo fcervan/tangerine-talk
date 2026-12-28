@@ -33,6 +33,111 @@ _MIN_CLOSE_LENGTH = 4
 
 _PUNCTUATION = re.compile(r"[^\w\s]", re.UNICODE)
 _SPACES = re.compile(r"\s+")
+_APOSTROPHES = re.compile(r"[\u2018\u2019\u02bc`]")
+_CONTRACTION_TOKEN = re.compile(r"[a-z]+(?:'[a-z]+)+")
+
+# Contrações comuns no idioma estudado. A expansão é feita antes de remover a
+# pontuação: sem isso, "what's" vira "whats" e nunca é igual a "what is".
+# Algumas contrações têm dois sentidos ("he's" = "he is"/"he has"); as duas
+# formas viram variantes aceitas, e o juiz semântico resolve o contexto.
+_CONTRACTIONS: dict[str, dict[str, tuple[str, ...]]] = {
+    "en": {
+        "what's": ("what is", "what has"),
+        "that's": ("that is", "that has"),
+        "there's": ("there is", "there has"),
+        "here's": ("here is",),
+        "who's": ("who is", "who has"),
+        "where's": ("where is",),
+        "when's": ("when is",),
+        "why's": ("why is",),
+        "how's": ("how is",),
+        "i'm": ("i am",),
+        "i've": ("i have",),
+        "i'll": ("i will",),
+        "i'd": ("i would", "i had"),
+        "you're": ("you are",),
+        "you've": ("you have",),
+        "you'll": ("you will",),
+        "you'd": ("you would", "you had"),
+        "he's": ("he is", "he has"),
+        "she's": ("she is", "she has"),
+        "it's": ("it is", "it has"),
+        "we're": ("we are",),
+        "we've": ("we have",),
+        "we'll": ("we will",),
+        "we'd": ("we would", "we had"),
+        "they're": ("they are",),
+        "they've": ("they have",),
+        "they'll": ("they will",),
+        "they'd": ("they would", "they had"),
+        "isn't": ("is not",),
+        "aren't": ("are not",),
+        "wasn't": ("was not",),
+        "weren't": ("were not",),
+        "don't": ("do not",),
+        "doesn't": ("does not",),
+        "didn't": ("did not",),
+        "haven't": ("have not",),
+        "hasn't": ("has not",),
+        "hadn't": ("had not",),
+        "can't": ("cannot", "can not"),
+        "couldn't": ("could not",),
+        "won't": ("will not",),
+        "wouldn't": ("would not",),
+        "shouldn't": ("should not",),
+        "mustn't": ("must not",),
+        "needn't": ("need not",),
+        "let's": ("let us",),
+    },
+}
+_MAX_VARIANTS = 32
+
+
+def _expand_contractions(text: str, language: str = "") -> list[str]:
+    """Expande contrações do idioma em todas as variantes equivalentes.
+
+    Recebe o texto já em minúsculas (ou não — `casefold` é feito aqui) e devolve
+    até `_MAX_VARIANTS` versões. Idiomas sem mapa devolvem o texto original.
+    """
+    base = language.split("-", 1)[0].lower()
+    mapping = _CONTRACTIONS.get(base)
+    lowered = _APOSTROPHES.sub("'", strip_accents(text.casefold()))
+    if not mapping:
+        return [lowered]
+
+    variants = [lowered]
+    for _ in range(6):
+        changed = False
+        next_variants: list[str] = []
+        for value in variants:
+            match = _CONTRACTION_TOKEN.search(value)
+            if match is None:
+                next_variants.append(value)
+                continue
+            changed = True
+            options = mapping.get(match.group(0), (match.group(0),))
+            for option in options:
+                next_variants.append(
+                    value[: match.start()] + option + value[match.end() :]
+                )
+            if len(next_variants) >= _MAX_VARIANTS:
+                break
+        variants = next_variants[:_MAX_VARIANTS]
+        if not changed:
+            break
+    return variants
+
+
+def answers_equivalent(expected: str, answer: str, language: str = "") -> bool:
+    """As respostas são equivalentes, mesmo com contrações diferentes?
+
+    Ex.: `What's your name?` e `What is your name?` são a mesma resposta em
+    inglês. A expansão é conservadora: só cobre contrações cadastradas.
+    """
+    expected_variants = _expand_contractions(expected, language)
+    answer_variants = _expand_contractions(answer, language)
+    expected_normalized = {normalize(value) for value in expected_variants}
+    return any(normalize(value) in expected_normalized for value in answer_variants)
 
 
 def strip_accents(text: str) -> str:

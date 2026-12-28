@@ -111,6 +111,12 @@ export default function AppShell({ children }: { children: ReactNode }) {
               >
                 {t("nav.providers")}
               </Link>
+              <Link
+                href="/idiomas"
+                className="block rounded-xl px-3 py-2 text-[14px] text-body hover:bg-mist hover:text-ink"
+              >
+                {t("nav.languages")}
+              </Link>
               {dashboard && dashboard.study_languages.length > 1 ? (
                 <label className="mt-1 block border-t border-line px-3 pt-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-body-light">
                   {t("nav.activeLanguage")}

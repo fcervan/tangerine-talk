@@ -28,12 +28,9 @@ import Stars from "../ui/Stars";
 
 const TRAIL_INDENT = [0, 24, 40, 24, 0];
 
-/** Habilidade da lição → tela de prática correspondente. */
-function practiceHref(skill: string | null | undefined): string {
-  if (skill === "listening") return "/escuta";
-  if (skill === "writing") return "/escrita";
-  if (skill === "testing") return "/cartas";
-  return "/fala";
+/** Próximo passo da trilha: abre o player completo da lição. */
+function lessonHref(lessonId: string | null | undefined): string {
+  return lessonId ? `/lesson/${lessonId}` : "/app";
 }
 
 const SKILL_CARDS = [
@@ -52,6 +49,13 @@ const SKILL_CARDS = [
   },
   { href: "/cartas", title: "home.skillCards", desc: "home.skillCardsDesc", Icon: CardsIcon },
 ] as const;
+
+const SKILL_LABELS: Record<string, TranslationKey> = {
+  speaking: "home.skillSpeaking",
+  listening: "home.skillListening",
+  writing: "home.skillWriting",
+  testing: "home.skillTesting",
+};
 
 const MISSION_LABELS: Record<string, TranslationKey> = {
   complete_lesson: "missions.complete_lesson",
@@ -179,7 +183,7 @@ export default function HomeDashboard() {
             </p>
             {dashboard?.next_lesson.lesson_id ? (
               <Link
-                href={practiceHref(dashboard.next_lesson.skill)}
+                href={lessonHref(dashboard.next_lesson.lesson_id)}
                 className="mt-6 inline-flex items-center gap-4 rounded-pill bg-white py-2 pl-6 pr-2 text-[15px] font-semibold text-tangerine-darker shadow-lift transition-transform hover:scale-[1.04] active:scale-[0.96]"
               >
                 {t("home.continueLesson")}
@@ -317,6 +321,25 @@ export default function HomeDashboard() {
                           {lesson.title}
                         </p>
                         <p className="text-[12px] text-body-light">{subtitle}</p>
+                        {(lesson.skills?.length ?? 0) > 0 ? (
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            {(lesson.skills ?? []).map((entry) => (
+                              <span
+                                key={entry.skill}
+                                className={`rounded-pill px-2 py-0.5 text-[10px] font-semibold ${
+                                  state === "locked"
+                                    ? "bg-mist text-body-light"
+                                    : entry.done >= entry.total
+                                      ? "bg-tangerine text-white"
+                                      : "bg-tangerine-soft text-tangerine-darker"
+                                }`}
+                              >
+                                {t(SKILL_LABELS[entry.skill] ?? "home.skillSpeaking")}{" "}
+                                {entry.done}/{entry.total}
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
                         {state === "completed" ? (
                           <span className="mt-1 block">
                             <Stars value={lesson.stars ?? 0} />
@@ -335,7 +358,7 @@ export default function HomeDashboard() {
                     >
                       {state === "current" ? (
                         <Link
-                          href={practiceHref(dashboard.next_lesson.skill)}
+                          href={lessonHref(lesson.id)}
                           className="flex w-full items-center gap-4 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
                         >
                           {body}

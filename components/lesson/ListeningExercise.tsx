@@ -2,10 +2,11 @@
 
 import { useState } from "react";
 
+import type { AttemptResult } from "@/lib/api";
 import { audioTextOf } from "@/lib/lesson";
 import { useI18n } from "../LocaleProvider";
 import AudioPlayButton from "./AudioPlayButton";
-import { ChoiceButtons, FeedbackBox, TextField, useTextCheck } from "./parts";
+import { ChoiceButtons, FeedbackBox, TextField } from "./parts";
 import type { SkillExerciseProps } from "./types";
 
 /**
@@ -21,21 +22,27 @@ export default function ListeningExercise({
 }: SkillExerciseProps) {
   const { t } = useI18n();
   const [answer, setAnswer] = useState("");
-  const [checked, setChecked] = useState(false);
-  const checker = useTextCheck();
+  const [result, setResult] = useState<AttemptResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
 
   const hasOptions = Boolean(exercise.options && exercise.options.length > 0);
   const transcript = audioTextOf(exercise);
+  const checked = result !== null;
 
   async function check() {
-    const result = await checker.check(exercise.answer, answer);
-    setChecked(true);
-    onChecked({
-      answer,
-      correct: result ? result.correct : null,
-      score: result ? (result.correct ? 100 : 0) : null,
-      durationMs: 0,
-    });
+    setBusy(true);
+    setError(false);
+    try {
+      const attempt = await onChecked({ answer, durationMs: 0 });
+      if (!attempt) {
+        setError(true);
+        return;
+      }
+      setResult(attempt);
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -53,8 +60,7 @@ export default function ListeningExercise({
           value={answer}
           onChange={(option) => {
             setAnswer(option);
-            setChecked(false);
-            checker.reset();
+            setResult(null);
           }}
           disabled={checked}
         />
@@ -63,8 +69,7 @@ export default function ListeningExercise({
           value={answer}
           onChange={(value) => {
             setAnswer(value);
-            setChecked(false);
-            checker.reset();
+            setResult(null);
           }}
           placeholder={t("lesson.typeWhatYouHeard")}
           disabled={checked}
@@ -74,18 +79,23 @@ export default function ListeningExercise({
       <button
         type="button"
         onClick={() => void check()}
-        disabled={checker.busy || !answer.trim() || checked}
+        disabled={busy || !answer.trim() || checked}
         className="mt-4 rounded-pill bg-tangerine px-5 py-2 text-sm font-semibold text-white transition hover:bg-tangerine-dark disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
       >
-        {checker.busy ? t("lesson.checking") : t("lesson.check")}
+        {busy ? t("lesson.checking") : t("lesson.check")}
       </button>
 
-      {checker.error ? <FeedbackBox tone="error">{checker.error}</FeedbackBox> : null}
+      {error ? <FeedbackBox tone="error">{t("practice.saveFailed")}</FeedbackBox> : null}
 
-      {checked && checker.result ? (
-        <FeedbackBox tone={checker.result.correct ? "ok" : "error"}>
-          {checker.result.correct ? t("lesson.correct") : t("lesson.wrong", { expected: exercise.answer })}
+      {result ? (
+        <FeedbackBox tone={result.correct ? "ok" : "error"}>
+          {result.correct
+            ? t("lesson.correct")
+            : result.feedback || t("lesson.wrong", { expected: result.expected || exercise.answer })}
         </FeedbackBox>
+      ) : null}
+      {result?.degraded ? (
+        <p className="mt-2 text-xs text-body">{t("lesson.gradingLocal")}</p>
       ) : null}
 
       {checked ? (

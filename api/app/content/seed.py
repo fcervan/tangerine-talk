@@ -5204,8 +5204,10 @@ async def seed_content(
         language_pool = sorted(
             {item.front_text for items in items_by_lesson.values() for item in items}
         )
+        lesson_counter = 0
         for unit_spec in UNITS:
             for lesson_spec in unit_spec["lessons"]:
+                lesson_counter += 1
                 lesson = lesson_by_slug[lesson_spec["slug"]]
                 lesson_items = items_by_lesson.get(lesson.id, [])
                 if not lesson_items:
@@ -5216,11 +5218,30 @@ async def seed_content(
                     )
                 )
                 covered = {row.skill for row in existing_rows}
+                # Itens já usados na lição (por qualquer habilidade): os
+                # derivados preferem os ainda não vistos para não repetir
+                # sempre o mesmo vocabulário.
+                used_answers = {row.answer.strip().casefold() for row in existing_rows}
                 next_order = max((row.order_index for row in existing_rows), default=0) + 1
-                for skill in ("speaking", "listening", "writing"):
+                for skill_index, skill in enumerate(("speaking", "listening", "writing")):
                     if skill in covered:
                         continue
-                    for item in lesson_items[:2]:
+                    # Rotação determinística: lições diferentes começam por
+                    # itens diferentes (antes era sempre os 2 primeiros).
+                    offset = (lesson_counter + skill_index) % len(lesson_items)
+                    rotated = lesson_items[offset:] + lesson_items[:offset]
+                    fresh = [
+                        item
+                        for item in rotated
+                        if item.front_text.strip().casefold() not in used_answers
+                    ]
+                    stale = [
+                        item
+                        for item in rotated
+                        if item.front_text.strip().casefold() in used_answers
+                    ]
+                    for item_index, item in enumerate((fresh + stale)[:2]):
+                        used_answers.add(item.front_text.strip().casefold())
                         if skill == "speaking":
                             exercise_type = "read_aloud"
                             prompt = item.front_text
@@ -5233,10 +5254,17 @@ async def seed_content(
                         elif skill == "listening":
                             exercise_type = "listen_choose"
                             prompt = "O que você ouviu?"
-                            distractors = [
+                            pool = [
                                 text for text in language_pool if text != item.front_text
-                            ][:2]
-                            options = [item.front_text, *distractors]
+                            ]
+                            if pool:
+                                pool_offset = (lesson_counter + item_index) % len(pool)
+                                pool = pool[pool_offset:] + pool[:pool_offset]
+                            options = [item.front_text, *pool[:2]]
+                            # A correta não pode ser sempre a primeira.
+                            if len(options) > 1:
+                                correct_at = (lesson_counter + item_index) % len(options)
+                                options.insert(correct_at, options.pop(0))
                             derived_payload = {"instruction_key": "listen_choose"}
                             audio_text = item.front_text
                         else:

@@ -254,6 +254,29 @@ class OnboardingOut(UserOut):
     active_program_id: uuid.UUID | None = None
 
 
+class UserLanguageOut(BaseModel):
+    """Idioma suportado e a situação dele para o usuário."""
+
+    code: str
+    enabled: bool
+    active: bool = False
+    level: str | None = None
+    program_status: str | None = None
+
+
+class UserLanguagesOut(BaseModel):
+    languages: list[UserLanguageOut]
+    target_language: str | None = None
+    default_level: str | None = None
+
+
+class LanguageAddIn(BaseModel):
+    """Habilitar um idioma na trilha: o nível do programa é escolhido aqui."""
+
+    language: TargetLocale
+    level: Level
+
+
 class PasswordChangeIn(BaseModel):
     current_password: str = Field(min_length=1, max_length=128)
     new_password: Password

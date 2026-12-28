@@ -39,6 +39,14 @@ class DashboardUnitOut(BaseModel):
     number: int
 
 
+class DashboardSkillOut(BaseModel):
+    """Progresso de uma habilidade dentro da lição (os chips da trilha)."""
+
+    skill: str
+    total: int
+    done: int
+
+
 class DashboardLessonOut(BaseModel):
     id: uuid.UUID
     title: str
@@ -48,6 +56,9 @@ class DashboardLessonOut(BaseModel):
     # Maestria (0–3): o mapa da home mostra as estrelas conquistadas.
     stars: int = 0
     accuracy: int | None = None
+    # Quantos exercícios de cada habilidade a lição tem e quantos já foram
+    # tentados: deixa explícito que a lição mistura as quatro habilidades.
+    skills: list[DashboardSkillOut] = []
 
 
 class DashboardNextLessonOut(BaseModel):

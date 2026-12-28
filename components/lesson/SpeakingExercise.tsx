@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { apiFetch, jsonBody, type PronunciationScore } from "@/lib/api";
+import { apiFetch, jsonBody, type AttemptResult, type PronunciationScore } from "@/lib/api";
 import { audioTextOf, expectedText, minScore } from "@/lib/lesson";
 import { useI18n } from "../LocaleProvider";
 import AudioPlayButton from "./AudioPlayButton";
@@ -30,6 +30,7 @@ export default function SpeakingExercise({
   const { t } = useI18n();
   const recorder = useRecorder(targetLanguage);
   const [score, setScore] = useState<PronunciationScore | null>(null);
+  const [attempt, setAttempt] = useState<AttemptResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [typed, setTyped] = useState("");
@@ -60,12 +61,11 @@ export default function SpeakingExercise({
         }),
       });
       setScore(result);
-      onChecked({
+      const recorded = await onChecked({
         answer: transcript,
-        correct: result.passed,
-        score: result.score,
         durationMs: startedAt.current ? Date.now() - startedAt.current : 0,
       });
+      if (recorded) setAttempt(recorded);
     } catch {
       setFailed(true);
     } finally {
@@ -75,6 +75,7 @@ export default function SpeakingExercise({
 
   async function handleStart() {
     setScore(null);
+    setAttempt(null);
     setFailed(false);
     recorder.reset();
     startedAt.current = Date.now();
@@ -84,6 +85,7 @@ export default function SpeakingExercise({
   function toggleTyping() {
     setTypingMode((current) => !current);
     setScore(null);
+    setAttempt(null);
     setFailed(false);
     recorder.reset();
   }
@@ -181,11 +183,16 @@ export default function SpeakingExercise({
               </li>
             ))}
           </ul>
-          <FeedbackBox tone={score.passed ? "ok" : "error"}>
-            {score.passed
-              ? t("lesson.pronunciationGood", { score: score.score })
-              : t("lesson.pronunciationLow", { score: score.score, threshold })}
+          <FeedbackBox tone={attempt?.correct ?? score.passed ? "ok" : "error"}>
+            {attempt?.feedback
+              ? attempt.feedback
+              : score.passed
+                ? t("lesson.pronunciationGood", { score: score.score })
+                : t("lesson.pronunciationLow", { score: score.score, threshold })}
           </FeedbackBox>
+          {attempt?.degraded ? (
+            <p className="mt-2 text-xs text-body">{t("lesson.gradingLocal")}</p>
+          ) : null}
         </>
       ) : null}
     </div>

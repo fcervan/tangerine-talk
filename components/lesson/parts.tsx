@@ -1,8 +1,5 @@
 "use client";
 
-import { useCallback, useState } from "react";
-
-import { apiFetch, jsonBody, type TextScore } from "@/lib/api";
 
 /* Peças de interface compartilhadas pelos exercícios por habilidade. */
 
@@ -98,41 +95,4 @@ export function ScoreBadge({ score }: { score: number }) {
   return (
     <span className={`rounded-pill px-3 py-1 text-xs font-semibold ${tone}`}>{score}%</span>
   );
-}
-
-/**
- * Compara a resposta do aluno com a esperada, sem chamar o modelo.
- *
- * A tolerância (acentos, pontuação, caixa) é a mesma do backend.
- */
-export function useTextCheck() {
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<TextScore | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const check = useCallback(async (expected: string, answer: string) => {
-    if (!answer.trim()) return null;
-    setBusy(true);
-    setError(null);
-    try {
-      const score = await apiFetch<TextScore>("/tutor/score/text", {
-        method: "POST",
-        body: jsonBody({ expected, answer }),
-      });
-      setResult(score);
-      return score;
-    } catch {
-      setError("Não foi possível verificar agora. Tente de novo.");
-      return null;
-    } finally {
-      setBusy(false);
-    }
-  }, []);
-
-  const reset = useCallback(() => {
-    setResult(null);
-    setError(null);
-  }, []);
-
-  return { busy, result, error, check, reset };
 }

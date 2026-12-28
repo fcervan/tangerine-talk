@@ -15,6 +15,7 @@ from sqlalchemy import (
     JSON,
     Boolean,
     CheckConstraint,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -211,4 +212,51 @@ class UserExerciseAttempt(Base):
     score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     answer: Mapped[str | None] = mapped_column(Text, nullable=True)
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Como a nota foi decidida: `deterministic`, `llm`, `fallback` ou
+    # `client_legacy` (compatibilidade com clientes antigos).
+    graded_by: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    feedback: Mapped[str | None] = mapped_column(Text, nullable=True)
+    grader_provider: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    grader_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    grader_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
+
+
+class ExerciseGradeCache(Base):
+    """Veredito do juiz semântico para não repetir a mesma chamada de LLM.
+
+    A chave inclui o usuário porque a credencial/rota é dele e a resposta pode
+    conter texto pessoal (texto aberto). A versão do prompt entra na chave para
+    invalidar o cache quando as regras de correção mudarem.
+    """
+
+    __tablename__ = "exercise_grade_cache"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "exercise_id",
+            "answer_hash",
+            "prompt_version",
+            name="uq_grade_cache_answer",
+        ),
+        Index("ix_grade_cache_user_created", "user_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUIDBinary, primary_key=True, default=uuid7)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUIDBinary, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    exercise_id: Mapped[uuid.UUID] = mapped_column(
+        UUIDBinary, ForeignKey("exercises.id", ondelete="CASCADE"), index=True
+    )
+    answer_hash: Mapped[str] = mapped_column(String(64))
+    prompt_version: Mapped[int] = mapped_column(Integer, default=1)
+    correct: Mapped[bool] = mapped_column(Boolean)
+    score: Mapped[int] = mapped_column(Integer)
+    expected: Mapped[str] = mapped_column(Text)
+    feedback: Mapped[str | None] = mapped_column(Text, nullable=True)
+    corrected_answer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    items: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
+    provider: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(120), nullable=True)
     created_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)

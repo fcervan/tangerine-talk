@@ -12,7 +12,7 @@ import {
   type DeckList,
   type User,
 } from "@/lib/api";
-import type { TranslationKey } from "@/lib/i18n";
+import { languageName, type TranslationKey } from "@/lib/i18n";
 
 import { useI18n } from "./LocaleProvider";
 import AdminContent from "./AdminContent";
@@ -26,7 +26,7 @@ const STATUS_KEY: Record<string, TranslationKey> = {
 };
 
 export default function CurriculumPanel() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [languages, setLanguages] = useState<string[]>([]);
   const [selected, setSelected] = useState("");
   const [curriculum, setCurriculum] = useState<Curriculum | null>(null);
@@ -144,7 +144,7 @@ export default function CurriculumPanel() {
       <h1 className="h2 mt-2">{t("curriculum.title")}</h1>
       <p className="mt-3 text-sm text-body">{t("curriculum.subtitle")}</p>
 
-      {languages.length > 0 && (
+      {languages.length > 0 ? (
         <div className="mt-6 flex flex-wrap items-center gap-2">
           <span className="mr-1 text-xs font-medium text-body">
             {t("curriculum.languages")}:
@@ -160,9 +160,25 @@ export default function CurriculumPanel() {
                   : "border border-line bg-white text-body hover:border-tangerine"
               }`}
             >
-              {language}
+              {languageName(locale, language)}
             </button>
           ))}
+          <Link
+            href="/idiomas"
+            className="ml-auto text-xs font-medium text-tangerine-darker underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+          >
+            {t("curriculum.manageLanguages")}
+          </Link>
+        </div>
+      ) : curriculum === null ? null : (
+        <div className="mt-6 rounded-2xl border border-dashed border-line bg-white px-5 py-6 text-center">
+          <p className="text-sm text-body">{t("curriculum.noLanguages")}</p>
+          <Link
+            href="/idiomas"
+            className="mt-3 inline-block rounded-pill bg-tangerine px-4 py-2 text-xs font-semibold text-white transition hover:bg-tangerine-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+          >
+            {t("curriculum.manageLanguages")}
+          </Link>
         </div>
       )}
 
@@ -174,7 +190,7 @@ export default function CurriculumPanel() {
 
       {curriculum === null ? (
         <p className="mt-8 text-sm text-body">{t("common.loading")}</p>
-      ) : (
+      ) : languages.length === 0 ? null : (
         <>
           {curriculum.units.length === 0 ? (
             <p className="mt-8 rounded-2xl border border-dashed border-line px-5 py-6 text-center text-sm text-body">

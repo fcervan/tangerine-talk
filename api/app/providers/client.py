@@ -1511,7 +1511,11 @@ async def stt_transcribe(
     files = {"file": (file_name, audio_bytes, content_type)}
     data = {"model": model}
     if language:
-        data["language"] = language
+        # Whisper (Groq/OpenAI) espera o código ISO-639-1 ("en"), não o
+        # BCP-47 completo ("en-US") — mandar "en-US" devolve 400 e a
+        # transcrição falha silenciosamente. O Azure (tratado acima) aceita
+        # o locale completo.
+        data["language"] = language.split("-", 1)[0].lower()
     url = f"{(row.base_url or '').rstrip('/')}/audio/transcriptions"
     started = perf_counter()
     try:

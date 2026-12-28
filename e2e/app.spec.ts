@@ -49,9 +49,9 @@ test.describe("fluxo autenticado", () => {
     await login(page);
 
     for (const [path, text] of [
-      ["/fala", /Diga a frase|Você concluiu esta trilha/],
-      ["/escuta", /Ouça e|Você concluiu esta trilha/],
-      ["/escrita", /Escrita|Você concluiu esta trilha/],
+      ["/fala", /Diga a frase|Habilidade concluída|Esta lição não tem exercícios|Você concluiu esta trilha/],
+      ["/escuta", /Ouça e|Habilidade concluída|Esta lição não tem exercícios|Você concluiu esta trilha/],
+      ["/escrita", /Escrita|Habilidade concluída|Esta lição não tem exercícios|Você concluiu esta trilha/],
     ] as const) {
       await page.goto(path);
       await expect(page.locator("#main-content")).toBeVisible();
@@ -61,25 +61,17 @@ test.describe("fluxo autenticado", () => {
     }
 
     await page.goto("/cartas");
-    await expect(page.getByRole("button", { name: "Exercícios" })).toBeVisible();
+    await expect(page.locator("#main-content")).toContainText(/Pense, fale|Nenhum baralho/);
     await expect(page.locator("#main-content")).not.toContainText("Não foi possível carregar");
     expect(errors).toEqual([]);
   });
 
-  test("as abas de cartas alternam sem perder a tela", async ({ page }) => {
+  test("cartas mostra só a revisão de baralhos", async ({ page }) => {
     await login(page);
     await page.goto("/cartas");
 
-    const exercises = page.getByRole("button", { name: "Exercícios" });
-    const review = page.getByRole("button", { name: "Revisão de cartas" });
-    await expect(exercises).toHaveAttribute("aria-pressed", "true");
-
-    await review.click();
-    await expect(review).toHaveAttribute("aria-pressed", "true");
-    await expect(exercises).toHaveAttribute("aria-pressed", "false");
-
-    await exercises.click();
-    await expect(exercises).toHaveAttribute("aria-pressed", "true");
+    // Os exercícios de teste agora vivem no player da lição, não em /cartas.
+    await expect(page.getByRole("button", { name: "Exercícios" })).toHaveCount(0);
     await expect(page.locator("#main-content")).not.toContainText("Não foi possível carregar");
   });
 });

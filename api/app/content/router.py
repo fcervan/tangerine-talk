@@ -6,6 +6,7 @@ do usuário, com fallback por base BCP-47 e, por último, pt-BR — nunca inglê
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import html
 import io
@@ -27,6 +28,7 @@ from ..auth.deps import CurrentUser, SessionDep
 from ..config import settings
 from ..gamification import service as gamification_service
 from ..gamification.schemas import MissionType
+from ..grading import GradeResult, grade_exercise
 from ..i18n import DEFAULT_LOCALE, base_language, normalize_locale
 from ..media import cache as media_cache
 from ..models import (
@@ -51,6 +53,7 @@ from ..tutor.scoring import normalize as normalize_answer
 from .mastery import Mastery, lesson_mastery
 from .schemas import (
     AttemptIn,
+    AttemptItemOut,
     AttemptOut,
     CompleteIn,
     CompleteOut,
@@ -114,6 +117,23 @@ def _locale(user: User) -> str:
         return DEFAULT_LOCALE
 
 
+def _study_languages(user: User) -> list[str]:
+    """Idiomas que o usuário estuda; legado sem lista cai no idioma ativo."""
+
+    codes: list[str] = []
+    for raw in user.study_languages or []:
+        try:
+            code = normalize_locale(raw)
+        except ValueError:
+            continue
+        if code not in codes:
+            codes.append(code)
+    if not codes and user.target_language:
+        with contextlib.suppress(ValueError):
+            codes.append(normalize_locale(user.target_language))
+    return codes
+
+
 def _target_language(user: User, provided: str | None) -> str:
     raw = (provided or user.target_language or "").strip()
     if not raw:
@@ -122,9 +142,18 @@ def _target_language(user: User, provided: str | None) -> str:
             detail="Defina o idioma estudado no onboarding ou informe ?target_language=.",
         )
     try:
-        return normalize_locale(raw)
+        target = normalize_locale(raw)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
+    studied = _study_languages(user)
+    if studied and base_language(target) not in {
+        base_language(code) for code in studied
+    }:
+        raise HTTPException(
+            status_code=403,
+            detail="Idioma não está na sua lista de estudos.",
+        )
+    return target
 
 
 def _gloss(
@@ -285,6 +314,54 @@ def _unit_statuses(
     return result
 
 
+def _current_lesson(
+    units: list[Unit],
+    lessons_by_unit: dict[uuid.UUID, list[Lesson]],
+    statuses: dict[uuid.UUID, LessonStatus],
+    completed: set[uuid.UUID],
+    counts: dict[uuid.UUID, int],
+) -> tuple[Lesson | None, Unit | None]:
+    """Primeira lição não concluída de uma unidade aberta.
+
+    A home e as telas de prática usam a mesma função: assim o menu nunca
+    aponta para uma lição diferente da que a trilha mostra.
+    """
+    for unit in units:
+        if statuses.get(unit.id) == "locked":
+            continue
+        for lesson in lessons_by_unit.get(unit.id, []):
+            if lesson.id in completed:
+                continue
+            if counts.get(lesson.id, 0) == 0:
+                continue
+            return lesson, unit
+    return None, None
+
+
+def _dedupe_exercises(rows: list[Exercise], attempted: set[uuid.UUID]) -> list[Exercise]:
+    """Um exercício por (habilidade, resposta), preferindo o ainda não tentado.
+
+    O seed e os programas gerados repetem o mesmo item em vários exercícios da
+    mesma habilidade. A fila mostra o primeiro (ou o pendente, se o anterior já
+    foi tentado), sem esconder o item das outras habilidades.
+    """
+    kept: dict[tuple[str | None, str], Exercise] = {}
+    result: list[Exercise] = []
+    for exercise in rows:
+        key = (
+            exercise.skill or EXERCISE_TYPE_TO_SKILL.get(exercise.type),
+            normalize_answer(exercise.answer or ""),
+        )
+        prior = kept.get(key)
+        if prior is None:
+            kept[key] = exercise
+            result.append(exercise)
+        elif prior.id in attempted and exercise.id not in attempted:
+            result[result.index(prior)] = exercise
+            kept[key] = exercise
+    return result
+
+
 def _lesson_out(
     lesson: Lesson,
     unit_status: LessonStatus,
@@ -326,17 +403,27 @@ async def _exercise_counts(
 
 @router.get("/curriculum/languages", response_model=CurriculumLanguagesOut)
 async def curriculum_languages(user: CurrentUser, session: SessionDep) -> CurriculumLanguagesOut:
-    """Idiomas que têm conteúdo publicado — a lista cresce com o seed."""
-    rows = await session.scalars(
-        select(Unit.target_language)
-        .where(
-            Unit.is_published.is_(True),
-            or_(Unit.owner_user_id.is_(None), Unit.owner_user_id == user.id),
+    """Idiomas da trilha: os estudados pelo usuário que têm conteúdo publicado."""
+    rows = list(
+        await session.scalars(
+            select(Unit.target_language)
+            .where(
+                Unit.is_published.is_(True),
+                or_(Unit.owner_user_id.is_(None), Unit.owner_user_id == user.id),
+            )
+            .distinct()
+            .order_by(Unit.target_language)
         )
-        .distinct()
-        .order_by(Unit.target_language)
     )
-    return CurriculumLanguagesOut(languages=list(rows))
+    studied = _study_languages(user)
+    if not studied:
+        return CurriculumLanguagesOut(languages=rows)
+    published_bases = {base_language(language) for language in rows}
+    # Devolve o código do usuário (`es-ES`) mesmo quando o seed usa a base (`es`).
+    languages = [
+        code for code in studied if base_language(code) in published_bases
+    ]
+    return CurriculumLanguagesOut(languages=languages)
 
 
 @router.get("/curriculum", response_model=CurriculumOut)
@@ -640,15 +727,43 @@ async def record_exercise_attempt(
             )
         )
     ) is not None
+    # A nota é do servidor sempre que o aluno manda a resposta. `correct` só
+    # vale para clientes legados que ainda não enviam `answer`.
+    if payload.answer is not None:
+        grade = await grade_exercise(session, user, exercise, lesson, unit, payload.answer)
+    elif payload.correct is not None:
+        grade = GradeResult(
+            correct=bool(payload.correct),
+            score=(
+                payload.score
+                if payload.score is not None
+                else (100 if payload.correct else 0)
+            ),
+            expected=exercise.answer,
+            graded_by="client_legacy",
+        )
+    else:
+        grade = GradeResult(
+            correct=False,
+            score=0,
+            expected=exercise.answer,
+            graded_by="deterministic",
+        )
+    is_correct = grade.correct
+
     attempt = UserExerciseAttempt(
         user_id=user.id,
         lesson_id=lesson.id,
         exercise_id=exercise.id,
         skill=skill,
-        is_correct=payload.correct,
-        score=payload.score,
+        is_correct=is_correct,
+        score=grade.score,
         answer=payload.answer,
         duration_ms=payload.duration_ms,
+        graded_by=grade.graded_by,
+        feedback=grade.feedback or None,
+        grader_provider=grade.provider,
+        grader_model=grade.model,
     )
     session.add(attempt)
 
@@ -660,7 +775,7 @@ async def record_exercise_attempt(
             UserErrorNote.exercise_id == exercise.id,
         )
     )
-    if payload.correct is False:
+    if is_correct is False:
         if note is None:
             session.add(
                 UserErrorNote(
@@ -676,11 +791,11 @@ async def record_exercise_attempt(
             note.wrong_count += 1
             note.last_answer = (payload.answer or "")[:1000] or note.last_answer
             note.resolved_at = None
-    elif payload.correct is True and note is not None and note.resolved_at is None:
+    elif is_correct is True and note is not None and note.resolved_at is None:
         note.resolved_at = utcnow()
 
     xp_earned = 0
-    if payload.correct and not is_replay:
+    if is_correct and not is_replay:
         xp_earned = XP_PER_CORRECT_EXERCISE
         gam = await gamification_service.get_or_create_gamification(session, user.id)
         await gamification_service.add_xp(session, gam, xp_earned)
@@ -688,7 +803,7 @@ async def record_exercise_attempt(
 
     # Contadores diários usados pelas missões da home.
     extra: dict[str, int] = {}
-    if not is_replay and skill == "speaking" and (payload.correct or (payload.score or 0) >= 80):
+    if not is_replay and skill == "speaking" and (is_correct or grade.score >= 80):
         extra["speaking_ok"] = 1
     if not is_replay and skill == "writing" and payload.answer:
         extra["words"] = len(payload.answer.split())
@@ -749,6 +864,18 @@ async def record_exercise_attempt(
     return AttemptOut(
         ok=True,
         attempt_id=attempt.id,
+        correct=grade.correct,
+        score=grade.score,
+        expected=grade.expected,
+        feedback=grade.feedback,
+        corrected_answer=grade.corrected_answer,
+        items=[
+            AttemptItemOut(wrong=item.wrong, right=item.right, why=item.why)
+            for item in grade.items
+        ],
+        graded_by=grade.graded_by,
+        cached=grade.cached,
+        degraded=grade.degraded,
         replay=is_replay,
         xp_earned=xp_earned,
         missions_updated=missions_updated,
@@ -828,9 +955,10 @@ async def skill_session(
 ) -> SessionOut:
     """Fila de exercícios de uma habilidade para as telas `/fala` etc.
 
-    A lição continua sendo a unidade de progresso, mas cada tela mostra só os
-    exercícios da sua habilidade. Quando a lição atual não tem exercícios
-    daquela habilidade, a próxima lição com conteúdo é usada.
+    A lição continua sendo a unidade de progresso e a fila fica **na lição
+    atual da trilha** (a mesma que a home mostra), sem pular adiante. Se a
+    lição não tem exercício da habilidade, a resposta volta com
+    `skill_missing`; se todos já foram tentados, com `skill_done`.
 
     `replay=<lesson_id>` devolve uma lição **já concluída** para revisão:
     todos os exercícios da habilidade voltam, do primeiro ao último, para
@@ -898,19 +1026,14 @@ async def skill_session(
         )
     )
 
-    def has_remaining(lesson: Lesson) -> bool:
-        return any(exercise.id not in attempted for exercise in matching(lesson))
-
     candidates = [lesson for lesson in ordered_lessons if statuses.get(lesson.unit_id) != "locked"]
-    # Uma habilidade pode terminar antes da lição inteira. Nesse caso a fila
-    # segue para a próxima lição com exercício novo, em vez de devolver sempre
-    # o último exercício já tentado da lição ainda incompleta.
-    chosen = next(
-        (lesson for lesson in candidates if lesson.id not in completed and has_remaining(lesson)),
-        None,
-    )
+    current, _current_unit = _current_lesson(units, lessons_by_unit, statuses, completed, counts)
 
     is_replay = False
+    skill_missing = False
+    skill_done = False
+    trail_completed = False
+
     if replay is not None:
         # Revisão explícita: a lição precisa estar concluída, liberada e ter
         # exercício desta habilidade. Nada de revisar unidade trancada.
@@ -928,30 +1051,40 @@ async def skill_session(
                 detail="Esta lição não está disponível para revisão nesta habilidade.",
             )
         is_replay = True
-
-    trail_completed = chosen is None
-    if trail_completed:
-        # Sem exercício novo em nenhuma lição liberada: a trilha dessa
-        # habilidade acabou. Devolvemos a última lição só como contexto para
-        # a tela de conclusão (nada é repetido nem recontado).
+        filtered = _dedupe_exercises(matching(chosen), attempted)
+        position = 1
+    elif current is not None:
+        # A trilha manda: a fila é da lição atual, mesmo que outra lição mais
+        # adiante já tenha exercício desta habilidade.
+        chosen = current
+        filtered = _dedupe_exercises(matching(chosen), attempted)
+        if not filtered:
+            skill_missing = True
+            position = 0
+        else:
+            skill_done = all(exercise.id in attempted for exercise in filtered)
+            position = next(
+                (
+                    index + 1
+                    for index, exercise in enumerate(filtered)
+                    if exercise.id not in attempted
+                ),
+                len(filtered),
+            )
+    else:
+        # Sem lição pendente: a trilha acabou. Devolvemos a última lição só
+        # como contexto para a tela de conclusão (nada é repetido nem recontado).
+        trail_completed = True
         chosen = next((lesson for lesson in reversed(candidates) if matching(lesson)), None)
         if chosen is None:
             raise HTTPException(
                 status_code=404,
                 detail="Ainda não há exercícios desta habilidade para o seu idioma.",
             )
-
-    assert chosen is not None  # o ramo de trilha concluída garante ou dá 404
-    filtered = matching(chosen)
-    if is_replay:
-        position = 1
-    elif trail_completed:
+        filtered = _dedupe_exercises(matching(chosen), attempted)
         position = len(filtered)
-    else:
-        position = next(
-            (index + 1 for index, exercise in enumerate(filtered) if exercise.id not in attempted),
-            len(filtered),
-        )
+
+    assert chosen is not None  # os ramos acima garantem ou dão 404
 
     item_list = list(
         await session.scalars(
@@ -1006,6 +1139,14 @@ async def skill_session(
         total=len(filtered),
         completed=trail_completed,
         replay=is_replay,
+        skill_missing=skill_missing,
+        skill_done=skill_done,
+        lesson_done=sum(
+            1
+            for exercise in exercises_by_lesson.get(chosen.id, [])
+            if exercise.id in attempted
+        ),
+        lesson_total=counts.get(chosen.id, 0),
         lesson_number=next(
             (index + 1 for index, row in enumerate(unit_lessons) if row.id == chosen.id), 1
         ),

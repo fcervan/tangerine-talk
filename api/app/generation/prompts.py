@@ -204,6 +204,8 @@ Regras dos exercícios:
 - `prompt` e `explanation` no idioma da interface ({ui_language}).
 - `answer`, `options` e `audio_text` no idioma estudado ({target_language}).
 - Nunca deixe `prompt` ou `answer` vazios.
+- Não repita o mesmo item ou a mesma frase entre lições do programa: cada \
+lição traz vocabulário novo (lições de revisão podem retomar o que já apareceu).
 - Cada exercício precisa de um enunciado diferente dos outros da lição.
 - A lição tem exatamente {blueprint.exercises_per_lesson} exercícios, \
 distribuídos assim: Fala {counts['speaking']}, Escuta {counts['listening']}, \

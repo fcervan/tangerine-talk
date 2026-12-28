@@ -33,6 +33,20 @@ export interface OnboardingResult extends User {
   active_program_id: string | null;
 }
 
+export interface UserLanguage {
+  code: string;
+  enabled: boolean;
+  active: boolean;
+  level: string | null;
+  program_status: string | null;
+}
+
+export interface UserLanguages {
+  languages: UserLanguage[];
+  target_language: string | null;
+  default_level: string | null;
+}
+
 export type ProgramMode = "standard" | "curriculum";
 
 export interface OutlineUnit {
@@ -535,6 +549,16 @@ export interface TextScore {
 export interface AttemptResult {
   ok: boolean;
   attempt_id: string;
+  /** Veredito do servidor; o cliente não decide mais se acertou. */
+  correct: boolean | null;
+  score: number | null;
+  expected: string;
+  feedback: string;
+  corrected_answer: string | null;
+  items: CorrectionItem[];
+  graded_by: "deterministic" | "llm" | "fallback" | "client_legacy";
+  cached: boolean;
+  degraded: boolean;
   xp_earned: number;
   missions_updated: number;
   lesson_completed: boolean;
@@ -542,6 +566,7 @@ export interface AttemptResult {
   daily_xp: number;
   daily_goal: number;
   streak: number;
+  replay: boolean;
 }
 
 export interface SessionUnit {
@@ -567,6 +592,10 @@ export interface SkillSession {
   position: number;
   total: number;
   completed?: boolean;
+  skill_missing?: boolean;
+  skill_done?: boolean;
+  lesson_done?: number;
+  lesson_total?: number;
   replay?: boolean;
   lesson_number?: number;
   lesson_count?: number;
@@ -611,6 +640,12 @@ export interface DashboardLeagueEntry {
   me: boolean;
 }
 
+export interface DashboardSkill {
+  skill: string;
+  total: number;
+  done: number;
+}
+
 export interface DashboardLesson {
   id: string;
   title: string;
@@ -619,6 +654,7 @@ export interface DashboardLesson {
   exercise_done: number;
   stars: number;
   accuracy: number | null;
+  skills?: DashboardSkill[];
 }
 
 export interface Dashboard {

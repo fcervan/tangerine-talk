@@ -2,10 +2,10 @@
 
 import { useMemo, useState } from "react";
 
-import { apiFetch, jsonBody, type TutorCorrectionResult } from "@/lib/api";
+import type { AttemptResult } from "@/lib/api";
 import { shuffle, tilesOf } from "@/lib/lesson";
 import { useI18n } from "../LocaleProvider";
-import { FeedbackBox, TextField, useTextCheck } from "./parts";
+import { FeedbackBox, TextField } from "./parts";
 import type { SkillExerciseProps } from "./types";
 
 interface Tile {
@@ -26,10 +26,10 @@ export default function WritingExercise({
 }: SkillExerciseProps) {
   const { t } = useI18n();
   const [text, setText] = useState("");
-  const [checked, setChecked] = useState(false);
-  const [aiFeedback, setAiFeedback] = useState<string | null>(null);
-  const [asking, setAsking] = useState(false);
-  const checker = useTextCheck();
+  const [result, setResult] = useState<AttemptResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const checked = result !== null;
 
   const usesTiles = exercise.type === "sentence_tiles" || exercise.type === "order_words";
   const tiles = useMemo<Tile[]>(
@@ -43,9 +43,8 @@ export default function WritingExercise({
   const answerText = usesTiles ? chosen.map((tile) => tile.text).join(" ") : text;
 
   function reset() {
-    setChecked(false);
-    setAiFeedback(null);
-    checker.reset();
+    setResult(null);
+    setError(false);
   }
 
   function pick(tile: Tile) {
@@ -61,33 +60,17 @@ export default function WritingExercise({
   }
 
   async function check() {
-    const result = await checker.check(exercise.answer, answerText);
-    setChecked(true);
-    onChecked({
-      answer: answerText,
-      correct: result ? result.correct : null,
-      score: result ? (result.correct ? 100 : 0) : null,
-      durationMs: 0,
-    });
-  }
-
-  /** Feedback do modelo: só quando a comparação determinística não passou. */
-  async function askAi() {
-    setAsking(true);
+    setBusy(true);
+    setError(false);
     try {
-      const result = await apiFetch<TutorCorrectionResult>("/tutor/correct", {
-        method: "POST",
-        body: jsonBody({
-          expected: exercise.answer,
-          answer: answerText.trim() || "(vazio)",
-          context: exercise.prompt,
-        }),
-      });
-      setAiFeedback(result.feedback || result.message);
-    } catch {
-      setAiFeedback(null);
+      const attempt = await onChecked({ answer: answerText, durationMs: 0 });
+      if (!attempt) {
+        setError(true);
+        return;
+      }
+      setResult(attempt);
     } finally {
-      setAsking(false);
+      setBusy(false);
     }
   }
 
@@ -152,32 +135,36 @@ export default function WritingExercise({
       <button
         type="button"
         onClick={() => void check()}
-        disabled={checker.busy || !answerText.trim() || checked}
+        disabled={busy || !answerText.trim() || checked}
         className="mt-4 rounded-pill bg-tangerine px-5 py-2 text-sm font-semibold text-white transition hover:bg-tangerine-dark disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
       >
-        {checker.busy ? t("lesson.checking") : t("lesson.check")}
+        {busy ? t("lesson.checking") : t("lesson.check")}
       </button>
 
-      {checker.error ? <FeedbackBox tone="error">{checker.error}</FeedbackBox> : null}
+      {error ? <FeedbackBox tone="error">{t("practice.saveFailed")}</FeedbackBox> : null}
 
-      {checked && checker.result ? (
+      {result ? (
         <>
-          <FeedbackBox tone={checker.result.correct ? "ok" : "error"}>
-            {checker.result.correct
+          <FeedbackBox tone={result.correct ? "ok" : "error"}>
+            {result.correct
               ? t("lesson.correct")
-              : t("lesson.wrong", { expected: exercise.answer })}
+              : result.feedback || t("lesson.wrong", { expected: result.expected || exercise.answer })}
           </FeedbackBox>
-          {!checker.result.correct ? (
-            <button
-              type="button"
-              onClick={() => void askAi()}
-              disabled={asking}
-              className="mt-2 rounded-pill border border-line px-4 py-2 text-xs font-medium text-body transition hover:border-tangerine disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
-            >
-              {asking ? t("lesson.thinking") : t("lesson.aiFeedback")}
-            </button>
+          {result.items.length > 0 ? (
+            <ul className="mt-3 space-y-2">
+              {result.items.map((item, index) => (
+                <li key={`${item.wrong}-${index}`} className="rounded-xl bg-mist px-4 py-3 text-sm">
+                  <span className="text-body-light line-through">{item.wrong}</span>
+                  <span className="mx-2 text-body-light">→</span>
+                  <span className="font-semibold text-tangerine-darker">{item.right}</span>
+                  {item.why ? <p className="mt-1 text-xs text-body">{item.why}</p> : null}
+                </li>
+              ))}
+            </ul>
           ) : null}
-          {aiFeedback ? <FeedbackBox tone="neutral">{aiFeedback}</FeedbackBox> : null}
+          {result.degraded ? (
+            <p className="mt-2 text-xs text-body">{t("lesson.gradingLocal")}</p>
+          ) : null}
         </>
       ) : null}
     </div>
