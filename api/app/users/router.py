@@ -39,6 +39,7 @@ from ..i18n import (
     exercise_mode,
     normalize_locale,
 )
+from ..interviews import recordings as interview_recordings
 from ..mail import send_invite
 from ..models import (
     AuthSession,
@@ -504,20 +505,6 @@ async def change_password(
     user.password_hash = hash_password(payload.new_password)
     # Trocar a senha encerra todas as sessões — inclusive a atual.
     await session.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
-    await session.execute(
-        delete(InterviewRecording).where(InterviewRecording.user_id == user.id)
-    )
-    await session.execute(
-        delete(InterviewTurn).where(
-            InterviewTurn.session_id.in_(
-                select(InterviewSession.id).where(InterviewSession.user_id == user.id)
-            )
-        )
-    )
-    await session.execute(
-        delete(InterviewSession).where(InterviewSession.user_id == user.id)
-    )
-    await session.execute(delete(Resume).where(Resume.user_id == user.id))
     await session.commit()
 
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -583,6 +570,12 @@ async def export_me(user: CurrentUser, session: SessionDep) -> JSONResponse:
             .order_by(InterviewTurn.session_id, InterviewTurn.seq)
         )
     )
+    interview_recordings = list(
+        await session.scalars(
+            select(InterviewRecording).where(InterviewRecording.user_id == user.id)
+        )
+    )
+    recordings_by_session = {rec.session_id: rec for rec in interview_recordings}
     payload = {
         "exported_at": utcnow().isoformat() + "Z",
         "profile": {
@@ -709,6 +702,18 @@ async def export_me(user: CurrentUser, session: SessionDep) -> JSONResponse:
                     for turn in interview_turns
                     if turn.session_id == row.id
                 ],
+                "recording": (
+                    {
+                        "status": recordings_by_session[row.id].status,
+                        "content_type": recordings_by_session[row.id].content_type,
+                        "size_bytes": recordings_by_session[row.id].size_bytes,
+                        "duration_ms": recordings_by_session[row.id].duration_ms,
+                        "sha256": recordings_by_session[row.id].sha256,
+                        "created_at": recordings_by_session[row.id].created_at.isoformat(),
+                    }
+                    if row.id in recordings_by_session
+                    else None
+                ),
             }
             for row in interviews
         ],
@@ -735,6 +740,8 @@ async def delete_me(payload: DeleteMeIn, user: CurrentUser, session: SessionDep)
             )
 
     await session.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+    # Os vídeos ficam em disco no volume da API; apaga junto com a conta.
+    interview_recordings.remove_user_files(user.id)
     await session.execute(
         delete(InterviewRecording).where(InterviewRecording.user_id == user.id)
     )

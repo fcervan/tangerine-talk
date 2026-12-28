@@ -76,6 +76,36 @@ class InterviewAudioOut(BaseModel):
     content_type: str | None = None
 
 
+class InterviewRecordingOut(BaseModel):
+    id: str
+    session_id: str
+    status: str
+    content_type: str
+    size_bytes: int
+    duration_ms: int | None
+    width: int | None
+    height: int | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class InterviewRecordingCreatedOut(InterviewRecordingOut):
+    chunk_size: int
+    uploaded_bytes: int
+
+
+class InterviewRecordingCreateIn(BaseModel):
+    content_type: str = "video/webm"
+    size_bytes: int = Field(ge=1, le=2 * 1024**3)
+    duration_ms: int | None = Field(default=None, ge=0)
+    width: int | None = Field(default=None, ge=1, le=10_000)
+    height: int | None = Field(default=None, ge=1, le=10_000)
+
+
+class InterviewRecordingCompleteIn(BaseModel):
+    expected_bytes: int | None = Field(default=None, ge=1)
+
+
 class InterviewOut(BaseModel):
     id: str
     target_language: str
@@ -88,6 +118,7 @@ class InterviewOut(BaseModel):
     report: dict[str, Any] | None
     xp_awarded: int
     turns: list[InterviewTurnOut]
+    recording: InterviewRecordingOut | None = None
     started_at: datetime
     ended_at: datetime | None
     duration_ms: int | None
@@ -101,6 +132,8 @@ class InterviewSummaryOut(BaseModel):
     status: str
     score: int | None
     turns: int
+    has_recording: bool = False
+    recording_size_bytes: int | None = None
     started_at: datetime
     ended_at: datetime | None
     duration_ms: int | None
@@ -136,3 +169,5 @@ class InterviewMetaOut(BaseModel):
     xp_reward: int
     next_stage_hint: dict[str, Any] | None
     active_resume_id: str | None
+    storage_used_bytes: int = 0
+    storage_limit_bytes: int = 0

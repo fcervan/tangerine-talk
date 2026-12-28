@@ -5,12 +5,15 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
-from sqlalchemy import select
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile, status
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth.deps import CurrentUser, SessionDep
-from ..models import InterviewSession, InterviewTurn, Resume, User
+from ..config import settings
+from ..models import InterviewRecording, InterviewSession, InterviewTurn, Resume, User
+from . import recordings as rec_service
 from . import resumes as resumes_service
 from . import service
 from .schemas import (
@@ -18,6 +21,10 @@ from .schemas import (
     InterviewCreateIn,
     InterviewMetaOut,
     InterviewOut,
+    InterviewRecordingCompleteIn,
+    InterviewRecordingCreatedOut,
+    InterviewRecordingCreateIn,
+    InterviewRecordingOut,
     InterviewStartOut,
     InterviewSummaryOut,
     InterviewTurnIn,
@@ -173,6 +180,41 @@ def _turn_out(turn: InterviewTurn) -> InterviewTurnOut:
     )
 
 
+def _recording_dict(rec: InterviewRecording) -> dict[str, Any]:
+    return {
+        "id": str(rec.id),
+        "session_id": str(rec.session_id),
+        "status": rec.status,
+        "content_type": rec.content_type,
+        "size_bytes": rec.size_bytes,
+        "duration_ms": rec.duration_ms,
+        "width": rec.width,
+        "height": rec.height,
+        "created_at": rec.created_at,
+        "updated_at": rec.updated_at,
+    }
+
+
+def _recording_out(rec: InterviewRecording) -> InterviewRecordingOut:
+    return InterviewRecordingOut(**_recording_dict(rec))
+
+
+async def _session_recording(
+    session: AsyncSession, session_id: uuid.UUID
+) -> InterviewRecording | None:
+    return await session.scalar(
+        select(InterviewRecording).where(InterviewRecording.session_id == session_id)
+    )
+
+
+async def _delete_interview_rows(session: AsyncSession, row: InterviewSession) -> None:
+    """Remove arquivos e registros da entrevista (turnos, gravação e sessão)."""
+    rec_service.remove_session_files(row.user_id, row.id)
+    await session.execute(delete(InterviewRecording).where(InterviewRecording.session_id == row.id))
+    await session.execute(delete(InterviewTurn).where(InterviewTurn.session_id == row.id))
+    await session.delete(row)
+
+
 def _audio_out(audio: dict[str, Any] | None) -> InterviewAudioOut:
     if not audio:
         return InterviewAudioOut()
@@ -194,6 +236,7 @@ async def _turns(session: AsyncSession, session_id: uuid.UUID) -> list[Interview
 
 async def _interview_out(session: AsyncSession, row: InterviewSession) -> InterviewOut:
     turns = await _turns(session, row.id)
+    recording = await _session_recording(session, row.id)
     return InterviewOut(
         id=str(row.id),
         target_language=row.target_language,
@@ -206,6 +249,7 @@ async def _interview_out(session: AsyncSession, row: InterviewSession) -> Interv
         report=row.report,
         xp_awarded=row.xp_awarded,
         turns=[_turn_out(turn) for turn in turns],
+        recording=_recording_out(recording) if recording else None,
         started_at=row.started_at,
         ended_at=row.ended_at,
         duration_ms=row.duration_ms,
@@ -230,7 +274,13 @@ async def _get_session(
 async def interview_meta(user: CurrentUser, session: SessionDep) -> InterviewMetaOut:
     data = await service.progress_meta(session, user)
     resume = await service.active_resume(session, user.id)
-    return InterviewMetaOut(**data, active_resume_id=str(resume.id) if resume else None)
+    used = await rec_service.user_usage(session, user.id)
+    return InterviewMetaOut(
+        **data,
+        active_resume_id=str(resume.id) if resume else None,
+        storage_used_bytes=used,
+        storage_limit_bytes=settings.interview_user_quota_bytes,
+    )
 
 
 @router.post("/interviews", response_model=InterviewStartOut, status_code=status.HTTP_201_CREATED)
@@ -254,12 +304,24 @@ async def list_interviews(
     user: CurrentUser, session: SessionDep, limit: int = 30
 ) -> list[InterviewSummaryOut]:
     limit = max(1, min(limit, 100))
-    rows = await session.scalars(
-        select(InterviewSession)
-        .where(InterviewSession.user_id == user.id)
-        .order_by(InterviewSession.created_at.desc())
-        .limit(limit)
+    rows = list(
+        await session.scalars(
+            select(InterviewSession)
+            .where(InterviewSession.user_id == user.id)
+            .order_by(InterviewSession.created_at.desc())
+            .limit(limit)
+        )
     )
+    session_ids = [row.id for row in rows]
+    recordings: dict[uuid.UUID, InterviewRecording] = {}
+    if session_ids:
+        rec_rows = await session.scalars(
+            select(InterviewRecording).where(
+                InterviewRecording.session_id.in_(session_ids),
+                InterviewRecording.status == "ready",
+            )
+        )
+        recordings = {rec.session_id: rec for rec in rec_rows}
     return [
         InterviewSummaryOut(
             id=str(row.id),
@@ -269,6 +331,8 @@ async def list_interviews(
             status=row.status,
             score=row.score,
             turns=row.turn_count,
+            has_recording=row.id in recordings,
+            recording_size_bytes=(recordings[row.id].size_bytes if row.id in recordings else None),
             started_at=row.started_at,
             ended_at=row.ended_at,
             duration_ms=row.duration_ms,
@@ -337,5 +401,146 @@ async def end_interview(
 @router.delete("/interviews/{interview_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_interview(interview_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> None:
     row = await _get_session(session, user, interview_id)
-    await session.delete(row)
+    await _delete_interview_rows(session, row)
+    await session.commit()
+
+
+# ── Gravação em vídeo (upload em partes, cota e streaming) ──────────────────
+
+
+async def _get_recording(session: AsyncSession, row: InterviewSession) -> InterviewRecording:
+    rec = await _session_recording(session, row.id)
+    if rec is None:
+        raise HTTPException(status_code=404, detail="Gravação não encontrada.")
+    return rec
+
+
+@router.post(
+    "/interviews/{interview_id}/recording",
+    response_model=InterviewRecordingCreatedOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_recording(
+    interview_id: uuid.UUID,
+    payload: InterviewRecordingCreateIn,
+    user: CurrentUser,
+    session: SessionDep,
+) -> InterviewRecordingCreatedOut:
+    row = await _get_session(session, user, interview_id)
+    try:
+        rec = await rec_service.create_upload(
+            session,
+            user,
+            row,
+            content_type=payload.content_type,
+            size_bytes=payload.size_bytes,
+            duration_ms=payload.duration_ms,
+            width=payload.width,
+            height=payload.height,
+        )
+    except rec_service.RecordingError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return InterviewRecordingCreatedOut(
+        **_recording_dict(rec),
+        chunk_size=settings.interview_chunk_size_bytes,
+        uploaded_bytes=rec.size_bytes,
+    )
+
+
+@router.put(
+    "/interviews/{interview_id}/recording/chunk",
+    response_model=InterviewRecordingOut,
+)
+async def upload_recording_chunk(
+    interview_id: uuid.UUID,
+    request: Request,
+    user: CurrentUser,
+    session: SessionDep,
+    offset: int = Query(default=0, ge=0),
+) -> InterviewRecordingOut:
+    row = await _get_session(session, user, interview_id)
+    rec = await _get_recording(session, row)
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > settings.interview_chunk_size_bytes:
+        raise HTTPException(status_code=413, detail="Parte grande demais.")
+    data = await request.body()
+    try:
+        updated = await rec_service.append_chunk(session, rec, offset, data)
+    except rec_service.RecordingError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return _recording_out(updated)
+
+
+@router.post(
+    "/interviews/{interview_id}/recording/complete",
+    response_model=InterviewRecordingOut,
+)
+async def complete_recording(
+    interview_id: uuid.UUID,
+    user: CurrentUser,
+    session: SessionDep,
+    payload: InterviewRecordingCompleteIn | None = None,
+) -> InterviewRecordingOut:
+    row = await _get_session(session, user, interview_id)
+    rec = await _get_recording(session, row)
+    try:
+        done = await rec_service.complete_upload(
+            session, rec, payload.expected_bytes if payload else None
+        )
+    except rec_service.RecordingError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return _recording_out(done)
+
+
+@router.get("/interviews/{interview_id}/recording")
+async def stream_recording(
+    interview_id: uuid.UUID,
+    request: Request,
+    user: CurrentUser,
+    session: SessionDep,
+) -> Response:
+    row = await _get_session(session, user, interview_id)
+    rec = await _get_recording(session, row)
+    if rec.status != "ready":
+        raise HTTPException(status_code=404, detail="Gravação ainda não está pronta.")
+    path = rec_service.resolve_stored(rec)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Arquivo da gravação não encontrado.")
+    size = path.stat().st_size
+    try:
+        byte_range = rec_service.parse_range(request.headers.get("range"), size)
+    except rec_service.RecordingError as exc:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.message},
+            headers={"Content-Range": f"bytes */{size}"},
+        )
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "private, no-store",
+        "Content-Disposition": f'inline; filename="entrevista-{row.id}.mp4"',
+    }
+    if byte_range is None:
+        headers["Content-Length"] = str(size)
+        return StreamingResponse(
+            rec_service.iter_file(path, 0, size - 1),
+            media_type=rec.content_type,
+            headers=headers,
+        )
+    start, end = byte_range
+    headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    headers["Content-Length"] = str(end - start + 1)
+    return StreamingResponse(
+        rec_service.iter_file(path, start, end),
+        status_code=status.HTTP_206_PARTIAL_CONTENT,
+        media_type=rec.content_type,
+        headers=headers,
+    )
+
+
+@router.delete("/interviews/{interview_id}/recording", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_recording(interview_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> None:
+    """Apagar a gravação apaga a entrevista inteira (relatório e conversa)."""
+    row = await _get_session(session, user, interview_id)
+    await _delete_interview_rows(session, row)
     await session.commit()

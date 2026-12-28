@@ -26,8 +26,10 @@ próprio progresso e sua própria chave.
 > exercícios de teste da lição ficam no player. O player `/lesson/{id}` é o
 > destino do nó da trilha e reúne as quatro habilidades. **Entrevistas com IA**
 > (`/entrevistas`): conversa falada com o mascote como entrevistador, começando
-> por roteiros guiados com o que o aluno já aprendeu, relatório com nota e XP, e
-> currículo profissional (CV) salvo para personalizar as próximas etapas.
+> por roteiros guiados com o que o aluno já aprendeu, relatório com nota e XP,
+> currículo profissional (CV) salvo para personalizar as próximas etapas e
+> **gravação em vídeo** da chamada (câmera + microfone com a voz da IA mixada),
+> com player, tamanho do arquivo e exclusão da gravação.
 >
 > **Configuração de modelos:** credencial (chave por provedor) é diferente de rota
 > (provedor + modelo + voz por papel). Papéis: `text`, `stt`, `tts` e `image`.
@@ -251,7 +253,7 @@ as rotas antigas redirecionam para `/sua-trilha`.
 | `/lesson/{id}` | `components/LessonPlayer.tsx` | player da lição com os cartões de fala, escuta, escrita e testes (`components/practice/*`) e resumo final |
 | `/cartas` | `components/practice/CardsPractice.tsx` | revisão de cartas (baralho oficial ou próprio, virar carta e Errei/Acertei, SRS) |
 | `/revisao` | `app/(learn)/revisao/page.tsx` | caderno de erros do aluno |
-| `/entrevistas` | `components/interviews/InterviewCenter.tsx` | entrevista falada com IA (etapas guiadas), relatório, histórico e currículo profissional |
+| `/entrevistas` | `components/interviews/InterviewCenter.tsx` (+ `useInterviewMedia.ts`) | entrevista falada com IA (etapas guiadas), gravação em vídeo com player, relatório, histórico e currículo profissional |
 
 As telas de prática (`SpeakingPractice`, `ListeningPractice`, `WritingPractice`,
 `TestingPractice`) continuam existindo como componentes, mas o fluxo principal
@@ -650,20 +652,43 @@ provedor ou reconhecimento do navegador), com opção de digitar.
   estruturado pelo provedor de texto (com extrator heurístico de reserva) e
   pode ser editado. As etapas 2+ (entrevista por CV/vaga/aberta, com voz
   generativa) ainda não existem — o CV já fica salvo para elas.
+- **Gravação em vídeo (480p/15 fps):** com a opção ligada (padrão), o navegador
+  abre câmera + microfone e grava a chamada em WebM/MP4 via `MediaRecorder`
+  (`components/interviews/useInterviewMedia.ts`). A voz do entrevistador (TTS
+  decodificado) é mixada no áudio gravado com Web Audio
+  (`MediaStreamAudioDestinationNode`), junto com o microfone; a fala de
+  encerramento entra antes de parar a gravação. Sem permissão de câmera, a
+  entrevista continua só com voz e avisa na tela. O upload é **em partes**
+  (`POST /interviews/{id}/recording` → `PUT .../chunk?offset=N` →
+  `POST .../complete`), com progresso no relatório, botão de reenvio/descartar
+  e SHA-256 calculado no servidor. O arquivo final fica em
+  `data/storage/interviews/recordings/{user}/{session}/` (volume da API) e os
+  metadados em `interview_recordings`. O player usa `GET .../recording` com
+  streaming autenticado e suporte a `Range` (206), preservado para vídeo
+  arrastar/avançar. **Cotas:** 1 GB por usuário e 10 GB no servidor, sem
+  retenção automática; a lotação responde 413 e aparece no lobby/relatório.
+  **Apagar a gravação apaga a entrevista inteira** (relatório, transcrição e
+  turnos), conforme a decisão do produto; apagar a entrevista ou a conta remove
+  os arquivos do disco.
 - **Rotas:** `GET/POST /resumes`, `PATCH/DELETE /resumes/{id}`,
   `POST /resumes/{id}/activate`, `GET /interviews/meta`, `POST/GET /interviews`,
   `GET/DELETE /interviews/{id}`, `POST /interviews/{id}/turn`,
-  `POST /interviews/{id}/repeat` e `POST /interviews/{id}/end`. Exportação e
-  exclusão de conta incluem currículos, entrevistas e turnos.
+  `POST /interviews/{id}/repeat`, `POST /interviews/{id}/end`,
+  `POST /interviews/{id}/recording`, `PUT /interviews/{id}/recording/chunk`,
+  `POST /interviews/{id}/recording/complete`,
+  `GET/DELETE /interviews/{id}/recording`. Exportação e exclusão de conta
+  incluem currículos, entrevistas, turnos e metadados das gravações (sem o
+  binário do vídeo), e apagam os arquivos do usuário.
 - **Tabelas (migração `0022`):** `resumes`, `interview_sessions`,
-  `interview_turns`, `interview_recordings` (gravação em vídeo entra na
-  próxima fase; `interview_storage_dir` já reserva o diretório).
+  `interview_turns`, `interview_recordings` (a mesma migração já traz os campos
+  de upload, tamanho, duração, dimensões, hash e status da gravação; não houve
+  migração nova na fase 2).
 
 ### Verificações
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (306 testes)
+cd api && uv run pytest -q            # backend (311 testes)
 cd api && uv run ruff check . && uv run mypy app
 npx playwright test                   # E2E (front :3000 + API :8010)
 ```
@@ -799,7 +824,8 @@ api/
   app/media/      cache de imagens em disco e rota pública /media/images
   app/tutor/      chat, correção, TTS/STT com cadeia BYOK e fallback
   app/grading/    correção híbrida dos exercícios e cache de vereditos
-  app/interviews/ roteiros guiados, motor da entrevista, TTS com cache e CV
+  app/interviews/ roteiros guiados, motor da entrevista, TTS com cache, CV
+                  e gravações em vídeo (upload em partes, cota e streaming Range)
   app/models/     usuário, sessão, convite, credencial, rota, conteúdo,
                   programa/currículo/jobs/tentativas (UUIDv7 em BINARY(16))
   app/security/   Argon2id, JWT/refresh, limite de tentativas e Fernet
@@ -819,7 +845,7 @@ api/
                   0020 inscrições Web Push + marca de push enviado ·
                   0021 correção híbrida + cache de vereditos ·
                   0022 entrevistas com IA + currículo profissional + gravações
-  tests/          306 testes, incluindo isolamento entre usuários
+  tests/          311 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote, service worker (`sw.js`) e pacote estático de imagens dos exercícios

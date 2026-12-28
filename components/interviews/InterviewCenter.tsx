@@ -15,10 +15,13 @@ import {
 } from "@/components/icons";
 import { useRecorder } from "@/components/lesson/useRecorder";
 import {
+  ApiError,
   apiFetch,
   jsonBody,
   type InterviewAudio,
   type InterviewMeta,
+  type InterviewRecording,
+  type InterviewRecordingCreated,
   type InterviewSession,
   type InterviewStartResult,
   type InterviewSummary,
@@ -27,6 +30,8 @@ import {
   type ResumeItem,
 } from "@/lib/api";
 import type { TranslationKey } from "@/lib/i18n";
+
+import { useInterviewMedia, type RecordedVideo } from "./useInterviewMedia";
 
 /** Total de falas do entrevistador em cada roteiro guiado. */
 const SCRIPT_TURNS: Record<number, number> = { 0: 4, 1: 5 };
@@ -42,6 +47,7 @@ const STAGE_DESC: Record<number, TranslationKey> = {
 };
 
 type View = "lobby" | "call" | "report";
+type UploadState = "idle" | "uploading" | "error";
 
 function formatDate(value: string, locale: string): string {
   try {
@@ -56,8 +62,27 @@ function formatDate(value: string, locale: string): string {
   }
 }
 
+function formatBytes(value: number, locale: string): string {
+  const units = ["B", "KB", "MB", "GB"];
+  let size = Math.max(0, value);
+  let unit = 0;
+  while (size >= 1024 && unit < units.length - 1) {
+    size /= 1024;
+    unit += 1;
+  }
+  try {
+    const formatted = new Intl.NumberFormat(locale, {
+      maximumFractionDigits: unit === 0 ? 0 : 1,
+    }).format(size);
+    return `${formatted} ${units[unit]}`;
+  } catch {
+    return `${Math.round(size)} ${units[unit]}`;
+  }
+}
+
 export default function InterviewCenter() {
   const { t, locale } = useI18n();
+  const media = useInterviewMedia();
   const [meta, setMeta] = useState<InterviewMeta | null>(null);
   const [history, setHistory] = useState<InterviewSummary[]>([]);
   const [resumes, setResumes] = useState<ResumeItem[]>([]);
@@ -68,6 +93,7 @@ export default function InterviewCenter() {
   const [startingStage, setStartingStage] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [wantVideo, setWantVideo] = useState(true);
   const [handsFree, setHandsFree] = useState(false);
   const [showHint, setShowHint] = useState(false);
   const [typing, setTyping] = useState(false);
@@ -76,11 +102,15 @@ export default function InterviewCenter() {
   const [feedback, setFeedback] = useState<"ok" | "retry" | null>(null);
   const [candidateSaid, setCandidateSaid] = useState("");
   const [confirmEnd, setConfirmEnd] = useState(false);
-  const [speaking, setSpeaking] = useState(false);
-  const [usingBrowserVoice, setUsingBrowserVoice] = useState(false);
   const startedAtRef = useRef<number>(0);
   const submittedRef = useRef(false);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const mediaActiveRef = useRef(false);
+  const finalizingRef = useRef(false);
+
+  const [uploadState, setUploadState] = useState<UploadState>("idle");
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadQuota, setUploadQuota] = useState(false);
+  const [pendingVideo, setPendingVideo] = useState<RecordedVideo | null>(null);
 
   const targetLanguage = meta?.target_language ?? "en-US";
   const recorder = useRecorder(targetLanguage, {
@@ -88,6 +118,22 @@ export default function InterviewCenter() {
   });
 
   // ── Carregamento inicial ────────────────────────────────────────────────
+  const refreshHistory = useCallback(async () => {
+    try {
+      setHistory(await apiFetch<InterviewSummary[]>("/interviews"));
+    } catch {
+      // mantém a lista atual
+    }
+  }, []);
+
+  const refreshMeta = useCallback(async () => {
+    try {
+      setMeta(await apiFetch<InterviewMeta>("/interviews/meta"));
+    } catch {
+      // mantém o estado atual
+    }
+  }, []);
+
   const loadAll = useCallback(async () => {
     try {
       const [nextMeta, nextHistory, nextResumes] = await Promise.all([
@@ -109,74 +155,102 @@ export default function InterviewCenter() {
 
   useEffect(() => {
     setHandsFree(window.localStorage.getItem("tt_speech_mode") === "hands-free");
+    setWantVideo(window.localStorage.getItem("tt_interview_video") !== "0");
   }, []);
 
-  // ── Áudio do entrevistador (voz do provedor com fallback do navegador) ──
-  const stopAudio = useCallback(() => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current = null;
-    }
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-    setSpeaking(false);
-  }, []);
-
-  const speakWithBrowser = useCallback(
-    (text: string) => {
-      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-        setSpeaking(false);
-        return;
-      }
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = targetLanguage;
-      utterance.onend = () => setSpeaking(false);
-      utterance.onerror = () => setSpeaking(false);
-      window.speechSynthesis.speak(utterance);
-      setUsingBrowserVoice(true);
-      setSpeaking(true);
-    },
-    [targetLanguage],
-  );
-
-  const speak = useCallback(
-    (text: string, nextAudio?: InterviewAudio | null) => {
-      stopAudio();
-      setUsingBrowserVoice(false);
-      if (nextAudio?.audio_base64) {
-        const element = new Audio(
-          `data:${nextAudio.content_type ?? "audio/mpeg"};base64,${nextAudio.audio_base64}`,
+  // ── Upload em partes do vídeo gravado ───────────────────────────────────
+  const uploadVideo = useCallback(
+    async (sessionId: string, video: RecordedVideo) => {
+      setUploadState("uploading");
+      setUploadProgress(0);
+      setUploadQuota(false);
+      try {
+        const baseType = video.mimeType.split(";")[0]?.trim().toLowerCase() || "video/webm";
+        const created = await apiFetch<InterviewRecordingCreated>(
+          `/interviews/${sessionId}/recording`,
+          {
+            method: "POST",
+            body: jsonBody({
+              content_type: baseType,
+              size_bytes: video.blob.size,
+              duration_ms: Math.round(video.durationMs),
+              width: video.width,
+              height: video.height,
+            }),
+          },
         );
-        audioRef.current = element;
-        element.onended = () => setSpeaking(false);
-        element.onerror = () => {
-          setUsingBrowserVoice(true);
-          speakWithBrowser(text);
-        };
-        setSpeaking(true);
-        element.play().catch(() => {
-          setUsingBrowserVoice(true);
-          speakWithBrowser(text);
-        });
-        return;
+        const chunkSize = created.chunk_size > 0 ? created.chunk_size : 2 * 1024 * 1024;
+        let offset = 0;
+        while (offset < video.blob.size) {
+          const chunk = video.blob.slice(offset, Math.min(offset + chunkSize, video.blob.size));
+          await apiFetch(`/interviews/${sessionId}/recording/chunk?offset=${offset}`, {
+            method: "PUT",
+            body: chunk,
+            headers: { "Content-Type": "application/octet-stream" },
+          });
+          offset += chunk.size;
+          setUploadProgress(Math.min(100, Math.round((offset / video.blob.size) * 100)));
+        }
+        const done = await apiFetch<InterviewRecording>(
+          `/interviews/${sessionId}/recording/complete`,
+          {
+            method: "POST",
+            body: jsonBody({ expected_bytes: video.blob.size }),
+          },
+        );
+        setPendingVideo(null);
+        setUploadState("idle");
+        setUploadProgress(100);
+        setSession((previous) =>
+          previous && previous.id === sessionId ? { ...previous, recording: done } : previous,
+        );
+        await Promise.all([refreshHistory(), refreshMeta()]);
+      } catch (err) {
+        setUploadState("error");
+        setUploadQuota(err instanceof ApiError && err.status === 413);
       }
-      speakWithBrowser(text);
     },
-    [speakWithBrowser, stopAudio],
+    [refreshHistory, refreshMeta],
   );
 
-  useEffect(() => {
-    return () => {
-      stopAudio();
-    };
-  }, [stopAudio]);
+  const finalizeVideo = useCallback(
+    async (sessionId: string) => {
+      if (finalizingRef.current || !mediaActiveRef.current) return;
+      finalizingRef.current = true;
+      mediaActiveRef.current = false;
+      try {
+        const video = await media.stopRecording();
+        if (!video) return;
+        setPendingVideo(video);
+        await uploadVideo(sessionId, video);
+      } finally {
+        finalizingRef.current = false;
+      }
+    },
+    [media, uploadVideo],
+  );
+
+  const stopMediaForInterview = useCallback(() => {
+    mediaActiveRef.current = false;
+    media.stopSpeaking();
+    media.discardRecording();
+  }, [media]);
 
   // ── Iniciar entrevista ──────────────────────────────────────────────────
   async function startInterview(stage: number) {
     setStartingStage(stage);
     setError(null);
+    setUploadState("idle");
+    setUploadProgress(0);
+    setUploadQuota(false);
+    setPendingVideo(null);
+    finalizingRef.current = false;
+
+    let recordingStarted = false;
+    if (wantVideo) {
+      recordingStarted = await media.startRecording();
+    }
+    mediaActiveRef.current = recordingStarted;
     try {
       const result = await apiFetch<InterviewStartResult>("/interviews", {
         method: "POST",
@@ -193,22 +267,18 @@ export default function InterviewCenter() {
       setConfirmEnd(false);
       setSubmitting(false);
       setView("call");
-      speak(result.reply.text, result.audio);
-      void loadHistory();
+      void media.speak(result.reply.text, result.audio, result.session.target_language);
+      void refreshHistory();
     } catch {
+      if (mediaActiveRef.current) {
+        mediaActiveRef.current = false;
+        media.discardRecording();
+      }
       setError(t("interviews.startError"));
     } finally {
       setStartingStage(null);
     }
   }
-
-  const loadHistory = useCallback(async () => {
-    try {
-      setHistory(await apiFetch<InterviewSummary[]>("/interviews"));
-    } catch {
-      // mantém a lista atual
-    }
-  }, []);
 
   // ── Enviar resposta (texto ou transcrição) ──────────────────────────────
   const submitAnswer = useCallback(
@@ -237,10 +307,16 @@ export default function InterviewCenter() {
         setAudio(result.audio);
         setShowHint(false);
         setTyped("");
-        speak(result.reply.text, result.audio);
+        const playback = media.speak(
+          result.reply.text,
+          result.audio,
+          result.session.target_language,
+        );
         if (result.action === "end" || result.session.status !== "active") {
           setView("report");
-          void loadHistory();
+          void refreshHistory();
+          // Inclui a fala final do entrevistador no vídeo antes de parar.
+          void playback.then(() => finalizeVideo(result.session.id));
         }
       } catch {
         setError(t("interviews.sendError"));
@@ -248,7 +324,7 @@ export default function InterviewCenter() {
         setSubmitting(false);
       }
     },
-    [loadHistory, session, speak, submitting, t],
+    [finalizeVideo, media, refreshHistory, session, submitting, t],
   );
 
   // Quando a transcrição chega (após parar a gravação), envia como resposta.
@@ -261,7 +337,7 @@ export default function InterviewCenter() {
   }, [recorder, submitAnswer]);
 
   async function toggleRecording() {
-    if (!session || submitting || speaking) return;
+    if (!session || submitting || media.speaking) return;
     if (recorder.state === "recording") {
       await recorder.stop();
       return;
@@ -275,32 +351,37 @@ export default function InterviewCenter() {
 
   async function repeatLine() {
     if (!session || !currentLine) return;
-    if (audio?.audio_base64) {
-      speak(currentLine.text, audio);
-      return;
+    let nextAudio = audio;
+    if (!nextAudio?.audio_base64) {
+      try {
+        nextAudio = await apiFetch<InterviewAudio>(`/interviews/${session.id}/repeat`, {
+          method: "POST",
+        });
+        setAudio(nextAudio);
+      } catch {
+        nextAudio = null;
+      }
     }
-    try {
-      const fresh = await apiFetch<InterviewAudio>(`/interviews/${session.id}/repeat`, {
-        method: "POST",
-      });
-      setAudio(fresh);
-      speak(currentLine.text, fresh);
-    } catch {
-      speak(currentLine.text, null);
-    }
+    void media.speak(currentLine.text, nextAudio, session.target_language);
   }
 
   async function endInterview() {
     if (!session) return;
     setConfirmEnd(false);
-    stopAudio();
+    media.stopSpeaking();
     try {
       const ended = await apiFetch<InterviewSession>(`/interviews/${session.id}/end`, {
         method: "POST",
       });
       setSession(ended);
       setView("report");
-      void loadHistory();
+      void refreshHistory();
+      if (ended.status === "abandoned") {
+        mediaActiveRef.current = false;
+        media.discardRecording();
+      } else {
+        void finalizeVideo(ended.id);
+      }
     } catch {
       setError(t("interviews.sendError"));
     }
@@ -309,12 +390,32 @@ export default function InterviewCenter() {
   async function openInterview(id: string) {
     try {
       const detail = await apiFetch<InterviewSession>(`/interviews/${id}`);
+      stopMediaForInterview();
+      setUploadState("idle");
+      setUploadProgress(0);
+      setUploadQuota(false);
+      setPendingVideo(null);
       if (detail.status === "active") {
         const lastInterviewer =
           [...detail.turns].reverse().find((turn) => turn.role === "interviewer") ?? null;
+        let recordingStarted = false;
+        if (wantVideo) recordingStarted = await media.startRecording();
+        mediaActiveRef.current = recordingStarted;
+        finalizingRef.current = false;
+        let resumedAudio: InterviewAudio | null = null;
+        if (lastInterviewer) {
+          try {
+            resumedAudio = await apiFetch<InterviewAudio>(
+              `/interviews/${detail.id}/repeat`,
+              { method: "POST" },
+            );
+          } catch {
+            resumedAudio = null;
+          }
+        }
         setSession(detail);
         setCurrentLine(lastInterviewer);
-        setAudio(null);
+        setAudio(resumedAudio);
         setFeedback(null);
         setCandidateSaid("");
         setShowHint(false);
@@ -323,6 +424,9 @@ export default function InterviewCenter() {
         setConfirmEnd(false);
         setSubmitting(false);
         setView(lastInterviewer ? "call" : "report");
+        if (lastInterviewer) {
+          void media.speak(lastInterviewer.text, resumedAudio, detail.target_language);
+        }
         return;
       }
       setSession(detail);
@@ -339,17 +443,41 @@ export default function InterviewCenter() {
     try {
       await apiFetch(`/interviews/${id}`, { method: "DELETE" });
       if (session?.id === id) {
+        stopMediaForInterview();
         setSession(null);
         setView("lobby");
       }
-      await loadHistory();
+      await Promise.all([refreshHistory(), refreshMeta()]);
     } catch {
       setError(t("interviews.loadError"));
     }
   }
 
+  async function deleteRecordingAndInterview(id: string) {
+    if (!window.confirm(t("interviews.deleteRecordingConfirm"))) return;
+    try {
+      await apiFetch(`/interviews/${id}/recording`, { method: "DELETE" });
+      stopMediaForInterview();
+      setSession(null);
+      setPendingVideo(null);
+      setUploadState("idle");
+      setView("lobby");
+      await Promise.all([refreshHistory(), refreshMeta(), loadAllResumes()]);
+    } catch {
+      setError(t("interviews.loadError"));
+    }
+  }
+
+  async function loadAllResumes() {
+    try {
+      setResumes(await apiFetch<ResumeItem[]>("/resumes"));
+    } catch {
+      // mantém a lista atual
+    }
+  }
+
   function backToLobby() {
-    stopAudio();
+    stopMediaForInterview();
     recorder.reset();
     setView("lobby");
     setSession(null);
@@ -360,6 +488,11 @@ export default function InterviewCenter() {
     setTyping(false);
     setConfirmEnd(false);
     void loadAll();
+  }
+
+  async function retryUpload() {
+    if (!session || !pendingVideo) return;
+    await uploadVideo(session.id, pendingVideo);
   }
 
   const stageLabel = (stage: number): string =>
@@ -381,7 +514,10 @@ export default function InterviewCenter() {
         currentLine={currentLine}
         progress={progress}
         handsFree={handsFree}
-        speaking={speaking}
+        speaking={media.speaking}
+        previewStream={media.previewStream}
+        recordingNow={media.recording}
+        recordingNotice={media.recordingError ? t("interviews.videoUnsupported") : null}
         recorderState={recorder.state}
         recorderError={recorder.error}
         submitting={submitting}
@@ -391,7 +527,7 @@ export default function InterviewCenter() {
         typed={typed}
         candidateSaid={candidateSaid}
         confirmEnd={confirmEnd}
-        usingBrowserVoice={usingBrowserVoice}
+        usingBrowserVoice={media.usingBrowserVoice}
         error={error}
         onToggleHandsFree={() => {
           const next = !handsFree;
@@ -415,12 +551,29 @@ export default function InterviewCenter() {
     return (
       <ReportView
         t={t}
+        locale={locale}
         session={session}
+        uploadState={uploadState}
+        uploadProgress={uploadProgress}
+        uploadQuota={uploadQuota}
+        hasPendingVideo={pendingVideo !== null}
+        onRetryUpload={() => void retryUpload()}
+        onDiscardVideo={() => {
+          setPendingVideo(null);
+          setUploadState("idle");
+          setUploadQuota(false);
+        }}
+        onDeleteRecording={() => void deleteRecordingAndInterview(session.id)}
         onRepeat={() => void startInterview(session.stage)}
         onBack={backToLobby}
       />
     );
   }
+
+  const storagePercent =
+    meta && meta.storage_limit_bytes > 0
+      ? Math.min(100, Math.round((meta.storage_used_bytes / meta.storage_limit_bytes) * 100))
+      : 0;
 
   return (
     <div>
@@ -507,6 +660,44 @@ export default function InterviewCenter() {
               })}
             </div>
 
+            <div className="mt-4 rounded-2xl bg-white p-4">
+              <label className="flex cursor-pointer items-start gap-3">
+                <input
+                  type="checkbox"
+                  checked={wantVideo}
+                  onChange={(event) => {
+                    const next = event.target.checked;
+                    setWantVideo(next);
+                    window.localStorage.setItem("tt_interview_video", next ? "1" : "0");
+                  }}
+                  className="mt-0.5 h-4 w-4 accent-tangerine"
+                />
+                <span>
+                  <span className="block text-[14px] font-medium">
+                    {t("interviews.videoToggle")}
+                  </span>
+                  <span className="block text-[13px] leading-relaxed text-body">
+                    {t("interviews.videoToggleHint")}
+                  </span>
+                </span>
+              </label>
+              <div className="mt-3 flex items-center justify-between gap-2 text-[13px] text-body">
+                <span>{t("interviews.videoQuotaLabel")}</span>
+                <span>
+                  {t("interviews.videoQuota", {
+                    used: formatBytes(meta.storage_used_bytes, locale),
+                    limit: formatBytes(meta.storage_limit_bytes, locale),
+                  })}
+                </span>
+              </div>
+              <div className="mt-1 h-1.5 overflow-hidden rounded-pill bg-mist">
+                <div
+                  className="h-full rounded-pill bg-tangerine"
+                  style={{ width: `${storagePercent}%` }}
+                />
+              </div>
+            </div>
+
             {meta.learned_sample.length > 0 ? (
               <div className="mt-4 rounded-2xl bg-white p-4">
                 <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-body-light">
@@ -560,6 +751,12 @@ export default function InterviewCenter() {
                     </span>
                     <span className="block text-[12px] text-body-light">
                       {formatDate(item.started_at, locale)}
+                      {item.has_recording && item.recording_size_bytes !== null
+                        ? ` · ${t("interviews.hasVideo")} · ${formatBytes(
+                            item.recording_size_bytes,
+                            locale,
+                          )}`
+                        : ""}
                     </span>
                   </span>
                 </button>
@@ -576,13 +773,34 @@ export default function InterviewCenter() {
         )}
       </section>
 
-      <ResumeSection
-        t={t}
-        resumes={resumes}
-        setResumes={setResumes}
-        reload={loadAll}
-      />
+      <ResumeSection t={t} resumes={resumes} setResumes={setResumes} reload={loadAll} />
     </div>
+  );
+}
+
+// ── Preview da câmera ───────────────────────────────────────────────────────
+
+function PreviewVideo({ stream, label }: { stream: MediaStream; label: string }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    node.srcObject = stream;
+    node.muted = true;
+    void node.play().catch(() => undefined);
+    return () => {
+      node.srcObject = null;
+    };
+  }, [stream]);
+  return (
+    <video
+      ref={ref}
+      autoPlay
+      muted
+      playsInline
+      aria-label={label}
+      className="aspect-[4/3] w-full scale-x-[-1] object-cover"
+    />
   );
 }
 
@@ -595,6 +813,9 @@ interface CallViewProps {
   progress: { current: number; total: number } | null;
   handsFree: boolean;
   speaking: boolean;
+  previewStream: MediaStream | null;
+  recordingNow: boolean;
+  recordingNotice: string | null;
   recorderState: "idle" | "recording" | "processing";
   recorderError: string | null;
   submitting: boolean;
@@ -626,6 +847,9 @@ function CallView(props: CallViewProps) {
     progress,
     handsFree,
     speaking,
+    previewStream,
+    recordingNow,
+    recordingNotice,
     recorderState,
     recorderError,
     submitting,
@@ -658,65 +882,88 @@ function CallView(props: CallViewProps) {
         ) : null}
       </div>
 
-      <section
-        className="card mt-5 rounded-[28px] p-5 sm:p-6"
-        aria-label={t("interviews.interviewer")}
+      {recordingNotice ? (
+        <p className="mt-3 rounded-2xl border border-line bg-white px-4 py-3 text-[13px] text-body">
+          {recordingNotice}
+        </p>
+      ) : null}
+
+      <div
+        className={`mt-5 grid gap-4 ${previewStream ? "sm:grid-cols-[220px_1fr]" : ""}`}
       >
-        <div className="flex items-start gap-4">
-          <div
-            className={`shrink-0 rounded-full bg-tangerine-soft p-2 transition-transform ${
-              speaking ? "animate-pulse scale-105" : ""
-            }`}
-          >
-            <Mascot size={64} />
+        {previewStream ? (
+          <div className="relative overflow-hidden rounded-[24px] bg-black">
+            <PreviewVideo stream={previewStream} label={t("interviews.cameraPreview")} />
+            {recordingNow ? (
+              <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-pill bg-black/60 px-2 py-0.5 text-[11px] font-semibold text-white">
+                <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
+                {t("interviews.recordingBadge")}
+              </span>
+            ) : null}
           </div>
-          <div className="min-w-0 flex-1">
-            <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-body-light">
-              {t("interviews.interviewer")}
-            </p>
-            <p
-              aria-live="polite"
-              className="mt-1 text-[20px] font-semibold leading-snug tracking-tight sm:text-[24px]"
+        ) : null}
+        <section
+          className="card rounded-[28px] p-5 sm:p-6"
+          aria-label={t("interviews.interviewer")}
+        >
+          <div className="flex items-start gap-4">
+            <div
+              className={`shrink-0 rounded-full bg-tangerine-soft p-2 transition-transform ${
+                speaking ? "animate-pulse scale-105" : ""
+              }`}
             >
-              {currentLine.text}
-            </p>
-            {showHint && currentLine.translation ? (
-              <p className="mt-2 text-[14px] italic text-body">{currentLine.translation}</p>
-            ) : null}
-            {usingBrowserVoice ? (
-              <p className="mt-2 text-[12px] text-body-light">{t("interviews.browserVoice")}</p>
-            ) : null}
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={props.onRepeat}
-                className="inline-flex items-center gap-1.5 rounded-pill border border-line px-3 py-1.5 text-[13px] font-medium text-body transition hover:border-tangerine hover:text-tangerine-darker focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+              <Mascot size={56} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-body-light">
+                {t("interviews.interviewer")}
+              </p>
+              <p
+                aria-live="polite"
+                className="mt-1 text-[20px] font-semibold leading-snug tracking-tight sm:text-[24px]"
               >
-                <SpeakerIcon size={15} />
-                {t("interviews.repeat")}
-              </button>
-              {currentLine.translation ? (
+                {currentLine.text}
+              </p>
+              {showHint && currentLine.translation ? (
+                <p className="mt-2 text-[14px] italic text-body">{currentLine.translation}</p>
+              ) : null}
+              {usingBrowserVoice ? (
+                <p className="mt-2 text-[12px] text-body-light">
+                  {t("interviews.browserVoice")}
+                </p>
+              ) : null}
+              <div className="mt-3 flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={props.onToggleHint}
-                  className="rounded-pill border border-line px-3 py-1.5 text-[13px] font-medium text-body transition hover:border-tangerine hover:text-tangerine-darker focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+                  onClick={props.onRepeat}
+                  className="inline-flex items-center gap-1.5 rounded-pill border border-line px-3 py-1.5 text-[13px] font-medium text-body transition hover:border-tangerine hover:text-tangerine-darker focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
                 >
-                  {showHint ? t("interviews.hideHint") : t("interviews.showHint")}
+                  <SpeakerIcon size={15} />
+                  {t("interviews.repeat")}
                 </button>
-              ) : null}
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-pill border border-line px-3 py-1.5 text-[13px] font-medium text-body">
-                <input
-                  type="checkbox"
-                  checked={handsFree}
-                  onChange={props.onToggleHandsFree}
-                  className="h-3.5 w-3.5 accent-tangerine"
-                />
-                {t("interviews.handsFree")}
-              </label>
+                {currentLine.translation ? (
+                  <button
+                    type="button"
+                    onClick={props.onToggleHint}
+                    className="rounded-pill border border-line px-3 py-1.5 text-[13px] font-medium text-body transition hover:border-tangerine hover:text-tangerine-darker focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+                  >
+                    {showHint ? t("interviews.hideHint") : t("interviews.showHint")}
+                  </button>
+                ) : null}
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-pill border border-line px-3 py-1.5 text-[13px] font-medium text-body">
+                  <input
+                    type="checkbox"
+                    checked={handsFree}
+                    onChange={props.onToggleHandsFree}
+                    className="h-3.5 w-3.5 accent-tangerine"
+                  />
+                  {t("interviews.handsFree")}
+                </label>
+              </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
 
       {candidateSaid ? (
         <p className="mt-4 rounded-2xl bg-white px-4 py-3 text-[14px] text-body">
@@ -818,6 +1065,9 @@ function CallView(props: CallViewProps) {
             {t("interviews.speak")}
           </button>
         )}
+        <p className="text-[12px] text-body-light">
+          {t("interviews.saveVideoFirst")}
+        </p>
       </div>
 
       <div className="mt-8 flex flex-col items-center gap-2">
@@ -857,17 +1107,36 @@ function CallView(props: CallViewProps) {
 
 function ReportView({
   t,
+  locale,
   session,
+  uploadState,
+  uploadProgress,
+  uploadQuota,
+  hasPendingVideo,
+  onRetryUpload,
+  onDiscardVideo,
+  onDeleteRecording,
   onRepeat,
   onBack,
 }: {
   t: (key: TranslationKey, params?: Record<string, string | number>) => string;
+  locale: string;
   session: InterviewSession;
+  uploadState: UploadState;
+  uploadProgress: number;
+  uploadQuota: boolean;
+  hasPendingVideo: boolean;
+  onRetryUpload: () => void;
+  onDiscardVideo: () => void;
+  onDeleteRecording: () => void;
   onRepeat: () => void;
   onBack: () => void;
 }) {
   const report = session.report;
   const dims = report?.dimensions ?? [];
+  const recording = session.recording;
+  const readyRecording = recording && recording.status === "ready" ? recording : null;
+  const uploading = uploadState === "uploading";
 
   return (
     <div className="mx-auto max-w-2xl">
@@ -876,6 +1145,76 @@ function ReportView({
         {t("interviews.reportTitle")}
       </h1>
       <p className="mt-2 text-[15px] text-body">{t("interviews.reportSubtitle")}</p>
+
+      {uploading ? (
+        <section className="card mt-5 rounded-[24px] p-4" aria-live="polite">
+          <p className="text-[14px] font-medium">
+            {t("interviews.videoUploading", { percent: uploadProgress })}
+          </p>
+          <div className="mt-2 h-2 overflow-hidden rounded-pill bg-mist">
+            <div
+              className="h-full rounded-pill bg-tangerine transition-[width]"
+              style={{ width: `${uploadProgress}%` }}
+            />
+          </div>
+        </section>
+      ) : null}
+
+      {uploadState === "error" ? (
+        <section className="mt-5 rounded-2xl border border-tangerine/40 bg-tangerine-soft px-4 py-3">
+          <p role="alert" className="text-[14px] text-tangerine-darker">
+            {uploadQuota ? t("interviews.quotaFull") : t("interviews.videoUploadError")}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {hasPendingVideo ? (
+              <button
+                type="button"
+                onClick={onRetryUpload}
+                className="rounded-pill bg-tangerine px-4 py-1.5 text-[13px] font-semibold text-white hover:bg-tangerine-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+              >
+                {t("interviews.videoRetry")}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={onDiscardVideo}
+              className="rounded-pill border border-line bg-white px-4 py-1.5 text-[13px] font-medium text-body hover:border-tangerine focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+            >
+              {t("interviews.videoDiscard")}
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {readyRecording ? (
+        <section className="card mt-5 rounded-[28px] p-4" aria-label={t("interviews.videoTitle")}>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-[15px] font-semibold">{t("interviews.videoTitle")}</h2>
+            <span className="text-[12px] text-body-light">
+              {t("interviews.videoSize", {
+                size: formatBytes(readyRecording.size_bytes, locale),
+              })}
+            </span>
+          </div>
+          {/* O player usa Range no backend; o vídeo tem câmera + voz da IA mixada. */}
+          <video
+            key={readyRecording.id}
+            controls
+            playsInline
+            preload="metadata"
+            src={`/api/interviews/${session.id}/recording`}
+            className="w-full rounded-2xl bg-black"
+            style={{ maxHeight: 420 }}
+          />
+          <button
+            type="button"
+            onClick={onDeleteRecording}
+            className="mt-3 rounded-pill border border-line px-4 py-1.5 text-[13px] font-medium text-body transition hover:border-tangerine hover:text-tangerine-darker focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+          >
+            {t("interviews.deleteRecording")}
+          </button>
+        </section>
+      ) : null}
 
       {report ? (
         <>

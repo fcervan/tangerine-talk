@@ -77,8 +77,13 @@ class Settings(BaseSettings):
 
     # Imagens dos exercícios: geração no provedor + cache em disco.
     media_dir: str = "data/storage/media"
-    # Entrevistas: cache de TTS e, nas fases seguintes, os vídeos gravados.
+    # Entrevistas: cache de TTS e vídeos gravados no volume da API.
     interview_storage_dir: str = "data/storage/interviews"
+    # Cotas aceitas para vídeos: 1 GB por usuário, 10 GB no servidor, sem
+    # retenção automática (o usuário apaga quando quiser). 480p/15fps.
+    interview_user_quota_bytes: int = 1024 * 1024 * 1024
+    interview_server_quota_bytes: int = 10 * 1024 * 1024 * 1024
+    interview_chunk_size_bytes: int = 2 * 1024 * 1024
     image_size: str = "1024x1024"
     image_cache_max_mb: int = 512
 

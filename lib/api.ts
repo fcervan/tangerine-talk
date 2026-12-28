@@ -779,6 +779,26 @@ export interface InterviewMeta {
   xp_reward: number;
   next_stage_hint: { stage: number; items_needed: number } | null;
   active_resume_id: string | null;
+  storage_used_bytes: number;
+  storage_limit_bytes: number;
+}
+
+export interface InterviewRecording {
+  id: string;
+  session_id: string;
+  status: "uploading" | "ready" | "failed";
+  content_type: string;
+  size_bytes: number;
+  duration_ms: number | null;
+  width: number | null;
+  height: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InterviewRecordingCreated extends InterviewRecording {
+  chunk_size: number;
+  uploaded_bytes: number;
 }
 
 export interface InterviewAudio {
@@ -830,6 +850,7 @@ export interface InterviewSession {
   report: InterviewReport | null;
   xp_awarded: number;
   turns: InterviewTurn[];
+  recording: InterviewRecording | null;
   started_at: string;
   ended_at: string | null;
   duration_ms: number | null;
@@ -843,6 +864,8 @@ export interface InterviewSummary {
   status: "active" | "completed" | "abandoned";
   score: number | null;
   turns: number;
+  has_recording: boolean;
+  recording_size_bytes: number | null;
   started_at: string;
   ended_at: string | null;
   duration_ms: number | null;
