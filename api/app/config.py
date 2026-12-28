@@ -84,6 +84,11 @@ class Settings(BaseSettings):
     interview_user_quota_bytes: int = 1024 * 1024 * 1024
     interview_server_quota_bytes: int = 10 * 1024 * 1024 * 1024
     interview_chunk_size_bytes: int = 2 * 1024 * 1024
+    # Limpeza: envios parados viram failed e arquivos órfãos antigos saem.
+    interview_upload_stale_hours: int = 24
+    interview_orphan_file_hours: int = 24
+    interview_cleanup_interval_seconds: float = 6 * 60 * 60
+    interview_cleanup_worker_enabled: bool = True
     image_size: str = "1024x1024"
     image_cache_max_mb: int = 512
 

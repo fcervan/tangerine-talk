@@ -94,6 +94,33 @@ class InterviewRecordingCreatedOut(InterviewRecordingOut):
     uploaded_bytes: int
 
 
+class InterviewRecordingItemOut(BaseModel):
+    """Gravação pronta para o painel de vídeos, com o contexto da entrevista."""
+
+    id: str
+    session_id: str
+    target_language: str
+    stage: int
+    stage_key: str
+    session_status: str
+    score: int | None
+    content_type: str
+    size_bytes: int
+    duration_ms: int | None
+    width: int | None
+    height: int | None
+    created_at: datetime
+    started_at: datetime
+    ended_at: datetime | None
+
+
+class InterviewCleanupOut(BaseModel):
+    stale_uploads: int = 0
+    orphan_files: int = 0
+    broken_recordings: int = 0
+    freed_bytes: int = 0
+
+
 class InterviewRecordingCreateIn(BaseModel):
     content_type: str = "video/webm"
     size_bytes: int = Field(ge=1, le=2 * 1024**3)
@@ -171,3 +198,7 @@ class InterviewMetaOut(BaseModel):
     active_resume_id: str | None
     storage_used_bytes: int = 0
     storage_limit_bytes: int = 0
+    recording_count: int = 0
+    # Só o owner vê o uso total do servidor (cota compartilhada de 10 GB).
+    server_used_bytes: int | None = None
+    server_limit_bytes: int | None = None

@@ -8,10 +8,12 @@ metadados no MySQL. O streaming é autenticado e aceita `Range`.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import shutil
 import uuid
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import func, select
@@ -19,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import settings
 from ..models import InterviewRecording, InterviewSession, User
+from ..models.base import utcnow
 
 ALLOWED_TYPES: dict[str, str] = {"video/webm": "webm", "video/mp4": "mp4"}
 CHUNK_READ_BYTES = 64 * 1024
@@ -126,18 +129,35 @@ async def check_quota(
         )
 
 
-def _reset_files(rec: InterviewRecording) -> None:
+async def user_recording_count(session: AsyncSession, user_id: uuid.UUID) -> int:
+    value = await session.scalar(
+        select(func.count())
+        .select_from(InterviewRecording)
+        .where(
+            InterviewRecording.user_id == user_id,
+            InterviewRecording.status == "ready",
+        )
+    )
+    return int(value or 0)
+
+
+def _reset_files(rec: InterviewRecording) -> int:
+    freed = 0
     for path in (part_path(rec), final_path(rec)):
-        path.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            if path.is_file():
+                freed += path.stat().st_size
+            path.unlink(missing_ok=True)
+    return freed
 
 
 async def _fail_upload(
     session: AsyncSession, rec: InterviewRecording, message: str, status_code: int
 ) -> RecordingError:
-    part_path(rec).unlink(missing_ok=True)
-    final_path(rec).unlink(missing_ok=True)
+    _reset_files(rec)
     rec.size_bytes = 0
     rec.storage_path = ""
+    rec.sha256 = None
     rec.status = "failed"
     await session.commit()
     return RecordingError(message, status_code)
@@ -311,3 +331,121 @@ def iter_file(
                 break
             remaining -= len(chunk)
             yield chunk
+
+
+async def cleanup(
+    session: AsyncSession,
+    *,
+    now: datetime | None = None,
+    stale_hours: int | None = None,
+    orphan_hours: int | None = None,
+) -> dict[str, int]:
+    """Limpeza determinística: envios parados, registros quebrados e arquivos órfãos.
+
+    - `uploading` parado além de `interview_upload_stale_hours` vira `failed` e
+      perde os parciais;
+    - `ready` cujo arquivo sumiu do disco vira `failed` (não anuncia vídeo que
+      não pode ser entregue) e zera o tamanho;
+    - qualquer arquivo na raiz de gravações que não pertença a uma gravação
+      `ready` nem a um envio `uploading` ativo, e seja mais velho que
+      `interview_orphan_file_hours`, é apagado; diretórios vazios saem junto.
+    """
+    reference = now or utcnow()
+    stale_cutoff = reference - timedelta(
+        hours=stale_hours if stale_hours is not None else settings.interview_upload_stale_hours
+    )
+    orphan_cutoff = reference - timedelta(
+        hours=orphan_hours if orphan_hours is not None else settings.interview_orphan_file_hours
+    )
+    stale_uploads = 0
+    broken_recordings = 0
+    freed_bytes = 0
+
+    stale = list(
+        await session.scalars(
+            select(InterviewRecording).where(
+                InterviewRecording.status == "uploading",
+                InterviewRecording.updated_at < stale_cutoff,
+            )
+        )
+    )
+    for rec in stale:
+        freed_bytes += _reset_files(rec)
+        rec.size_bytes = 0
+        rec.storage_path = ""
+        rec.sha256 = None
+        rec.status = "failed"
+        stale_uploads += 1
+
+    ready = list(
+        await session.scalars(
+            select(InterviewRecording).where(InterviewRecording.status == "ready")
+        )
+    )
+    keep: set[Path] = set()
+    for rec in ready:
+        stored = resolve_stored(rec)
+        if stored is None:
+            rec.status = "failed"
+            rec.size_bytes = 0
+            rec.storage_path = ""
+            rec.sha256 = None
+            broken_recordings += 1
+            continue
+        keep.add(stored)
+
+    active = list(
+        await session.scalars(
+            select(InterviewRecording).where(InterviewRecording.status == "uploading")
+        )
+    )
+    for rec in active:
+        keep.add(part_path(rec).resolve())
+        keep.add(final_path(rec).resolve())
+
+    # Registros failed não têm arquivo válido; garante que nada sobrou.
+    failed = list(
+        await session.scalars(
+            select(InterviewRecording).where(InterviewRecording.status == "failed")
+        )
+    )
+    for rec in failed:
+        freed_bytes += _reset_files(rec)
+
+    await session.commit()
+
+    orphan_files = 0
+    root = storage_root()
+    for path in root.rglob("*"):
+        if not path.is_file():
+            continue
+        resolved = path.resolve()
+        if resolved in keep:
+            continue
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        modified = datetime.fromtimestamp(stat.st_mtime, UTC).replace(tzinfo=None)
+        if modified > orphan_cutoff:
+            continue
+        with contextlib.suppress(OSError):
+            path.unlink()
+            orphan_files += 1
+            freed_bytes += stat.st_size
+
+    directories = sorted(
+        (path for path in root.rglob("*") if path.is_dir()),
+        key=lambda path: len(path.parts),
+        reverse=True,
+    )
+    for directory in directories:
+        with contextlib.suppress(OSError):
+            directory.rmdir()
+
+    return {
+        "stale_uploads": stale_uploads,
+        "orphan_files": orphan_files,
+        "broken_recordings": broken_recordings,
+        "freed_bytes": freed_bytes,
+    }

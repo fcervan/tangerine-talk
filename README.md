@@ -29,7 +29,8 @@ próprio progresso e sua própria chave.
 > por roteiros guiados com o que o aluno já aprendeu, relatório com nota e XP,
 > currículo profissional (CV) salvo para personalizar as próximas etapas e
 > **gravação em vídeo** da chamada (câmera + microfone com a voz da IA mixada),
-> com player, tamanho do arquivo e exclusão da gravação.
+> com painel de vídeos, cotas, player, tamanho do arquivo, limpeza de parciais
+> e exclusão da gravação.
 >
 > **Configuração de modelos:** credencial (chave por provedor) é diferente de rota
 > (provedor + modelo + voz por papel). Papéis: `text`, `stt`, `tts` e `image`.
@@ -253,7 +254,7 @@ as rotas antigas redirecionam para `/sua-trilha`.
 | `/lesson/{id}` | `components/LessonPlayer.tsx` | player da lição com os cartões de fala, escuta, escrita e testes (`components/practice/*`) e resumo final |
 | `/cartas` | `components/practice/CardsPractice.tsx` | revisão de cartas (baralho oficial ou próprio, virar carta e Errei/Acertei, SRS) |
 | `/revisao` | `app/(learn)/revisao/page.tsx` | caderno de erros do aluno |
-| `/entrevistas` | `components/interviews/InterviewCenter.tsx` (+ `useInterviewMedia.ts`) | entrevista falada com IA (etapas guiadas), gravação em vídeo com player, relatório, histórico e currículo profissional |
+| `/entrevistas` | `components/interviews/InterviewCenter.tsx` (+ `useInterviewMedia.ts`) | entrevista falada com IA (etapas guiadas), gravação em vídeo, painel de vídeos com cotas/limpeza, relatório, histórico e currículo profissional |
 
 As telas de prática (`SpeakingPractice`, `ListeningPractice`, `WritingPractice`,
 `TestingPractice`) continuam existindo como componentes, mas o fluxo principal
@@ -670,25 +671,43 @@ provedor ou reconhecimento do navegador), com opção de digitar.
   **Apagar a gravação apaga a entrevista inteira** (relatório, transcrição e
   turnos), conforme a decisão do produto; apagar a entrevista ou a conta remove
   os arquivos do disco.
+- **Painel de vídeos (aba "Vídeos" em `/entrevistas`):** lista todas as
+  gravações prontas do usuário com etapa, idioma, data, nota, duração,
+  resolução e **tamanho do arquivo**; permite assistir no próprio painel
+  (player com `Range`), abrir o relatório da entrevista e apagar a gravação
+  (com a entrevista inteira, após confirmação). O topo mostra a cota do usuário
+  e, para o `owner`, o uso total do servidor e o botão de limpeza.
+  `GET /interviews/recordings` devolve só gravações `ready` do próprio usuário
+  (isolamento entre contas). `GET /interviews/meta` ganhou `recording_count`,
+  `storage_used_bytes`/`storage_limit_bytes` e, apenas para o owner,
+  `server_used_bytes`/`server_limit_bytes`.
+- **Limpeza e manutenção:** `POST /interviews/recordings/cleanup` (owner)
+  marca envios `uploading` parados há mais de 24h como `failed`, remove os
+  parciais; converte em `failed` registros `ready` cujo arquivo sumiu do disco;
+  e apaga arquivos órfãos (fora de qualquer gravação ativa) com mais de 24h,
+  além de diretórios vazios. O worker `api/app/interviews/cleanup.py` repete
+  essa limpeza a cada 6h dentro da API (desligado no ambiente de teste), e a
+  ação devolve quantos arquivos saíram e quantos bytes foram liberados.
 - **Rotas:** `GET/POST /resumes`, `PATCH/DELETE /resumes/{id}`,
   `POST /resumes/{id}/activate`, `GET /interviews/meta`, `POST/GET /interviews`,
   `GET/DELETE /interviews/{id}`, `POST /interviews/{id}/turn`,
   `POST /interviews/{id}/repeat`, `POST /interviews/{id}/end`,
   `POST /interviews/{id}/recording`, `PUT /interviews/{id}/recording/chunk`,
   `POST /interviews/{id}/recording/complete`,
-  `GET/DELETE /interviews/{id}/recording`. Exportação e exclusão de conta
+  `GET/DELETE /interviews/{id}/recording`, `GET /interviews/recordings` e
+  `POST /interviews/recordings/cleanup`. Exportação e exclusão de conta
   incluem currículos, entrevistas, turnos e metadados das gravações (sem o
   binário do vídeo), e apagam os arquivos do usuário.
 - **Tabelas (migração `0022`):** `resumes`, `interview_sessions`,
   `interview_turns`, `interview_recordings` (a mesma migração já traz os campos
-  de upload, tamanho, duração, dimensões, hash e status da gravação; não houve
-  migração nova na fase 2).
+  de upload, tamanho, duração, dimensões, hash e status da gravação; as fases 2
+  e 3 não precisaram de migração nova).
 
 ### Verificações
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (311 testes)
+cd api && uv run pytest -q            # backend (313 testes)
 cd api && uv run ruff check . && uv run mypy app
 npx playwright test                   # E2E (front :3000 + API :8010)
 ```
@@ -824,8 +843,9 @@ api/
   app/media/      cache de imagens em disco e rota pública /media/images
   app/tutor/      chat, correção, TTS/STT com cadeia BYOK e fallback
   app/grading/    correção híbrida dos exercícios e cache de vereditos
-  app/interviews/ roteiros guiados, motor da entrevista, TTS com cache, CV
-                  e gravações em vídeo (upload em partes, cota e streaming Range)
+  app/interviews/ roteiros guiados, motor da entrevista, TTS com cache, CV,
+                  gravações em vídeo (upload em partes, cota, streaming Range)
+                  e worker de limpeza de parciais/órfãos
   app/models/     usuário, sessão, convite, credencial, rota, conteúdo,
                   programa/currículo/jobs/tentativas (UUIDv7 em BINARY(16))
   app/security/   Argon2id, JWT/refresh, limite de tentativas e Fernet
@@ -845,7 +865,7 @@ api/
                   0020 inscrições Web Push + marca de push enviado ·
                   0021 correção híbrida + cache de vereditos ·
                   0022 entrevistas com IA + currículo profissional + gravações
-  tests/          311 testes, incluindo isolamento entre usuários
+  tests/          313 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote, service worker (`sw.js`) e pacote estático de imagens dos exercícios

@@ -781,6 +781,9 @@ export interface InterviewMeta {
   active_resume_id: string | null;
   storage_used_bytes: number;
   storage_limit_bytes: number;
+  recording_count: number;
+  server_used_bytes: number | null;
+  server_limit_bytes: number | null;
 }
 
 export interface InterviewRecording {
@@ -799,6 +802,24 @@ export interface InterviewRecording {
 export interface InterviewRecordingCreated extends InterviewRecording {
   chunk_size: number;
   uploaded_bytes: number;
+}
+
+export interface InterviewRecordingItem {
+  id: string;
+  session_id: string;
+  target_language: string;
+  stage: number;
+  stage_key: string;
+  session_status: string;
+  score: number | null;
+  content_type: string;
+  size_bytes: number;
+  duration_ms: number | null;
+  width: number | null;
+  height: number | null;
+  created_at: string;
+  started_at: string;
+  ended_at: string | null;
 }
 
 export interface InterviewAudio {

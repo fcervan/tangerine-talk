@@ -29,6 +29,8 @@ from .db import dispose_engine
 from .gamification.router import router as gamification_router
 from .generation.router import router as generation_router
 from .generation.worker import start_worker, stop_worker
+from .interviews.cleanup import start_worker as start_interview_cleanup_worker
+from .interviews.cleanup import stop_worker as stop_interview_cleanup_worker
 from .interviews.router import router as interviews_router
 from .media.router import router as media_router
 from .notifications.router import router as notifications_router
@@ -53,9 +55,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Lembrete diário por Web Push: envia mesmo com o app fechado.
     reminder = start_reminder_worker()
     app.state.push_reminder_worker = reminder
+    # Limpeza periódica de gravações de entrevista (parciais e órfãos).
+    interview_cleanup = start_interview_cleanup_worker()
+    app.state.interview_cleanup_worker = interview_cleanup
     try:
         yield
     finally:
+        await stop_interview_cleanup_worker(interview_cleanup)
         await stop_reminder_worker(reminder)
         await stop_outbox_worker(outbox)
         await stop_worker(worker)

@@ -18,12 +18,14 @@ from . import resumes as resumes_service
 from . import service
 from .schemas import (
     InterviewAudioOut,
+    InterviewCleanupOut,
     InterviewCreateIn,
     InterviewMetaOut,
     InterviewOut,
     InterviewRecordingCompleteIn,
     InterviewRecordingCreatedOut,
     InterviewRecordingCreateIn,
+    InterviewRecordingItemOut,
     InterviewRecordingOut,
     InterviewStartOut,
     InterviewSummaryOut,
@@ -275,11 +277,17 @@ async def interview_meta(user: CurrentUser, session: SessionDep) -> InterviewMet
     data = await service.progress_meta(session, user)
     resume = await service.active_resume(session, user.id)
     used = await rec_service.user_usage(session, user.id)
+    count = await rec_service.user_recording_count(session, user.id)
+    is_owner = user.role == "owner"
+    server_used = await rec_service.server_usage(session) if is_owner else None
     return InterviewMetaOut(
         **data,
         active_resume_id=str(resume.id) if resume else None,
         storage_used_bytes=used,
         storage_limit_bytes=settings.interview_user_quota_bytes,
+        recording_count=count,
+        server_used_bytes=server_used,
+        server_limit_bytes=(settings.interview_server_quota_bytes if is_owner else None),
     )
 
 
@@ -340,6 +348,56 @@ async def list_interviews(
         )
         for row in rows
     ]
+
+
+@router.get("/interviews/recordings", response_model=list[InterviewRecordingItemOut])
+async def list_interview_recordings(
+    user: CurrentUser, session: SessionDep, limit: int = 100
+) -> list[InterviewRecordingItemOut]:
+    limit = max(1, min(limit, 200))
+    rows = await session.execute(
+        select(InterviewRecording, InterviewSession)
+        .join(InterviewSession, InterviewSession.id == InterviewRecording.session_id)
+        .where(
+            InterviewRecording.user_id == user.id,
+            InterviewRecording.status == "ready",
+        )
+        .order_by(InterviewRecording.created_at.desc())
+        .limit(limit)
+    )
+    return [
+        InterviewRecordingItemOut(
+            id=str(rec.id),
+            session_id=str(session_row.id),
+            target_language=session_row.target_language,
+            stage=session_row.stage,
+            stage_key=service.stage_key(session_row.stage),
+            session_status=session_row.status,
+            score=session_row.score,
+            content_type=rec.content_type,
+            size_bytes=rec.size_bytes,
+            duration_ms=rec.duration_ms,
+            width=rec.width,
+            height=rec.height,
+            created_at=rec.created_at,
+            started_at=session_row.started_at,
+            ended_at=session_row.ended_at,
+        )
+        for rec, session_row in rows.all()
+    ]
+
+
+@router.post("/interviews/recordings/cleanup", response_model=InterviewCleanupOut)
+async def cleanup_interview_recordings(
+    user: CurrentUser, session: SessionDep
+) -> InterviewCleanupOut:
+    if user.role != "owner":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Apenas o owner pode limpar as gravações do servidor.",
+        )
+    result = await rec_service.cleanup(session)
+    return InterviewCleanupOut(**result)
 
 
 @router.get("/interviews/{interview_id}", response_model=InterviewOut)

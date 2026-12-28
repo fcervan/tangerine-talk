@@ -22,6 +22,7 @@ import {
   type InterviewMeta,
   type InterviewRecording,
   type InterviewRecordingCreated,
+  type InterviewRecordingItem,
   type InterviewSession,
   type InterviewStartResult,
   type InterviewSummary,
@@ -48,6 +49,8 @@ const STAGE_DESC: Record<number, TranslationKey> = {
 
 type View = "lobby" | "call" | "report";
 type UploadState = "idle" | "uploading" | "error";
+type Tab = "practice" | "videos";
+type CleanupState = "idle" | "running" | "done" | "error";
 
 function formatDate(value: string, locale: string): string {
   try {
@@ -60,6 +63,14 @@ function formatDate(value: string, locale: string): string {
   } catch {
     return value;
   }
+}
+
+function formatDuration(value: number | null): string | null {
+  if (value === null || value <= 0) return null;
+  const total = Math.round(value / 1000);
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
 function formatBytes(value: number, locale: string): string {
@@ -87,6 +98,13 @@ export default function InterviewCenter() {
   const [history, setHistory] = useState<InterviewSummary[]>([]);
   const [resumes, setResumes] = useState<ResumeItem[]>([]);
   const [view, setView] = useState<View>("lobby");
+  const [tab, setTab] = useState<Tab>("practice");
+  const [videos, setVideos] = useState<InterviewRecordingItem[]>([]);
+  const [videosLoading, setVideosLoading] = useState(false);
+  const [videosError, setVideosError] = useState(false);
+  const [expandedVideo, setExpandedVideo] = useState<string | null>(null);
+  const [cleanupState, setCleanupState] = useState<CleanupState>("idle");
+  const [cleanupMessage, setCleanupMessage] = useState<string | null>(null);
   const [session, setSession] = useState<InterviewSession | null>(null);
   const [currentLine, setCurrentLine] = useState<InterviewTurn | null>(null);
   const [audio, setAudio] = useState<InterviewAudio | null>(null);
@@ -134,6 +152,18 @@ export default function InterviewCenter() {
     }
   }, []);
 
+  const refreshVideos = useCallback(async () => {
+    setVideosLoading(true);
+    setVideosError(false);
+    try {
+      setVideos(await apiFetch<InterviewRecordingItem[]>("/interviews/recordings"));
+    } catch {
+      setVideosError(true);
+    } finally {
+      setVideosLoading(false);
+    }
+  }, []);
+
   const loadAll = useCallback(async () => {
     try {
       const [nextMeta, nextHistory, nextResumes] = await Promise.all([
@@ -152,6 +182,10 @@ export default function InterviewCenter() {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    if (tab === "videos") void refreshVideos();
+  }, [refreshVideos, tab]);
 
   useEffect(() => {
     setHandsFree(window.localStorage.getItem("tt_speech_mode") === "hands-free");
@@ -204,13 +238,13 @@ export default function InterviewCenter() {
         setSession((previous) =>
           previous && previous.id === sessionId ? { ...previous, recording: done } : previous,
         );
-        await Promise.all([refreshHistory(), refreshMeta()]);
+        await Promise.all([refreshHistory(), refreshMeta(), refreshVideos()]);
       } catch (err) {
         setUploadState("error");
         setUploadQuota(err instanceof ApiError && err.status === 413);
       }
     },
-    [refreshHistory, refreshMeta],
+    [refreshHistory, refreshMeta, refreshVideos],
   );
 
   const finalizeVideo = useCallback(
@@ -447,7 +481,7 @@ export default function InterviewCenter() {
         setSession(null);
         setView("lobby");
       }
-      await Promise.all([refreshHistory(), refreshMeta()]);
+      await Promise.all([refreshHistory(), refreshMeta(), refreshVideos()]);
     } catch {
       setError(t("interviews.loadError"));
     }
@@ -461,10 +495,51 @@ export default function InterviewCenter() {
       setSession(null);
       setPendingVideo(null);
       setUploadState("idle");
-      setView("lobby");
-      await Promise.all([refreshHistory(), refreshMeta(), loadAllResumes()]);
+      setExpandedVideo(null);
+      if (view !== "lobby") setView("lobby");
+      await Promise.all([refreshHistory(), refreshMeta(), refreshVideos(), loadAllResumes()]);
     } catch {
       setError(t("interviews.loadError"));
+    }
+  }
+
+  async function openRecordingReport(id: string) {
+    try {
+      const detail = await apiFetch<InterviewSession>(`/interviews/${id}`);
+      stopMediaForInterview();
+      setSession(detail);
+      setCurrentLine(null);
+      setAudio(null);
+      setUploadState("idle");
+      setPendingVideo(null);
+      setView("report");
+    } catch {
+      setError(t("interviews.loadError"));
+    }
+  }
+
+  async function runCleanup() {
+    setCleanupState("running");
+    setCleanupMessage(null);
+    try {
+      const result = await apiFetch<{
+        stale_uploads: number;
+        orphan_files: number;
+        broken_recordings: number;
+        freed_bytes: number;
+      }>("/interviews/recordings/cleanup", { method: "POST" });
+      const removed =
+        result.stale_uploads + result.orphan_files + result.broken_recordings;
+      setCleanupMessage(
+        t("interviews.cleanupDone", {
+          removed,
+          freed: formatBytes(result.freed_bytes, locale),
+        }),
+      );
+      setCleanupState("done");
+      await Promise.all([refreshVideos(), refreshMeta(), refreshHistory()]);
+    } catch {
+      setCleanupState("error");
     }
   }
 
@@ -594,6 +669,34 @@ export default function InterviewCenter() {
         </p>
       ) : null}
 
+      <div
+        role="tablist"
+        aria-label={t("interviews.eyebrow")}
+        className="mt-6 inline-flex rounded-pill bg-white p-1 shadow-card"
+      >
+        {(
+          [
+            { id: "practice", label: t("interviews.tabPractice") },
+            { id: "videos", label: t("interviews.tabVideos") },
+          ] as const
+        ).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === item.id}
+            onClick={() => setTab(item.id)}
+            className={`rounded-pill px-4 py-1.5 text-[13px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine ${
+              tab === item.id
+                ? "bg-tangerine text-white"
+                : "text-body hover:text-tangerine-darker"
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
       {!meta ? (
         <div className="mt-8 h-40 animate-pulse rounded-[24px] bg-white" aria-hidden />
       ) : (
@@ -719,6 +822,8 @@ export default function InterviewCenter() {
         </>
       )}
 
+      {tab === "practice" ? (
+        <>
       <section className="mt-10" aria-labelledby="interview-history-title">
         <h2 id="interview-history-title" className="text-[18px] font-semibold">
           {t("interviews.historyTitle")}
@@ -774,7 +879,241 @@ export default function InterviewCenter() {
       </section>
 
       <ResumeSection t={t} resumes={resumes} setResumes={setResumes} reload={loadAll} />
+        </>
+      ) : meta ? (
+        <VideosPanel
+          t={t}
+          locale={locale}
+          meta={meta}
+          videos={videos}
+          loading={videosLoading}
+          loadError={videosError}
+          expandedId={expandedVideo}
+          cleanupState={cleanupState}
+          cleanupMessage={cleanupMessage}
+          onToggleVideo={(id) =>
+            setExpandedVideo((current) => (current === id ? null : id))
+          }
+          onOpenReport={(id) => void openRecordingReport(id)}
+          onDelete={(id) => void deleteRecordingAndInterview(id)}
+          onCleanup={() => void runCleanup()}
+        />
+      ) : null}
     </div>
+  );
+}
+
+// ── Painel de vídeos ────────────────────────────────────────────────────────
+
+function VideosPanel({
+  t,
+  locale,
+  meta,
+  videos,
+  loading,
+  loadError,
+  expandedId,
+  cleanupState,
+  cleanupMessage,
+  onToggleVideo,
+  onOpenReport,
+  onDelete,
+  onCleanup,
+}: {
+  t: (key: TranslationKey, params?: Record<string, string | number>) => string;
+  locale: string;
+  meta: InterviewMeta;
+  videos: InterviewRecordingItem[];
+  loading: boolean;
+  loadError: boolean;
+  expandedId: string | null;
+  cleanupState: CleanupState;
+  cleanupMessage: string | null;
+  onToggleVideo: (id: string) => void;
+  onOpenReport: (id: string) => void;
+  onDelete: (id: string) => void;
+  onCleanup: () => void;
+}) {
+  const storagePercent =
+    meta.storage_limit_bytes > 0
+      ? Math.min(100, Math.round((meta.storage_used_bytes / meta.storage_limit_bytes) * 100))
+      : 0;
+  const serverPercent =
+    meta.server_limit_bytes && meta.server_limit_bytes > 0 && meta.server_used_bytes !== null
+      ? Math.min(
+          100,
+          Math.round((meta.server_used_bytes / meta.server_limit_bytes) * 100),
+        )
+      : 0;
+  const isOwner = meta.server_used_bytes !== null && meta.server_limit_bytes !== null;
+
+  return (
+    <section className="mt-8" aria-labelledby="interview-videos-title">
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <div>
+          <h2 id="interview-videos-title" className="text-[18px] font-semibold">
+            {t("interviews.videosTitle")}
+          </h2>
+          <p className="mt-1 max-w-2xl text-[14px] leading-relaxed text-body">
+            {t("interviews.videosSubtitle")}
+          </p>
+        </div>
+        <span className="rounded-pill bg-white px-3 py-1 text-[12px] font-medium text-body">
+          {t("interviews.videosCount", { count: meta.recording_count })}
+        </span>
+      </div>
+
+      <div className="rounded-2xl bg-white p-4">
+        <div className="flex items-center justify-between gap-2 text-[13px] text-body">
+          <span>{t("interviews.videoQuotaLabel")}</span>
+          <span>
+            {t("interviews.videoQuota", {
+              used: formatBytes(meta.storage_used_bytes, locale),
+              limit: formatBytes(meta.storage_limit_bytes, locale),
+            })}
+          </span>
+        </div>
+        <div className="mt-1 h-1.5 overflow-hidden rounded-pill bg-mist">
+          <div
+            className="h-full rounded-pill bg-tangerine"
+            style={{ width: `${storagePercent}%` }}
+          />
+        </div>
+        {isOwner ? (
+          <>
+            <div className="mt-4 flex items-center justify-between gap-2 text-[13px] text-body">
+              <span>{t("interviews.serverQuotaLabel")}</span>
+              <span>
+                {t("interviews.videoQuota", {
+                  used: formatBytes(meta.server_used_bytes ?? 0, locale),
+                  limit: formatBytes(meta.server_limit_bytes ?? 0, locale),
+                })}
+              </span>
+            </div>
+            <div className="mt-1 h-1.5 overflow-hidden rounded-pill bg-mist">
+              <div
+                className="h-full rounded-pill bg-ink/70"
+                style={{ width: `${serverPercent}%` }}
+              />
+            </div>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+              <div className="min-w-0">
+                <p className="text-[13px] font-medium">{t("interviews.cleanupTitle")}</p>
+                <p className="text-[12px] leading-relaxed text-body-light">
+                  {t("interviews.cleanupHint")}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={cleanupState === "running"}
+                onClick={onCleanup}
+                className="rounded-pill border border-line px-4 py-1.5 text-[13px] font-medium text-body transition hover:border-tangerine hover:text-tangerine-darker focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {cleanupState === "running"
+                  ? t("interviews.cleanupRunning")
+                  : t("interviews.cleanupRun")}
+              </button>
+            </div>
+            {cleanupState === "done" && cleanupMessage ? (
+              <p aria-live="polite" className="mt-2 text-[12px] text-tangerine-darker">
+                {cleanupMessage}
+              </p>
+            ) : null}
+            {cleanupState === "error" ? (
+              <p role="alert" className="mt-2 text-[12px] text-tangerine-darker">
+                {t("interviews.cleanupError")}
+              </p>
+            ) : null}
+          </>
+        ) : null}
+      </div>
+
+      {loading && videos.length === 0 ? (
+        <div className="mt-4 h-28 animate-pulse rounded-[24px] bg-white" aria-hidden />
+      ) : loadError && videos.length === 0 ? (
+        <p role="alert" className="mt-4 text-[14px] text-tangerine-darker">
+          {t("interviews.videosLoadError")}
+        </p>
+      ) : videos.length === 0 ? (
+        <p className="mt-4 rounded-2xl bg-white px-4 py-4 text-[14px] text-body">
+          {t("interviews.videosEmpty")}
+        </p>
+      ) : (
+        <ul className="mt-4 space-y-3">
+          {videos.map((video) => {
+            const expanded = expandedId === video.session_id;
+            const stageTitle = STAGE_TITLE[video.stage]
+              ? t(STAGE_TITLE[video.stage])
+              : t("interviews.stage0");
+            const duration = formatDuration(video.duration_ms);
+            const resolution =
+              video.width && video.height ? `${video.width}×${video.height}` : "480p";
+            const metaLine = t("interviews.videoMeta", {
+              duration: duration ?? t("interviews.durationUnknown"),
+              resolution,
+              size: formatBytes(video.size_bytes, locale),
+            });
+            return (
+              <li key={video.id} className="card rounded-[24px] p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="text-[15px] font-semibold">{stageTitle}</h3>
+                    <p className="mt-0.5 text-[12px] text-body-light">
+                      {t("interviews.recordedAt", {
+                        date: formatDate(video.created_at, locale),
+                      })}
+                      {" · "}
+                      {video.target_language}
+                      {video.score !== null
+                        ? ` · ${t("interviews.scoreLabel", { score: video.score })}`
+                        : ""}
+                    </p>
+                    <p className="mt-0.5 text-[12px] text-body-light">{metaLine}</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onToggleVideo(video.session_id)}
+                      aria-expanded={expanded}
+                      className="rounded-pill bg-tangerine px-4 py-1.5 text-[13px] font-semibold text-white transition hover:bg-tangerine-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine focus-visible:ring-offset-2"
+                    >
+                      {expanded
+                        ? t("interviews.hideVideoPlayer")
+                        : t("interviews.watchVideo")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenReport(video.session_id)}
+                      className="rounded-pill border border-line px-4 py-1.5 text-[13px] font-medium text-body transition hover:border-tangerine hover:text-tangerine-darker focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+                    >
+                      {t("interviews.openReport")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDelete(video.session_id)}
+                      className="rounded-pill border border-line px-4 py-1.5 text-[13px] font-medium text-body transition hover:border-tangerine hover:text-tangerine-darker focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+                    >
+                      {t("interviews.deleteRecording")}
+                    </button>
+                  </div>
+                </div>
+                {expanded ? (
+                  <video
+                    key={video.id}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    src={`/api/interviews/${video.session_id}/recording`}
+                    className="mt-3 w-full rounded-2xl bg-black"
+                    style={{ maxHeight: 420 }}
+                  />
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }
 
