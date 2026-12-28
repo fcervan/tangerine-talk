@@ -681,6 +681,15 @@ provedor ou reconhecimento do navegador), com opção de digitar.
   gravação em vídeo ativa o analisador usa o próprio stream da câmera; sem
   vídeo, um stream de áudio avulso é aberto sob demanda. O botão manual
   continua funcionando e encerrar/descartar cancela a escuta em andamento.
+- **Streaming da fala (SSE):** `POST /interviews/{id}/turn/stream` processa e
+  grava o turno uma única vez e devolve `event: turn` (texto, sessão e
+  relatório, quando for o fim) seguido de `event: audio` por frase — a fala é
+  dividida por `split_sentences` e sintetizada frase a frase com o cache de
+  TTS — até `event: done`. O front (`media.speakChunks`) toca os blocos em
+  sequência e começa a falar antes da última frase ficar pronta, mixando o
+  áudio na gravação como antes; interrupção, encerrar ou sair cancela o
+  stream e a fila. Sem áudio do provedor, cai na voz do navegador; se o stream
+  falhar antes de aceitar o turno, o front usa o endpoint `/turn` tradicional.
 - **Gravação em vídeo (480p/15 fps):** com a opção ligada (padrão), o navegador
   abre câmera + microfone e grava a chamada em WebM/MP4 via `MediaRecorder`
   (`components/interviews/useInterviewMedia.ts`). A voz do entrevistador (TTS
@@ -721,7 +730,8 @@ provedor ou reconhecimento do navegador), com opção de digitar.
   (`POST` aceita `stage` 0–4 e `job_description` na etapa 3; `GET /interviews/{id}`
   devolve `question_count`),
   `GET/DELETE /interviews/{id}`, `POST /interviews/{id}/turn`,
-  `POST /interviews/{id}/repeat`, `POST /interviews/{id}/end`,
+  `POST /interviews/{id}/turn/stream` (SSE), `POST /interviews/{id}/repeat`,
+  `POST /interviews/{id}/end`,
   `POST /interviews/{id}/recording`, `PUT /interviews/{id}/recording/chunk`,
   `POST /interviews/{id}/recording/complete`,
   `GET/DELETE /interviews/{id}/recording`, `GET /interviews/recordings` e
@@ -737,7 +747,7 @@ provedor ou reconhecimento do navegador), com opção de digitar.
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (316 testes)
+cd api && uv run pytest -q            # backend (319 testes)
 cd api && uv run ruff check . && uv run mypy app
 npx playwright test                   # E2E (front :3000 + API :8010)
 ```
@@ -895,7 +905,7 @@ api/
                   0020 inscrições Web Push + marca de push enviado ·
                   0021 correção híbrida + cache de vereditos ·
                   0022 entrevistas com IA + currículo profissional + gravações
-  tests/          316 testes, incluindo isolamento entre usuários
+  tests/          319 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote, service worker (`sw.js`) e pacote estático de imagens dos exercícios

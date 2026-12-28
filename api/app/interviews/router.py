@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from typing import Annotated, Any
 
@@ -432,6 +433,68 @@ async def interview_turn(
         audio=_audio_out(result.audio),
         tts_ok=bool(result.audio),
         session=await _interview_out(session, row),
+    )
+
+
+@router.post("/interviews/{interview_id}/turn/stream")
+async def interview_turn_stream(
+    interview_id: uuid.UUID,
+    payload: InterviewTurnIn,
+    user: CurrentUser,
+    session: SessionDep,
+) -> StreamingResponse:
+    """Resposta do turno em SSE: texto primeiro, depois o áudio por frases.
+
+    O turno (e, se for o caso, o relatório/XP) é processado e gravado antes de
+    abrir o stream. Os eventos `audio` chegam conforme cada frase é sintetizada
+    pelo TTS (com cache por frase), então a primeira fala começa antes de a
+    última ficar pronta. Eventos: `turn`, `audio` e `done`.
+    """
+    row = await _get_session(session, user, interview_id)
+    try:
+        prepared = await service.prepare_answer(
+            session, user, row, payload.text, payload.duration_ms
+        )
+    except InterviewError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    session_out = await _interview_out(session, row)
+    turn_payload: dict[str, Any] = {
+        "ok": True,
+        "transcript": prepared.transcript,
+        "matched": prepared.matched,
+        "action": prepared.action,
+        "reply": _turn_out(prepared.turn).model_dump(mode="json"),
+        "session": session_out.model_dump(mode="json"),
+    }
+    spoken = prepared.spoken_text
+    language = row.target_language
+
+    async def events() -> Any:
+        def frame(event: str, data: dict[str, Any]) -> str:
+            return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+        yield frame("turn", turn_payload)
+        chunks = service.split_sentences(spoken)
+        any_audio = False
+        for index, chunk in enumerate(chunks):
+            audio = await service.synthesize_line(session, user, chunk, language)
+            if audio and audio.get("audio_base64"):
+                any_audio = True
+                yield frame(
+                    "audio",
+                    {
+                        "index": index,
+                        "total": len(chunks),
+                        "audio_base64": audio["audio_base64"],
+                        "content_type": audio.get("content_type") or "audio/mpeg",
+                    },
+                )
+        yield frame("done", {"tts_ok": any_audio, "chunks": len(chunks)})
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 

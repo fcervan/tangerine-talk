@@ -703,11 +703,31 @@ function refreshSession(): Promise<boolean> {
   return refreshPromise;
 }
 
-export async function apiFetch<T>(
-  path: string,
-  init: RequestInit = {},
-  allowRefresh = true,
-): Promise<T> {
+async function errorDetail(response: Response): Promise<string> {
+  let detail = "Erro na requisição.";
+  try {
+    const body: unknown = await response.json();
+    if (body && typeof body === "object" && "detail" in body) {
+      const raw = body.detail;
+      if (typeof raw === "string") {
+        detail = raw;
+      } else if (Array.isArray(raw) && raw.length > 0) {
+        // FastAPI devolve lista de erros de validação (422).
+        const first = raw[0] as { msg?: unknown; loc?: unknown };
+        const message = typeof first.msg === "string" ? first.msg : "";
+        const field = Array.isArray(first.loc)
+          ? first.loc.filter((part) => part !== "body").join(".")
+          : "";
+        detail = field ? `${field}: ${message}` : message || detail;
+      }
+    }
+  } catch {
+    // Resposta sem JSON: mantém a mensagem genérica.
+  }
+  return detail;
+}
+
+function prepareHeaders(init: RequestInit): Headers {
   const headers = new Headers(init.headers);
   if (
     init.body !== undefined &&
@@ -716,43 +736,43 @@ export async function apiFetch<T>(
   ) {
     headers.set("Content-Type", "application/json");
   }
+  return headers;
+}
 
+export async function apiFetch<T>(
+  path: string,
+  init: RequestInit = {},
+  allowRefresh = true,
+): Promise<T> {
+  const response = await apiStream(path, init, allowRefresh);
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+/**
+ * Faz a requisição e devolve a `Response` crua (para SSE/streaming), com o
+ * mesmo refresh automático de sessão do `apiFetch`.
+ */
+export async function apiStream(
+  path: string,
+  init: RequestInit = {},
+  allowRefresh = true,
+): Promise<Response> {
   const response = await fetch(`/api${path}`, {
     ...init,
-    headers,
+    headers: prepareHeaders(init),
     credentials: "same-origin",
   });
 
   if (response.status === 401 && allowRefresh && !path.startsWith("/auth/")) {
-    if (await refreshSession()) return apiFetch<T>(path, init, false);
+    if (await refreshSession()) return apiStream(path, init, false);
   }
 
   if (!response.ok) {
-    let detail = "Erro na requisição.";
-    try {
-      const body: unknown = await response.json();
-      if (body && typeof body === "object" && "detail" in body) {
-        const raw = body.detail;
-        if (typeof raw === "string") {
-          detail = raw;
-        } else if (Array.isArray(raw) && raw.length > 0) {
-          // FastAPI devolve lista de erros de validação (422).
-          const first = raw[0] as { msg?: unknown; loc?: unknown };
-          const message = typeof first.msg === "string" ? first.msg : "";
-          const field = Array.isArray(first.loc)
-            ? first.loc.filter((part) => part !== "body").join(".")
-            : "";
-          detail = field ? `${field}: ${message}` : message || detail;
-        }
-      }
-    } catch {
-      // Resposta sem JSON: mantém a mensagem genérica.
-    }
-    throw new ApiError(response.status, detail);
+    throw new ApiError(response.status, await errorDetail(response));
   }
 
-  if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
+  return response;
 }
 
 export function jsonBody(value: unknown): string {

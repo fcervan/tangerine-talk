@@ -14,6 +14,7 @@ import base64
 import contextlib
 import hashlib
 import json
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -273,6 +274,35 @@ async def synthesize_line(
     return data
 
 
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+_CJK_SENTENCE_SPLIT = re.compile(r"(?<=[。！？])(?=\S)")
+
+
+def split_sentences(text: str) -> list[str]:
+    """Divide uma fala em frases curtas para sintetizar e tocar em streaming.
+
+    Junta fragmentos muito curtos (ex.: "Mr." ou "Hi!") à frase seguinte para
+    não gerar blocos de áudio sem sentido; devolve sempre pelo menos um bloco.
+    """
+    cleaned = " ".join((text or "").split())
+    if not cleaned:
+        return []
+    parts: list[str] = []
+    for part in _SENTENCE_SPLIT.split(cleaned):
+        parts.extend(piece for piece in _CJK_SENTENCE_SPLIT.split(part) if piece.strip())
+    merged: list[str] = []
+    for part in parts:
+        piece = part.strip()
+        if not piece:
+            continue
+        if merged and len(merged[-1]) < 12:
+            joiner = "" if merged[-1][-1] in "。！？" else " "
+            merged[-1] = f"{merged[-1]}{joiner}{piece}"
+        else:
+            merged.append(piece)
+    return merged or [cleaned]
+
+
 # ── Turnos e serialização ──────────────────────────────────────────────────
 
 
@@ -486,20 +516,32 @@ class TurnResult:
     status: str
 
 
-async def answer(
+@dataclass(slots=True)
+class PreparedTurn:
+    """Turno já processado (texto, estado e relatório) antes do TTS."""
+
+    turn: InterviewTurn
+    transcript: str
+    matched: bool
+    action: str  # ask | retry | end
+    status: str
+    spoken_text: str
+
+
+async def prepare_answer(
     session: AsyncSession,
     user: User,
     row: InterviewSession,
     text: str,
     duration_ms: int | None = None,
-) -> TurnResult:
+) -> PreparedTurn:
     if row.status != "active":
         raise InterviewError("Esta entrevista já foi encerrada.", 409)
     cleaned = (text or "").strip()
     if not cleaned:
         raise InterviewError("Nenhuma fala foi reconhecida. Tente de novo.", 422)
     if row.mode != "vocab":
-        return await _answer_generative(session, user, row, cleaned, duration_ms)
+        return await _prepare_generative_answer(session, user, row, cleaned, duration_ms)
     script = await _script_for_row(row)
     step = _current_step(row, script)
     state = dict(row.script or {"step": 0, "retries": 0})
@@ -529,9 +571,8 @@ async def answer(
         )
         session.add(reply)
         await session.flush()
-        audio = await synthesize_line(session, user, script.repair, row.target_language)
         await session.commit()
-        return TurnResult(reply, audio, cleaned, False, "retry", row.status)
+        return PreparedTurn(reply, cleaned, False, "retry", row.status, script.repair)
 
     state["retries"] = 0
     next_index = step_index + 1
@@ -548,9 +589,8 @@ async def answer(
         )
         session.add(reply)
         await session.flush()
-        audio = await synthesize_line(session, user, next_step.say, row.target_language)
         await session.commit()
-        return TurnResult(reply, audio, cleaned, matched, "ask", row.status)
+        return PreparedTurn(reply, cleaned, matched, "ask", row.status, next_step.say)
 
     # Última resposta: o entrevistador fecha e o relatório é calculado.
     state["step"] = next_index
@@ -564,19 +604,37 @@ async def answer(
     )
     session.add(closing)
     await session.flush()
-    audio = await synthesize_line(session, user, script.closing, row.target_language)
     await _finalize(session, user, row)
     await session.commit()
-    return TurnResult(closing, audio, cleaned, matched, "end", row.status)
+    return PreparedTurn(closing, cleaned, matched, "end", row.status, script.closing)
 
 
-async def _answer_generative(
+async def answer(
+    session: AsyncSession,
+    user: User,
+    row: InterviewSession,
+    text: str,
+    duration_ms: int | None = None,
+) -> TurnResult:
+    prepared = await prepare_answer(session, user, row, text, duration_ms)
+    audio = await synthesize_line(session, user, prepared.spoken_text, row.target_language)
+    return TurnResult(
+        prepared.turn,
+        audio,
+        prepared.transcript,
+        prepared.matched,
+        prepared.action,
+        prepared.status,
+    )
+
+
+async def _prepare_generative_answer(
     session: AsyncSession,
     user: User,
     row: InterviewSession,
     cleaned: str,
     duration_ms: int | None,
-) -> TurnResult:
+) -> PreparedTurn:
     state = dict(row.script or {})
     prompts = state.get("prompts")
     if not isinstance(prompts, list) or not prompts:
@@ -611,9 +669,8 @@ async def _answer_generative(
         )
         session.add(reply)
         await session.flush()
-        audio = await synthesize_line(session, user, text, row.target_language)
         await session.commit()
-        return TurnResult(reply, audio, cleaned, True, "ask", row.status)
+        return PreparedTurn(reply, cleaned, True, "ask", row.status, text)
 
     state["step"] = next_index
     row.script = state
@@ -628,10 +685,9 @@ async def _answer_generative(
     )
     session.add(closing)
     await session.flush()
-    audio = await synthesize_line(session, user, closing_text, row.target_language)
     await _finalize(session, user, row)
     await session.commit()
-    return TurnResult(closing, audio, cleaned, True, "end", row.status)
+    return PreparedTurn(closing, cleaned, True, "end", row.status, closing_text)
 
 
 def _short_phrase_present(phrase: str, texts: list[str]) -> bool:

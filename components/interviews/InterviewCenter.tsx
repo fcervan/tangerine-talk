@@ -17,6 +17,7 @@ import { useRecorder } from "@/components/lesson/useRecorder";
 import {
   ApiError,
   apiFetch,
+  apiStream,
   jsonBody,
   type InterviewAudio,
   type InterviewMeta,
@@ -31,6 +32,7 @@ import {
   type ResumeItem,
 } from "@/lib/api";
 import type { TranslationKey } from "@/lib/i18n";
+import { readSse } from "@/lib/sse";
 
 import { useInterviewMedia, type RecordedVideo } from "./useInterviewMedia";
 
@@ -133,6 +135,7 @@ export default function InterviewCenter() {
   const finalizingRef = useRef(false);
   const startingListenRef = useRef(false);
   const handleBargeInRef = useRef<() => void>(() => undefined);
+  const streamAbortRef = useRef<AbortController | null>(null);
 
   const [uploadState, setUploadState] = useState<UploadState>("idle");
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -279,6 +282,8 @@ export default function InterviewCenter() {
   );
 
   const stopMediaForInterview = useCallback(() => {
+    streamAbortRef.current?.abort();
+    streamAbortRef.current = null;
     mediaActiveRef.current = false;
     media.stopSpeaking();
     media.discardRecording();
@@ -349,38 +354,113 @@ export default function InterviewCenter() {
       setError(null);
       setInterrupted(false);
       setTyping(false);
-      try {
-        const result = await apiFetch<InterviewTurnResult>(
-          `/interviews/${session.id}/turn`,
-          {
-            method: "POST",
-            body: jsonBody({
-              text: cleaned,
-              duration_ms: durationMs && durationMs > 0 ? Math.round(durationMs) : null,
-            }),
-          },
-        );
+      const payload = {
+        text: cleaned,
+        duration_ms: durationMs && durationMs > 0 ? Math.round(durationMs) : null,
+      };
+      const applyResult = (result: InterviewTurnResult, playback: Promise<void>) => {
         setSession(result.session);
         setCandidateSaid(cleaned);
         setFeedback(result.action === "retry" ? "retry" : "ok");
         setCurrentLine(result.reply);
-        setAudio(result.audio);
+        setAudio(null);
         setShowHint(false);
         setTyped("");
-        const playback = media.speak(
-          result.reply.text,
-          result.audio,
-          result.session.target_language,
-        );
         if (result.action === "end" || result.session.status !== "active") {
           setView("report");
           void refreshHistory();
           // Inclui a fala final do entrevistador no vídeo antes de parar.
           void playback.then(() => finalizeVideo(result.session.id));
         }
+      };
+      let streamController: AbortController | null = null;
+      let streamAccepted = false;
+      try {
+        streamAbortRef.current?.abort();
+        const controller = new AbortController();
+        streamController = controller;
+        streamAbortRef.current = controller;
+        const response = await apiStream(`/interviews/${session.id}/turn/stream`, {
+          method: "POST",
+          body: jsonBody(payload),
+          signal: controller.signal,
+        });
+        streamAccepted = true;
+        if (!response.body) throw new Error("stream sem corpo");
+        const events = readSse(response.body);
+        const first = await events.next();
+        if (first.done || first.value.event !== "turn") throw new Error("stream sem turno");
+        const turn = JSON.parse(first.value.data) as InterviewTurnResult;
+        const language = turn.session.target_language;
+        const audioChunks = (async function* () {
+          try {
+            for await (const ev of events) {
+              if (ev.event === "audio") {
+                const chunk = JSON.parse(ev.data) as {
+                  audio_base64?: string | null;
+                  content_type?: string | null;
+                };
+                yield {
+                  audio_base64: chunk.audio_base64 ?? null,
+                  content_type: chunk.content_type ?? null,
+                };
+              } else if (ev.event === "done") {
+                return;
+              }
+            }
+          } catch {
+            // Queda no meio do stream: o que já tocou vale; o resto cai na voz do navegador.
+          }
+        })();
+        const playback = media.speakChunks(turn.reply.text, language, audioChunks);
+        applyResult(turn, playback);
       } catch {
-        setError(t("interviews.sendError"));
+        if (streamController?.signal.aborted) {
+          // Cancelado por interrupção/saída: não é erro.
+          return;
+        }
+        if (streamAccepted) {
+          // O servidor já processou o turno; recupera o estado sem reenviar.
+          try {
+            const detail = await apiFetch<InterviewSession>(`/interviews/${session.id}`);
+            setSession(detail);
+            const lastReply =
+              [...detail.turns].reverse().find((turn) => turn.role === "interviewer") ?? null;
+            if (lastReply) {
+              setCurrentLine(lastReply);
+              const playback = media.speak(lastReply.text, null, detail.target_language);
+              if (detail.status !== "active") {
+                setView("report");
+                void refreshHistory();
+                void playback.then(() => finalizeVideo(detail.id));
+              }
+            }
+          } catch {
+            setError(t("interviews.sendError"));
+          }
+          return;
+        }
+        // Fallback para o endpoint sem streaming.
+        try {
+          const result = await apiFetch<InterviewTurnResult>(
+            `/interviews/${session.id}/turn`,
+            { method: "POST", body: jsonBody(payload) },
+          );
+          const playback = media.speak(
+            result.reply.text,
+            result.audio,
+            result.session.target_language,
+          );
+          applyResult(result, playback);
+        } catch (fallbackErr) {
+          if (fallbackErr instanceof ApiError && fallbackErr.status === 409) {
+            setError(fallbackErr.message);
+          } else {
+            setError(t("interviews.sendError"));
+          }
+        }
       } finally {
+        if (streamAbortRef.current === streamController) streamAbortRef.current = null;
         setSubmitting(false);
       }
     },
@@ -425,6 +505,8 @@ export default function InterviewCenter() {
   // Interrupção (barge-in) no modo contínuo: a IA para e a escuta já começa.
   useEffect(() => {
     handleBargeInRef.current = () => {
+      streamAbortRef.current?.abort();
+      streamAbortRef.current = null;
       if (view !== "call" || recorder.state !== "idle") return;
       void beginListening(true);
     };
@@ -473,6 +555,8 @@ export default function InterviewCenter() {
       void recorder.stop().then(() => recorder.reset());
     }
     setInterrupted(false);
+    streamAbortRef.current?.abort();
+    streamAbortRef.current = null;
     let nextAudio = audio;
     if (!nextAudio?.audio_base64) {
       try {
@@ -491,6 +575,8 @@ export default function InterviewCenter() {
     if (!session) return;
     setConfirmEnd(false);
     setInterrupted(false);
+    streamAbortRef.current?.abort();
+    streamAbortRef.current = null;
     if (recorder.state === "recording") {
       submittedRef.current = false;
       void recorder.stop().then(() => recorder.reset());

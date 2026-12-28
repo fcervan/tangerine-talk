@@ -21,6 +21,8 @@ export interface InterviewMediaOptions {
   onBargeIn?: () => void;
 }
 
+type PlayResult = "played" | "failed" | "stopped";
+
 export interface InterviewMedia {
   /** Fluxo da câmera para o preview local (mudo). */
   previewStream: MediaStream | null;
@@ -33,6 +35,12 @@ export interface InterviewMedia {
   stopRecording: () => Promise<RecordedVideo | null>;
   discardRecording: () => void;
   speak: (text: string, audio: PlaybackAudio | null, language: string) => Promise<void>;
+  /** Toca uma sequência de áudios (frases do TTS) conforme chegam do stream. */
+  speakChunks: (
+    text: string,
+    language: string,
+    chunks: AsyncIterable<PlaybackAudio>,
+  ) => Promise<void>;
   stopSpeaking: () => void;
 }
 
@@ -88,6 +96,7 @@ export function useInterviewMedia(options: InterviewMediaOptions = {}): Intervie
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const playbackTokenRef = useRef(0);
   const pendingSettleRef = useRef<(() => void) | null>(null);
+  const playResolverRef = useRef<((result: PlayResult) => void) | null>(null);
   const micAnalyserRef = useRef<AnalyserNode | null>(null);
   // Microfone avulso para o barge-in quando não há gravação de vídeo ativa.
   const monitorStreamRef = useRef<MediaStream | null>(null);
@@ -168,9 +177,16 @@ export function useInterviewMedia(options: InterviewMediaOptions = {}): Intervie
     }
   }, []);
 
+  const resolveCurrentPlay = useCallback((result: PlayResult) => {
+    const resolver = playResolverRef.current;
+    playResolverRef.current = null;
+    resolver?.(result);
+  }, []);
+
   const stopSpeakingInternal = useCallback(() => {
     stopBargeInMonitor();
     playbackTokenRef.current += 1;
+    resolveCurrentPlay("stopped");
     const source = sourceRef.current;
     sourceRef.current = null;
     if (source) {
@@ -196,7 +212,7 @@ export function useInterviewMedia(options: InterviewMediaOptions = {}): Intervie
     closeMonitor();
     setSpeaking(false);
     settle?.();
-  }, [closeMonitor, stopBargeInMonitor]);
+  }, [closeMonitor, resolveCurrentPlay, stopBargeInMonitor]);
 
   /** Vigia o microfone durante a fala da IA para detectar interrupção. */
   const armBargeInMonitor = useCallback(() => {
@@ -390,6 +406,104 @@ export function useInterviewMedia(options: InterviewMediaOptions = {}): Intervie
     }
   }, [cleanupRecorder, closeMonitor]);
 
+  const playOneAudio = useCallback(
+    (audio: PlaybackAudio, token: number): Promise<PlayResult> => {
+      return new Promise<PlayResult>((resolve) => {
+        let done = false;
+        const finish = (result: PlayResult) => {
+          if (done) return;
+          done = true;
+          if (playResolverRef.current === finish) playResolverRef.current = null;
+          resolve(result);
+        };
+        if (playbackTokenRef.current !== token) {
+          finish("stopped");
+          return;
+        }
+        const base64 = audio.audio_base64;
+        if (!base64) {
+          finish("failed");
+          return;
+        }
+        playResolverRef.current = finish;
+        const context = audioCtxRef.current;
+        const destination = destRef.current;
+        if (context && destination && context.state !== "closed") {
+          context
+            .decodeAudioData(base64ToArrayBuffer(base64))
+            .then((buffer) => {
+              if (done) return;
+              if (
+                playbackTokenRef.current !== token ||
+                !audioCtxRef.current ||
+                !destRef.current
+              ) {
+                finish("stopped");
+                return;
+              }
+              const liveContext = audioCtxRef.current;
+              const source = liveContext.createBufferSource();
+              source.buffer = buffer;
+              source.connect(liveContext.destination);
+              source.connect(destRef.current);
+              sourceRef.current = source;
+              source.onended = () => finish("played");
+              source.start();
+            })
+            .catch(() => finish("failed"));
+          return;
+        }
+        const element = new Audio(
+          `data:${audio.content_type ?? "audio/mpeg"};base64,${base64}`,
+        );
+        elementRef.current = element;
+        element.onended = () => finish("played");
+        element.onerror = () => {
+          elementRef.current = null;
+          finish(playbackTokenRef.current === token ? "failed" : "stopped");
+        };
+        element.play().catch(() => {
+          elementRef.current = null;
+          finish(playbackTokenRef.current === token ? "failed" : "stopped");
+        });
+      });
+    },
+    [],
+  );
+
+  const speakBrowserVoice = useCallback(
+    (text: string, language: string, token: number): Promise<PlayResult> => {
+      return new Promise<PlayResult>((resolve) => {
+        if (playbackTokenRef.current !== token) {
+          resolve("stopped");
+          return;
+        }
+        if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+          resolve("failed");
+          return;
+        }
+        let done = false;
+        const finish = (result: PlayResult) => {
+          if (done) return;
+          done = true;
+          if (playResolverRef.current === finish) playResolverRef.current = null;
+          resolve(result);
+        };
+        playResolverRef.current = finish;
+        setUsingBrowserVoice(true);
+        setSpeaking(true);
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = language;
+        utterance.onend = () => finish("played");
+        utterance.onerror = () => finish("failed");
+        utteranceRef.current = utterance;
+        window.speechSynthesis.speak(utterance);
+      });
+    },
+    [],
+  );
+
   const speak = useCallback(
     (text: string, audio: PlaybackAudio | null, language: string): Promise<void> => {
       stopSpeakingInternal();
@@ -412,80 +526,81 @@ export function useInterviewMedia(options: InterviewMediaOptions = {}): Intervie
           resolve();
         };
         pendingSettleRef.current = settle;
-
-        const speakWithBrowser = () => {
-          if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        void (async () => {
+          let result: PlayResult = "failed";
+          if (audio?.audio_base64) result = await playOneAudio(audio, token);
+          if (playbackTokenRef.current !== token || result === "stopped") {
             settle();
             return;
           }
-          setUsingBrowserVoice(true);
-          setSpeaking(true);
-          window.speechSynthesis.cancel();
-          const utterance = new SpeechSynthesisUtterance(text);
-          utterance.lang = language;
-          utterance.onend = settle;
-          utterance.onerror = settle;
-          utteranceRef.current = utterance;
-          window.speechSynthesis.speak(utterance);
-        };
-
-        if (audio?.audio_base64) {
-          const context = audioCtxRef.current;
-          const destination = destRef.current;
-          if (context && destination && context.state !== "closed") {
-            setSpeaking(true);
-            context
-              .decodeAudioData(base64ToArrayBuffer(audio.audio_base64))
-              .then((buffer) => {
-                if (
-                  playbackTokenRef.current !== token ||
-                  !audioCtxRef.current ||
-                  !destRef.current
-                ) {
-                  settle();
-                  return;
-                }
-                const liveContext = audioCtxRef.current;
-                const source = liveContext.createBufferSource();
-                source.buffer = buffer;
-                source.connect(liveContext.destination);
-                source.connect(destRef.current);
-                sourceRef.current = source;
-                source.onended = settle;
-                source.start();
-              })
-              .catch(() => {
-                if (playbackTokenRef.current !== token) {
-                  settle();
-                  return;
-                }
-                setUsingBrowserVoice(false);
-                speakWithBrowser();
-              });
-            return;
+          if (result === "failed") {
+            await speakBrowserVoice(text, language, token);
           }
-          const element = new Audio(
-            `data:${audio.content_type ?? "audio/mpeg"};base64,${audio.audio_base64}`,
-          );
-          elementRef.current = element;
-          setSpeaking(true);
-          element.onended = settle;
-          element.onerror = () => {
-            elementRef.current = null;
-            if (playbackTokenRef.current === token) speakWithBrowser();
-            else settle();
-          };
-          element.play().catch(() => {
-            elementRef.current = null;
-            if (playbackTokenRef.current === token) speakWithBrowser();
-            else settle();
-          });
-          return;
-        }
-        speakWithBrowser();
+          settle();
+        })();
       });
     },
-    [armBargeInMonitor, stopSpeakingInternal],
+    [armBargeInMonitor, playOneAudio, speakBrowserVoice, stopSpeakingInternal],
+  );
+
+  const speakChunks = useCallback(
+    (
+      text: string,
+      language: string,
+      chunks: AsyncIterable<PlaybackAudio>,
+    ): Promise<void> => {
+      stopSpeakingInternal();
+      const token = playbackTokenRef.current;
+      armBargeInMonitor();
+      setSpeaking(true);
+      setUsingBrowserVoice(false);
+      return new Promise<void>((resolve) => {
+        let settled = false;
+        const settle = () => {
+          if (settled) return;
+          settled = true;
+          if (pendingSettleRef.current === settle) pendingSettleRef.current = null;
+          if (playbackTokenRef.current === token) {
+            sourceRef.current = null;
+            elementRef.current = null;
+            utteranceRef.current = null;
+            setSpeaking(false);
+          }
+          resolve();
+        };
+        pendingSettleRef.current = settle;
+        void (async () => {
+          let playedAny = false;
+          try {
+            for await (const chunk of chunks) {
+              if (playbackTokenRef.current !== token) {
+                settle();
+                return;
+              }
+              if (!chunk.audio_base64) continue;
+              const result = await playOneAudio(chunk, token);
+              if (playbackTokenRef.current !== token || result === "stopped") {
+                settle();
+                return;
+              }
+              if (result === "played") playedAny = true;
+              else if (!playedAny) break;
+            }
+          } catch {
+            // Stream interrompido: cai na voz do navegador se nada tocou.
+          }
+          if (playbackTokenRef.current !== token) {
+            settle();
+            return;
+          }
+          if (!playedAny) {
+            await speakBrowserVoice(text, language, token);
+          }
+          settle();
+        })();
+      });
+    },
+    [armBargeInMonitor, playOneAudio, speakBrowserVoice, stopSpeakingInternal],
   );
 
   useEffect(() => {
@@ -506,6 +621,7 @@ export function useInterviewMedia(options: InterviewMediaOptions = {}): Intervie
     stopRecording,
     discardRecording,
     speak,
+    speakChunks,
     stopSpeaking: stopSpeakingInternal,
   };
 }
