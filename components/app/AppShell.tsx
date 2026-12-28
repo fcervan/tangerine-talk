@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 
-import { BoltIcon, CardsIcon, FlameIcon, HomeIcon, RotateIcon, TreeIcon, UserIcon, ArrowIcon } from "@/components/icons";
+import { BoltIcon, CardsIcon, ChatIcon, FlameIcon, HomeIcon, RotateIcon, TreeIcon, UserIcon, ArrowIcon } from "@/components/icons";
 import Logo from "@/components/Logo";
 import NotificationsBell from "./NotificationsBell";
 import { clearConsent } from "@/lib/analytics";
@@ -18,6 +18,7 @@ const NAV = [
   { href: "/app", key: "nav.home", Icon: HomeIcon },
   { href: "/sua-trilha", key: "nav.curriculum", Icon: TreeIcon },
   { href: "/cartas", key: "nav.cards", Icon: CardsIcon },
+  { href: "/entrevistas", key: "nav.interview", Icon: ChatIcon },
   { href: "/revisao", key: "nav.review", Icon: RotateIcon },
 ] as const;
 
@@ -142,6 +143,12 @@ export default function AppShell({ children }: { children: ReactNode }) {
                 </label>
               ) : null}
               <Link
+                href="/entrevistas"
+                className="block rounded-xl px-3 py-2 text-[14px] text-body hover:bg-mist hover:text-ink"
+              >
+                {t("nav.interview")}
+              </Link>
+              <Link
                 href="/roleplay"
                 className="block rounded-xl px-3 py-2 text-[14px] text-body hover:bg-mist hover:text-ink"
               >
@@ -240,7 +247,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       {/* ── Bottom nav (mobile) ───────────────────────────────────────── */}
       <nav
         aria-label={t("nav.main")}
-        className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 bg-white px-2 pb-3 pt-2 shadow-[0_-1px_0_#EDEDED] lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 bg-white px-2 pb-3 pt-2 shadow-[0_-1px_0_#EDEDED] lg:hidden"
       >
         {NAV.map(({ href, key, Icon }) => {
           const active = isActive(pathname, href);

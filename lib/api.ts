@@ -758,3 +758,149 @@ export async function apiFetch<T>(
 export function jsonBody(value: unknown): string {
   return JSON.stringify(value);
 }
+
+// ── Entrevistas com IA e currículo profissional (CV) ───────────────────────
+
+export interface InterviewStage {
+  stage: number;
+  key: string;
+  unlocked: boolean;
+  available: boolean;
+}
+
+export interface InterviewMeta {
+  target_language: string;
+  ui_language: string;
+  level: string | null;
+  learned_items: number;
+  learned_sample: string[];
+  completed_lessons: number;
+  stages: InterviewStage[];
+  xp_reward: number;
+  next_stage_hint: { stage: number; items_needed: number } | null;
+  active_resume_id: string | null;
+}
+
+export interface InterviewAudio {
+  audio_base64: string | null;
+  content_type: string | null;
+}
+
+export interface InterviewTurn {
+  id: string;
+  seq: number;
+  role: "interviewer" | "candidate";
+  text: string;
+  translation: string | null;
+  duration_ms: number | null;
+}
+
+export interface InterviewReportDimension {
+  key: string;
+  score: number;
+  max: number;
+  measured?: boolean;
+}
+
+export interface InterviewReport {
+  score: number;
+  pass_score: number;
+  stage: number;
+  script_key: string;
+  turns: number;
+  matched_prompts: number;
+  prompts: number;
+  matched_answers: number;
+  words: number;
+  wpm: number | null;
+  used_phrases: string[];
+  phrases: { text: string; used: boolean }[];
+  dimensions: InterviewReportDimension[];
+}
+
+export interface InterviewSession {
+  id: string;
+  target_language: string;
+  ui_language: string;
+  stage: number;
+  stage_key: string;
+  mode: string;
+  status: "active" | "completed" | "abandoned";
+  score: number | null;
+  report: InterviewReport | null;
+  xp_awarded: number;
+  turns: InterviewTurn[];
+  started_at: string;
+  ended_at: string | null;
+  duration_ms: number | null;
+}
+
+export interface InterviewSummary {
+  id: string;
+  target_language: string;
+  stage: number;
+  stage_key: string;
+  status: "active" | "completed" | "abandoned";
+  score: number | null;
+  turns: number;
+  started_at: string;
+  ended_at: string | null;
+  duration_ms: number | null;
+  xp_awarded: number;
+}
+
+export interface InterviewStartResult {
+  session: InterviewSession;
+  reply: InterviewTurn;
+  audio: InterviewAudio;
+  tts_ok: boolean;
+}
+
+export interface InterviewTurnResult {
+  ok: boolean;
+  transcript: string;
+  matched: boolean;
+  action: "ask" | "retry" | "end";
+  reply: InterviewTurn;
+  audio: InterviewAudio;
+  tts_ok: boolean;
+  session: InterviewSession;
+}
+
+export interface ResumeExperience {
+  company: string;
+  role: string;
+  period: string;
+  highlights: string[];
+}
+
+export interface ResumeEducation {
+  institution: string;
+  degree: string;
+  period: string;
+}
+
+export interface ResumeProfile {
+  headline: string;
+  summary: string;
+  skills: string[];
+  experiences: ResumeExperience[];
+  education: ResumeEducation[];
+  languages: string[];
+  projects: string[];
+  certifications: string[];
+}
+
+export interface ResumeItem {
+  id: string;
+  title: string;
+  language: string | null;
+  source: "upload" | "text";
+  original_filename: string | null;
+  size_bytes: number | null;
+  raw_text: string;
+  profile: ResumeProfile;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}

@@ -24,7 +24,10 @@ próprio progresso e sua própria chave.
 > **lição atual da trilha** (sem pular adiante) e avisam quando a habilidade não
 > existe ou já acabou naquela lição. `/cartas` é a revisão de cartas (SRS); os
 > exercícios de teste da lição ficam no player. O player `/lesson/{id}` é o
-> destino do nó da trilha e reúne as quatro habilidades.
+> destino do nó da trilha e reúne as quatro habilidades. **Entrevistas com IA**
+> (`/entrevistas`): conversa falada com o mascote como entrevistador, começando
+> por roteiros guiados com o que o aluno já aprendeu, relatório com nota e XP, e
+> currículo profissional (CV) salvo para personalizar as próximas etapas.
 >
 > **Configuração de modelos:** credencial (chave por provedor) é diferente de rota
 > (provedor + modelo + voz por papel). Papéis: `text`, `stt`, `tts` e `image`.
@@ -232,8 +235,9 @@ usando o cookie da sessão, e entrega os dados já renderizados ao
 `DashboardProvider`; se a API falhar, o cliente tenta de novo. Isso elimina o
 layout shift da home e adianta o LCP.
 
-O menu principal tem quatro itens: **Início** (`/app`), **Sua trilha**
-(`/sua-trilha`), **Cartas** (`/cartas`) e **Revisão** (`/revisao`). As antigas
+O menu principal tem cinco itens: **Início** (`/app`), **Sua trilha**
+(`/sua-trilha`), **Cartas** (`/cartas`), **Entrevista** (`/entrevistas`) e
+**Revisão** (`/revisao`). As antigas
 telas por habilidade (`/fala`, `/escuta`, `/escrita`) foram absorvidas pelo
 player da trilha (`/lesson/{id}`), que reutiliza os cartões de prática e
 termina na tela de finalização (`ExerciseSummary`) com placar e faixa de elogio;
@@ -247,6 +251,7 @@ as rotas antigas redirecionam para `/sua-trilha`.
 | `/lesson/{id}` | `components/LessonPlayer.tsx` | player da lição com os cartões de fala, escuta, escrita e testes (`components/practice/*`) e resumo final |
 | `/cartas` | `components/practice/CardsPractice.tsx` | revisão de cartas (baralho oficial ou próprio, virar carta e Errei/Acertei, SRS) |
 | `/revisao` | `app/(learn)/revisao/page.tsx` | caderno de erros do aluno |
+| `/entrevistas` | `components/interviews/InterviewCenter.tsx` | entrevista falada com IA (etapas guiadas), relatório, histórico e currículo profissional |
 
 As telas de prática (`SpeakingPractice`, `ListeningPractice`, `WritingPractice`,
 `TestingPractice`) continuam existindo como componentes, mas o fluxo principal
@@ -613,11 +618,52 @@ docker compose --profile web up -d --build   # http://localhost:3110
 > `.next` e o build apaga o CSS do dev (o site carrega sem estilo). Se acontecer:
 > pare o dev, `rm -rf .next`, `npm run dev`, `Ctrl+Shift+R`.
 
+### Entrevistas com IA (`/entrevistas`)
+
+A entrevista usa o **mascote** como entrevistador (sem avatar fotorrealista) e
+acontece por turnos falados: a fala do entrevistador vem do TTS configurado
+(cadeia `tts`, com cache em disco por rota+idioma+texto e fallback para a voz
+do navegador) e a resposta do aluno é transcrita pelo `useRecorder` (STT do
+provedor ou reconhecimento do navegador), com opção de digitar.
+
+- **Etapas guiadas (0 e 1)** são determinísticas: nada de LLM por turno. O
+  roteiro de cada idioma estudado (pt, en, es, fr, it, ja, zh) fica em
+  `api/app/interviews/scripts.py` — saudação, como está, nome, despedida
+  (etapa 0) e apresentação pessoal (etapa 1). A tradução na língua da interface
+  aparece como dica opcional. Resposta errada gera uma linha de reparo uma vez
+  e depois o roteiro avança (não trava).
+- **Cobertura do que já foi aprendido:** `GET /interviews/meta` devolve quantos
+  itens o aluno já acertou/revisou no idioma estudado, uma amostra, lições
+  concluídas e o estado das etapas. A etapa 0 está sempre aberta; a 1 abre com
+  15 itens aprendidos, 1 lição concluída ou nível B1+.
+- **Relatório determinístico:** nota 0–100 (participação 30, compreensão 40,
+  fluência 15 por palavras/minuto se houver duração, vocabulário 15 pelas
+  expressões-alvo usadas), dimensões, turnos, transcrição e lista de
+  expressões usadas/para revisar. Fica em `interview_sessions.report`.
+- **XP e streak:** concluir o roteiro inteiro paga **40 XP** (+ liga e
+  conversa) e conta o dia na sequência; repetir a mesma etapa/idioma não paga
+  de novo. Encerrar no meio guarda o relatório parcial sem XP; encerrar sem
+  nenhuma resposta marca a sessão como `abandoned`.
+- **Currículo profissional (CV):** entidade separada do material de estudo
+  (`resumes`, um ativo por vez). Aceita upload (PDF/DOCX/TXT/MD, leitores
+  reaproveitados de `generation/curriculum.py`) ou texto colado; o perfil é
+  estruturado pelo provedor de texto (com extrator heurístico de reserva) e
+  pode ser editado. As etapas 2+ (entrevista por CV/vaga/aberta, com voz
+  generativa) ainda não existem — o CV já fica salvo para elas.
+- **Rotas:** `GET/POST /resumes`, `PATCH/DELETE /resumes/{id}`,
+  `POST /resumes/{id}/activate`, `GET /interviews/meta`, `POST/GET /interviews`,
+  `GET/DELETE /interviews/{id}`, `POST /interviews/{id}/turn`,
+  `POST /interviews/{id}/repeat` e `POST /interviews/{id}/end`. Exportação e
+  exclusão de conta incluem currículos, entrevistas e turnos.
+- **Tabelas (migração `0022`):** `resumes`, `interview_sessions`,
+  `interview_turns`, `interview_recordings` (gravação em vídeo entra na
+  próxima fase; `interview_storage_dir` já reserva o diretório).
+
 ### Verificações
 
 ```bash
 npx tsc --noEmit                      # front
-cd api && uv run pytest -q            # backend (287 testes)
+cd api && uv run pytest -q            # backend (306 testes)
 cd api && uv run ruff check . && uv run mypy app
 npx playwright test                   # E2E (front :3000 + API :8010)
 ```
@@ -753,6 +799,7 @@ api/
   app/media/      cache de imagens em disco e rota pública /media/images
   app/tutor/      chat, correção, TTS/STT com cadeia BYOK e fallback
   app/grading/    correção híbrida dos exercícios e cache de vereditos
+  app/interviews/ roteiros guiados, motor da entrevista, TTS com cache e CV
   app/models/     usuário, sessão, convite, credencial, rota, conteúdo,
                   programa/currículo/jobs/tentativas (UUIDv7 em BINARY(16))
   app/security/   Argon2id, JWT/refresh, limite de tentativas e Fernet
@@ -770,8 +817,9 @@ api/
                   0018 inbox de notificações ·
                   0019 certificados por idioma e nível ·
                   0020 inscrições Web Push + marca de push enviado ·
-                  0021 correção híbrida + cache de vereditos
-  tests/          287 testes, incluindo isolamento entre usuários
+                  0021 correção híbrida + cache de vereditos ·
+                  0022 entrevistas com IA + currículo profissional + gravações
+  tests/          306 testes, incluindo isolamento entre usuários
   scripts/        e2e_imagem.py (fluxo HTTP do papel `image`)
 docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote, service worker (`sw.js`) e pacote estático de imagens dos exercícios

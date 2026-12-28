@@ -1,0 +1,1203 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { useI18n } from "@/components/LocaleProvider";
+import Mascot from "@/components/Mascot";
+import {
+  CheckIcon,
+  ClockIcon,
+  LockIcon,
+  MicIcon,
+  RotateIcon,
+  SparkleIcon,
+  SpeakerIcon,
+} from "@/components/icons";
+import { useRecorder } from "@/components/lesson/useRecorder";
+import {
+  apiFetch,
+  jsonBody,
+  type InterviewAudio,
+  type InterviewMeta,
+  type InterviewSession,
+  type InterviewStartResult,
+  type InterviewSummary,
+  type InterviewTurn,
+  type InterviewTurnResult,
+  type ResumeItem,
+} from "@/lib/api";
+import type { TranslationKey } from "@/lib/i18n";
+
+/** Total de falas do entrevistador em cada roteiro guiado. */
+const SCRIPT_TURNS: Record<number, number> = { 0: 4, 1: 5 };
+
+const STAGE_TITLE: Record<number, TranslationKey> = {
+  0: "interviews.stage0",
+  1: "interviews.stage1",
+};
+
+const STAGE_DESC: Record<number, TranslationKey> = {
+  0: "interviews.stage0Desc",
+  1: "interviews.stage1Desc",
+};
+
+type View = "lobby" | "call" | "report";
+
+function formatDate(value: string, locale: string): string {
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(value));
+  } catch {
+    return value;
+  }
+}
+
+export default function InterviewCenter() {
+  const { t, locale } = useI18n();
+  const [meta, setMeta] = useState<InterviewMeta | null>(null);
+  const [history, setHistory] = useState<InterviewSummary[]>([]);
+  const [resumes, setResumes] = useState<ResumeItem[]>([]);
+  const [view, setView] = useState<View>("lobby");
+  const [session, setSession] = useState<InterviewSession | null>(null);
+  const [currentLine, setCurrentLine] = useState<InterviewTurn | null>(null);
+  const [audio, setAudio] = useState<InterviewAudio | null>(null);
+  const [startingStage, setStartingStage] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const [handsFree, setHandsFree] = useState(false);
+  const [showHint, setShowHint] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [feedback, setFeedback] = useState<"ok" | "retry" | null>(null);
+  const [candidateSaid, setCandidateSaid] = useState("");
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [usingBrowserVoice, setUsingBrowserVoice] = useState(false);
+  const startedAtRef = useRef<number>(0);
+  const submittedRef = useRef(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const targetLanguage = meta?.target_language ?? "en-US";
+  const recorder = useRecorder(targetLanguage, {
+    mode: handsFree ? "hands-free" : "push",
+  });
+
+  // ── Carregamento inicial ────────────────────────────────────────────────
+  const loadAll = useCallback(async () => {
+    try {
+      const [nextMeta, nextHistory, nextResumes] = await Promise.all([
+        apiFetch<InterviewMeta>("/interviews/meta"),
+        apiFetch<InterviewSummary[]>("/interviews"),
+        apiFetch<ResumeItem[]>("/resumes"),
+      ]);
+      setMeta(nextMeta);
+      setHistory(nextHistory);
+      setResumes(nextResumes);
+    } catch {
+      setError(t("interviews.loadError"));
+    }
+  }, [t]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  useEffect(() => {
+    setHandsFree(window.localStorage.getItem("tt_speech_mode") === "hands-free");
+  }, []);
+
+  // ── Áudio do entrevistador (voz do provedor com fallback do navegador) ──
+  const stopAudio = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeaking(false);
+  }, []);
+
+  const speakWithBrowser = useCallback(
+    (text: string) => {
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        setSpeaking(false);
+        return;
+      }
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = targetLanguage;
+      utterance.onend = () => setSpeaking(false);
+      utterance.onerror = () => setSpeaking(false);
+      window.speechSynthesis.speak(utterance);
+      setUsingBrowserVoice(true);
+      setSpeaking(true);
+    },
+    [targetLanguage],
+  );
+
+  const speak = useCallback(
+    (text: string, nextAudio?: InterviewAudio | null) => {
+      stopAudio();
+      setUsingBrowserVoice(false);
+      if (nextAudio?.audio_base64) {
+        const element = new Audio(
+          `data:${nextAudio.content_type ?? "audio/mpeg"};base64,${nextAudio.audio_base64}`,
+        );
+        audioRef.current = element;
+        element.onended = () => setSpeaking(false);
+        element.onerror = () => {
+          setUsingBrowserVoice(true);
+          speakWithBrowser(text);
+        };
+        setSpeaking(true);
+        element.play().catch(() => {
+          setUsingBrowserVoice(true);
+          speakWithBrowser(text);
+        });
+        return;
+      }
+      speakWithBrowser(text);
+    },
+    [speakWithBrowser, stopAudio],
+  );
+
+  useEffect(() => {
+    return () => {
+      stopAudio();
+    };
+  }, [stopAudio]);
+
+  // ── Iniciar entrevista ──────────────────────────────────────────────────
+  async function startInterview(stage: number) {
+    setStartingStage(stage);
+    setError(null);
+    try {
+      const result = await apiFetch<InterviewStartResult>("/interviews", {
+        method: "POST",
+        body: jsonBody({ stage }),
+      });
+      setSession(result.session);
+      setCurrentLine(result.reply);
+      setAudio(result.audio);
+      setShowHint(false);
+      setTyping(false);
+      setTyped("");
+      setFeedback(null);
+      setCandidateSaid("");
+      setConfirmEnd(false);
+      setSubmitting(false);
+      setView("call");
+      speak(result.reply.text, result.audio);
+      void loadHistory();
+    } catch {
+      setError(t("interviews.startError"));
+    } finally {
+      setStartingStage(null);
+    }
+  }
+
+  const loadHistory = useCallback(async () => {
+    try {
+      setHistory(await apiFetch<InterviewSummary[]>("/interviews"));
+    } catch {
+      // mantém a lista atual
+    }
+  }, []);
+
+  // ── Enviar resposta (texto ou transcrição) ──────────────────────────────
+  const submitAnswer = useCallback(
+    async (text: string, durationMs?: number) => {
+      if (!session || submitting) return;
+      const cleaned = text.trim();
+      if (!cleaned) return;
+      setSubmitting(true);
+      setError(null);
+      setTyping(false);
+      try {
+        const result = await apiFetch<InterviewTurnResult>(
+          `/interviews/${session.id}/turn`,
+          {
+            method: "POST",
+            body: jsonBody({
+              text: cleaned,
+              duration_ms: durationMs && durationMs > 0 ? Math.round(durationMs) : null,
+            }),
+          },
+        );
+        setSession(result.session);
+        setCandidateSaid(cleaned);
+        setFeedback(result.action === "retry" ? "retry" : "ok");
+        setCurrentLine(result.reply);
+        setAudio(result.audio);
+        setShowHint(false);
+        setTyped("");
+        speak(result.reply.text, result.audio);
+        if (result.action === "end" || result.session.status !== "active") {
+          setView("report");
+          void loadHistory();
+        }
+      } catch {
+        setError(t("interviews.sendError"));
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [loadHistory, session, speak, submitting, t],
+  );
+
+  // Quando a transcrição chega (após parar a gravação), envia como resposta.
+  useEffect(() => {
+    if (!submittedRef.current || !recorder.transcript) return;
+    submittedRef.current = false;
+    const duration = startedAtRef.current ? Date.now() - startedAtRef.current : 0;
+    void submitAnswer(recorder.transcript, duration);
+    recorder.reset();
+  }, [recorder, submitAnswer]);
+
+  async function toggleRecording() {
+    if (!session || submitting || speaking) return;
+    if (recorder.state === "recording") {
+      await recorder.stop();
+      return;
+    }
+    setFeedback(null);
+    setError(null);
+    startedAtRef.current = Date.now();
+    submittedRef.current = true;
+    await recorder.start();
+  }
+
+  async function repeatLine() {
+    if (!session || !currentLine) return;
+    if (audio?.audio_base64) {
+      speak(currentLine.text, audio);
+      return;
+    }
+    try {
+      const fresh = await apiFetch<InterviewAudio>(`/interviews/${session.id}/repeat`, {
+        method: "POST",
+      });
+      setAudio(fresh);
+      speak(currentLine.text, fresh);
+    } catch {
+      speak(currentLine.text, null);
+    }
+  }
+
+  async function endInterview() {
+    if (!session) return;
+    setConfirmEnd(false);
+    stopAudio();
+    try {
+      const ended = await apiFetch<InterviewSession>(`/interviews/${session.id}/end`, {
+        method: "POST",
+      });
+      setSession(ended);
+      setView("report");
+      void loadHistory();
+    } catch {
+      setError(t("interviews.sendError"));
+    }
+  }
+
+  async function openInterview(id: string) {
+    try {
+      const detail = await apiFetch<InterviewSession>(`/interviews/${id}`);
+      if (detail.status === "active") {
+        const lastInterviewer =
+          [...detail.turns].reverse().find((turn) => turn.role === "interviewer") ?? null;
+        setSession(detail);
+        setCurrentLine(lastInterviewer);
+        setAudio(null);
+        setFeedback(null);
+        setCandidateSaid("");
+        setShowHint(false);
+        setTyping(false);
+        setTyped("");
+        setConfirmEnd(false);
+        setSubmitting(false);
+        setView(lastInterviewer ? "call" : "report");
+        return;
+      }
+      setSession(detail);
+      setCurrentLine(null);
+      setAudio(null);
+      setView("report");
+    } catch {
+      setError(t("interviews.loadError"));
+    }
+  }
+
+  async function deleteInterview(id: string) {
+    if (!window.confirm(t("interviews.deleteConfirm"))) return;
+    try {
+      await apiFetch(`/interviews/${id}`, { method: "DELETE" });
+      if (session?.id === id) {
+        setSession(null);
+        setView("lobby");
+      }
+      await loadHistory();
+    } catch {
+      setError(t("interviews.loadError"));
+    }
+  }
+
+  function backToLobby() {
+    stopAudio();
+    recorder.reset();
+    setView("lobby");
+    setSession(null);
+    setCurrentLine(null);
+    setAudio(null);
+    setFeedback(null);
+    setCandidateSaid("");
+    setTyping(false);
+    setConfirmEnd(false);
+    void loadAll();
+  }
+
+  const stageLabel = (stage: number): string =>
+    STAGE_TITLE[stage] ? t(STAGE_TITLE[stage]) : t("interviews.stage0");
+
+  const progress = useMemo(() => {
+    if (!session) return null;
+    const total = SCRIPT_TURNS[session.stage] ?? 4;
+    const answered = session.turns.filter((turn) => turn.role === "candidate").length;
+    return { current: Math.min(total, answered + 1), total };
+  }, [session]);
+
+  // ── Render ──────────────────────────────────────────────────────────────
+  if (view === "call" && session && currentLine) {
+    return (
+      <CallView
+        t={t}
+        session={session}
+        currentLine={currentLine}
+        progress={progress}
+        handsFree={handsFree}
+        speaking={speaking}
+        recorderState={recorder.state}
+        recorderError={recorder.error}
+        submitting={submitting}
+        feedback={feedback}
+        showHint={showHint}
+        typing={typing}
+        typed={typed}
+        candidateSaid={candidateSaid}
+        confirmEnd={confirmEnd}
+        usingBrowserVoice={usingBrowserVoice}
+        error={error}
+        onToggleHandsFree={() => {
+          const next = !handsFree;
+          setHandsFree(next);
+          window.localStorage.setItem("tt_speech_mode", next ? "hands-free" : "push");
+        }}
+        onSpeak={toggleRecording}
+        onRepeat={repeatLine}
+        onToggleHint={() => setShowHint((value) => !value)}
+        onToggleTyping={() => setTyping((value) => !value)}
+        onTypedChange={setTyped}
+        onSendTyped={() => void submitAnswer(typed)}
+        onAskEnd={() => setConfirmEnd(true)}
+        onCancelEnd={() => setConfirmEnd(false)}
+        onConfirmEnd={() => void endInterview()}
+      />
+    );
+  }
+
+  if (view === "report" && session) {
+    return (
+      <ReportView
+        t={t}
+        session={session}
+        onRepeat={() => void startInterview(session.stage)}
+        onBack={backToLobby}
+      />
+    );
+  }
+
+  return (
+    <div>
+      <p className="eyebrow mb-2">{t("interviews.eyebrow")}</p>
+      <h1 className="text-[28px] font-bold leading-[1.12] tracking-tight sm:text-[36px]">
+        {t("interviews.title")}
+      </h1>
+      <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-body">
+        {t("interviews.subtitle")}
+      </p>
+
+      {error ? (
+        <p
+          role="alert"
+          className="mt-4 rounded-2xl border border-tangerine/40 bg-tangerine-soft px-4 py-3 text-[14px] text-tangerine-darker"
+        >
+          {error}
+        </p>
+      ) : null}
+
+      {!meta ? (
+        <div className="mt-8 h-40 animate-pulse rounded-[24px] bg-white" aria-hidden />
+      ) : (
+        <>
+          <section className="mt-8" aria-labelledby="interview-stages-title">
+            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+              <h2 id="interview-stages-title" className="text-[18px] font-semibold">
+                {t("interviews.yourStage")}
+              </h2>
+              <p className="text-[13px] text-body-light">
+                {t("interviews.learned", { count: meta.learned_items })}
+              </p>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              {meta.stages.map((stage) => {
+                const locked = !stage.unlocked || !stage.available;
+                const title = stageLabel(stage.stage);
+                return (
+                  <article
+                    key={stage.stage}
+                    className={`card flex flex-col rounded-[24px] p-5 ${
+                      locked ? "opacity-70" : ""
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      {locked ? (
+                        <LockIcon size={18} className="text-body-light" />
+                      ) : (
+                        <SparkleIcon size={18} className="text-tangerine" />
+                      )}
+                      <h3 className="text-[16px] font-semibold">{title}</h3>
+                    </div>
+                    <p className="mt-2 flex-1 text-[14px] leading-relaxed text-body">
+                      {STAGE_DESC[stage.stage] ? t(STAGE_DESC[stage.stage]) : ""}
+                    </p>
+                    {locked ? (
+                      <p className="mt-3 text-[13px] text-body-light">
+                        {t("interviews.lockedHint", {
+                          items: meta.next_stage_hint?.items_needed ?? 15,
+                        })}
+                      </p>
+                    ) : (
+                      <p className="mt-3 flex items-center gap-1.5 text-[13px] text-body-light">
+                        <ClockIcon size={15} />
+                        {t("interviews.xpNote", { xp: meta.xp_reward })}
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      disabled={locked || startingStage !== null}
+                      onClick={() => void startInterview(stage.stage)}
+                      className="mt-4 inline-flex items-center justify-center gap-2 rounded-pill bg-tangerine px-5 py-2.5 text-[14px] font-semibold text-white transition hover:bg-tangerine-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <MicIcon size={17} />
+                      {startingStage === stage.stage
+                        ? t("interviews.starting")
+                        : locked
+                          ? t("interviews.locked")
+                          : t("interviews.start")}
+                    </button>
+                  </article>
+                );
+              })}
+            </div>
+
+            {meta.learned_sample.length > 0 ? (
+              <div className="mt-4 rounded-2xl bg-white p-4">
+                <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-body-light">
+                  {t("interviews.learnedSample")}
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {meta.learned_sample.map((phrase) => (
+                    <span
+                      key={phrase}
+                      className="rounded-pill bg-tangerine-soft px-3 py-1 text-[13px] text-tangerine-darker"
+                    >
+                      {phrase}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </section>
+        </>
+      )}
+
+      <section className="mt-10" aria-labelledby="interview-history-title">
+        <h2 id="interview-history-title" className="text-[18px] font-semibold">
+          {t("interviews.historyTitle")}
+        </h2>
+        {history.length === 0 ? (
+          <p className="mt-3 text-[14px] text-body-light">{t("interviews.historyEmpty")}</p>
+        ) : (
+          <ul className="mt-3 space-y-2">
+            {history.map((item) => (
+              <li
+                key={item.id}
+                className="flex flex-wrap items-center gap-3 rounded-2xl bg-white px-4 py-3"
+              >
+                <button
+                  type="button"
+                  onClick={() => void openInterview(item.id)}
+                  className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-tangerine-soft text-[14px] font-bold text-tangerine-darker">
+                    {item.score !== null ? item.score : "—"}
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-[14px] font-medium">
+                      {stageLabel(item.stage)} ·{" "}
+                      {item.status === "completed"
+                        ? t("interviews.statusCompleted")
+                        : item.status === "active"
+                          ? t("interviews.statusActive")
+                          : t("interviews.statusAbandoned")}
+                    </span>
+                    <span className="block text-[12px] text-body-light">
+                      {formatDate(item.started_at, locale)}
+                    </span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void deleteInterview(item.id)}
+                  className="rounded-pill border border-line px-3 py-1 text-[12px] font-medium text-body transition hover:border-tangerine hover:text-tangerine-darker focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+                >
+                  {t("interviews.delete")}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <ResumeSection
+        t={t}
+        resumes={resumes}
+        setResumes={setResumes}
+        reload={loadAll}
+      />
+    </div>
+  );
+}
+
+// ── Chamada ────────────────────────────────────────────────────────────────
+
+interface CallViewProps {
+  t: (key: TranslationKey, params?: Record<string, string | number>) => string;
+  session: InterviewSession;
+  currentLine: InterviewTurn;
+  progress: { current: number; total: number } | null;
+  handsFree: boolean;
+  speaking: boolean;
+  recorderState: "idle" | "recording" | "processing";
+  recorderError: string | null;
+  submitting: boolean;
+  feedback: "ok" | "retry" | null;
+  showHint: boolean;
+  typing: boolean;
+  typed: string;
+  candidateSaid: string;
+  confirmEnd: boolean;
+  usingBrowserVoice: boolean;
+  error: string | null;
+  onToggleHandsFree: () => void;
+  onSpeak: () => void;
+  onRepeat: () => void;
+  onToggleHint: () => void;
+  onToggleTyping: () => void;
+  onTypedChange: (value: string) => void;
+  onSendTyped: () => void;
+  onAskEnd: () => void;
+  onCancelEnd: () => void;
+  onConfirmEnd: () => void;
+}
+
+function CallView(props: CallViewProps) {
+  const {
+    t,
+    session,
+    currentLine,
+    progress,
+    handsFree,
+    speaking,
+    recorderState,
+    recorderError,
+    submitting,
+    feedback,
+    showHint,
+    typing,
+    typed,
+    candidateSaid,
+    confirmEnd,
+    usingBrowserVoice,
+    error,
+  } = props;
+  const recording = recorderState === "recording";
+  const processing = recorderState === "processing" || submitting;
+  const busy = processing || speaking;
+
+  return (
+    <div className="mx-auto max-w-2xl">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="eyebrow">{t("interviews.eyebrow")}</p>
+          <h1 className="text-[22px] font-bold tracking-tight sm:text-[26px]">
+            {STAGE_TITLE[session.stage] ? t(STAGE_TITLE[session.stage]) : ""}
+          </h1>
+        </div>
+        {progress ? (
+          <span className="rounded-pill bg-white px-3 py-1 text-[12px] font-medium text-body">
+            {t("interviews.progress", { current: progress.current, total: progress.total })}
+          </span>
+        ) : null}
+      </div>
+
+      <section
+        className="card mt-5 rounded-[28px] p-5 sm:p-6"
+        aria-label={t("interviews.interviewer")}
+      >
+        <div className="flex items-start gap-4">
+          <div
+            className={`shrink-0 rounded-full bg-tangerine-soft p-2 transition-transform ${
+              speaking ? "animate-pulse scale-105" : ""
+            }`}
+          >
+            <Mascot size={64} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-body-light">
+              {t("interviews.interviewer")}
+            </p>
+            <p
+              aria-live="polite"
+              className="mt-1 text-[20px] font-semibold leading-snug tracking-tight sm:text-[24px]"
+            >
+              {currentLine.text}
+            </p>
+            {showHint && currentLine.translation ? (
+              <p className="mt-2 text-[14px] italic text-body">{currentLine.translation}</p>
+            ) : null}
+            {usingBrowserVoice ? (
+              <p className="mt-2 text-[12px] text-body-light">{t("interviews.browserVoice")}</p>
+            ) : null}
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={props.onRepeat}
+                className="inline-flex items-center gap-1.5 rounded-pill border border-line px-3 py-1.5 text-[13px] font-medium text-body transition hover:border-tangerine hover:text-tangerine-darker focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+              >
+                <SpeakerIcon size={15} />
+                {t("interviews.repeat")}
+              </button>
+              {currentLine.translation ? (
+                <button
+                  type="button"
+                  onClick={props.onToggleHint}
+                  className="rounded-pill border border-line px-3 py-1.5 text-[13px] font-medium text-body transition hover:border-tangerine hover:text-tangerine-darker focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+                >
+                  {showHint ? t("interviews.hideHint") : t("interviews.showHint")}
+                </button>
+              ) : null}
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-pill border border-line px-3 py-1.5 text-[13px] font-medium text-body">
+                <input
+                  type="checkbox"
+                  checked={handsFree}
+                  onChange={props.onToggleHandsFree}
+                  className="h-3.5 w-3.5 accent-tangerine"
+                />
+                {t("interviews.handsFree")}
+              </label>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {candidateSaid ? (
+        <p className="mt-4 rounded-2xl bg-white px-4 py-3 text-[14px] text-body">
+          <span className="font-semibold text-ink">{t("interviews.youSaid")}: </span>
+          {candidateSaid}
+        </p>
+      ) : null}
+
+      {feedback ? (
+        <p
+          aria-live="polite"
+          className={`mt-3 rounded-2xl px-4 py-3 text-[14px] ${
+            feedback === "ok"
+              ? "bg-tangerine-soft text-tangerine-darker"
+              : "border border-line bg-white text-body"
+          }`}
+        >
+          {feedback === "ok" ? t("interviews.matchedNote") : t("interviews.retryNote")}
+        </p>
+      ) : null}
+
+      {error ? (
+        <p role="alert" className="mt-3 text-[14px] text-tangerine-darker">
+          {error}
+        </p>
+      ) : null}
+      {recorderError ? (
+        <p role="alert" className="mt-3 text-[14px] text-body">
+          {recorderError}
+        </p>
+      ) : null}
+
+      <div className="mt-5 flex flex-col items-center gap-3">
+        {typing ? (
+          <form
+            className="flex w-full gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              props.onSendTyped();
+            }}
+          >
+            <label htmlFor="interview-typed" className="sr-only">
+              {t("interviews.typePlaceholder")}
+            </label>
+            <input
+              id="interview-typed"
+              value={typed}
+              onChange={(event) => props.onTypedChange(event.target.value)}
+              placeholder={t("interviews.typePlaceholder")}
+              className="min-w-0 flex-1 rounded-pill border border-line px-4 py-2.5 text-[14px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+              autoComplete="off"
+            />
+            <button
+              type="submit"
+              disabled={!typed.trim() || processing}
+              className="rounded-pill bg-tangerine px-4 py-2.5 text-[14px] font-semibold text-white transition hover:bg-tangerine-dark disabled:opacity-50"
+            >
+              {t("interviews.send")}
+            </button>
+          </form>
+        ) : (
+          <button
+            type="button"
+            onClick={props.onSpeak}
+            disabled={busy}
+            aria-pressed={recording}
+            className={`flex h-20 w-20 items-center justify-center rounded-full text-white shadow-cta transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-tangerine/40 disabled:cursor-not-allowed disabled:opacity-60 ${
+              recording ? "bg-tangerine-darker" : "bg-tangerine hover:bg-tangerine-dark"
+            }`}
+          >
+            {recording ? <span className="h-5 w-5 rounded bg-white" /> : <MicIcon size={30} />}
+          </button>
+        )}
+        <p aria-live="polite" className="text-[13px] font-medium text-body">
+          {recording
+            ? t("interviews.recording")
+            : processing
+              ? t("interviews.processing")
+              : speaking
+                ? "…"
+                : handsFree
+                  ? t("interviews.handsFree")
+                  : t("interviews.pushToTalk")}
+        </p>
+        {!typing ? (
+          <button
+            type="button"
+            onClick={props.onToggleTyping}
+            className="text-[13px] font-medium text-tangerine-darker underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+          >
+            {t("interviews.typeInstead")}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={props.onToggleTyping}
+            className="text-[13px] font-medium text-body underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+          >
+            {t("interviews.speak")}
+          </button>
+        )}
+      </div>
+
+      <div className="mt-8 flex flex-col items-center gap-2">
+        {confirmEnd ? (
+          <div className="flex flex-wrap items-center justify-center gap-2 rounded-2xl bg-white px-4 py-3 text-[14px]">
+            <span>{t("interviews.endConfirm")}</span>
+            <button
+              type="button"
+              onClick={props.onConfirmEnd}
+              className="rounded-pill bg-tangerine px-4 py-1.5 text-[13px] font-semibold text-white"
+            >
+              {t("interviews.endYes")}
+            </button>
+            <button
+              type="button"
+              onClick={props.onCancelEnd}
+              className="rounded-pill border border-line px-4 py-1.5 text-[13px] font-medium text-body"
+            >
+              {t("interviews.cancel")}
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={props.onAskEnd}
+            className="text-[13px] font-medium text-body-light underline underline-offset-4 hover:text-tangerine-darker focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+          >
+            {t("interviews.end")}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Relatório ──────────────────────────────────────────────────────────────
+
+function ReportView({
+  t,
+  session,
+  onRepeat,
+  onBack,
+}: {
+  t: (key: TranslationKey, params?: Record<string, string | number>) => string;
+  session: InterviewSession;
+  onRepeat: () => void;
+  onBack: () => void;
+}) {
+  const report = session.report;
+  const dims = report?.dimensions ?? [];
+
+  return (
+    <div className="mx-auto max-w-2xl">
+      <p className="eyebrow mb-2">{t("interviews.eyebrow")}</p>
+      <h1 className="text-[26px] font-bold tracking-tight sm:text-[32px]">
+        {t("interviews.reportTitle")}
+      </h1>
+      <p className="mt-2 text-[15px] text-body">{t("interviews.reportSubtitle")}</p>
+
+      {report ? (
+        <>
+          <section className="card mt-5 flex flex-wrap items-center gap-5 rounded-[28px] p-5 sm:p-6">
+            <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-full border-4 border-tangerine bg-tangerine-soft">
+              <span className="text-[30px] font-extrabold text-tangerine-darker">
+                {report.score}
+              </span>
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-[15px] font-semibold">
+                {report.score >= report.pass_score
+                  ? t("interviews.passed")
+                  : t("interviews.below")}
+              </p>
+              {session.xp_awarded > 0 ? (
+                <p className="mt-1 inline-flex items-center gap-1.5 rounded-pill bg-tangerine-soft px-3 py-1 text-[13px] font-semibold text-tangerine-darker">
+                  <SparkleIcon size={14} />
+                  {t("interviews.xpEarned", { xp: session.xp_awarded })}
+                </p>
+              ) : null}
+              <ul className="mt-4 space-y-2">
+                {dims.map((dim) => {
+                  const keyMap: Record<string, TranslationKey> = {
+                    participation: "interviews.dimensionParticipation",
+                    comprehension: "interviews.dimensionComprehension",
+                    fluency: "interviews.dimensionFluency",
+                    vocabulary: "interviews.dimensionVocabulary",
+                  };
+                  const label = keyMap[dim.key] ? t(keyMap[dim.key]) : dim.key;
+                  const percent = dim.max > 0 ? Math.round((dim.score / dim.max) * 100) : 0;
+                  return (
+                    <li key={dim.key}>
+                      <div className="flex items-center justify-between text-[13px]">
+                        <span className="font-medium">{label}</span>
+                        <span className="text-body-light">
+                          {dim.key === "fluency" && dim.measured === false
+                            ? t("interviews.noTiming")
+                            : `${dim.score}/${dim.max}`}
+                        </span>
+                      </div>
+                      <div className="mt-1 h-2 overflow-hidden rounded-pill bg-mist">
+                        <div
+                          className="h-full rounded-pill bg-tangerine"
+                          style={{ width: `${percent}%` }}
+                        />
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+              {report.wpm !== null ? (
+                <p className="mt-3 text-[12px] text-body-light">
+                  {t("interviews.wpm", { wpm: report.wpm })}
+                </p>
+              ) : null}
+            </div>
+          </section>
+
+          <section className="mt-5">
+            <h2 className="text-[16px] font-semibold">{t("interviews.phrasesTitle")}</h2>
+            <ul className="mt-3 space-y-2">
+              {report.phrases.map((phrase) => (
+                <li
+                  key={phrase.text}
+                  className="flex items-center gap-3 rounded-2xl bg-white px-4 py-2.5 text-[14px]"
+                >
+                  {phrase.used ? (
+                    <CheckIcon size={16} className="shrink-0 text-tangerine" />
+                  ) : (
+                    <RotateIcon size={16} className="shrink-0 text-body-light" />
+                  )}
+                  <span className="min-w-0 flex-1">{phrase.text}</span>
+                  <span
+                    className={`shrink-0 text-[12px] ${
+                      phrase.used ? "text-tangerine-darker" : "text-body-light"
+                    }`}
+                  >
+                    {phrase.used ? t("interviews.phraseUsed") : t("interviews.phraseMissing")}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </>
+      ) : (
+        <p className="mt-5 rounded-2xl bg-white px-4 py-4 text-[14px] text-body">
+          {t("interviews.abandonedNote")}
+        </p>
+      )}
+
+      <section className="mt-5">
+        <h2 className="text-[16px] font-semibold">{t("interviews.transcript")}</h2>
+        <ol className="mt-3 space-y-2">
+          {session.turns.map((turn) => (
+            <li
+              key={turn.id}
+              className={`rounded-2xl px-4 py-2.5 text-[14px] ${
+                turn.role === "interviewer" ? "bg-tangerine-soft" : "ml-6 bg-white"
+              }`}
+            >
+              <span className="block text-[11px] font-semibold uppercase tracking-[0.1em] text-body-light">
+                {turn.role === "interviewer" ? t("interviews.interviewer") : t("interviews.you")}
+              </span>
+              <span className="mt-0.5 block">{turn.text}</span>
+              {turn.translation && turn.role === "interviewer" ? (
+                <span className="mt-0.5 block text-[12px] italic text-body">
+                  {turn.translation}
+                </span>
+              ) : null}
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <div className="mt-6 flex flex-wrap gap-3">
+        <button
+          type="button"
+          onClick={onRepeat}
+          className="inline-flex items-center gap-2 rounded-pill bg-tangerine px-5 py-2.5 text-[14px] font-semibold text-white transition hover:bg-tangerine-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine focus-visible:ring-offset-2"
+        >
+          <MicIcon size={17} />
+          {t("interviews.repeatInterview")}
+        </button>
+        <button
+          type="button"
+          onClick={onBack}
+          className="rounded-pill border border-line bg-white px-5 py-2.5 text-[14px] font-medium text-body transition hover:border-tangerine hover:text-tangerine-darker focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+        >
+          {t("interviews.back")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ── Currículo profissional (CV) ────────────────────────────────────────────
+
+function ResumeSection({
+  t,
+  resumes,
+  setResumes,
+  reload,
+}: {
+  t: (key: TranslationKey, params?: Record<string, string | number>) => string;
+  resumes: ResumeItem[];
+  setResumes: (value: ResumeItem[]) => void;
+  reload: () => Promise<void>;
+}) {
+  const [title, setTitle] = useState("");
+  const [text, setText] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(false);
+
+  async function refreshResumes() {
+    try {
+      setResumes(await apiFetch<ResumeItem[]>("/resumes"));
+    } catch {
+      // mantém a lista atual
+    }
+  }
+
+  async function save() {
+    if (saving) return;
+    if (!file && text.trim().length < 40) return;
+    setSaving(true);
+    setError(false);
+    try {
+      const form = new FormData();
+      if (file) form.append("file", file);
+      else form.append("text", text);
+      if (title.trim()) form.append("title", title.trim());
+      await apiFetch<ResumeItem>("/resumes", { method: "POST", body: form });
+      setTitle("");
+      setText("");
+      setFile(null);
+      await refreshResumes();
+      await reload();
+    } catch {
+      setError(true);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function activate(id: string) {
+    try {
+      await apiFetch(`/resumes/${id}/activate`, { method: "POST" });
+      await refreshResumes();
+    } catch {
+      setError(true);
+    }
+  }
+
+  async function remove(id: string) {
+    if (!window.confirm(t("interviews.cvDeleteConfirm"))) return;
+    try {
+      await apiFetch(`/resumes/${id}`, { method: "DELETE" });
+      await refreshResumes();
+    } catch {
+      setError(true);
+    }
+  }
+
+  return (
+    <section className="mt-10" aria-labelledby="interview-cv-title">
+      <h2 id="interview-cv-title" className="text-[18px] font-semibold">
+        {t("interviews.cvTitle")}
+      </h2>
+      <p className="mt-1 max-w-2xl text-[14px] leading-relaxed text-body">
+        {t("interviews.cvSubtitle")}
+      </p>
+
+      {error ? (
+        <p role="alert" className="mt-3 text-[14px] text-tangerine-darker">
+          {t("interviews.cvError")}
+        </p>
+      ) : null}
+
+      {resumes.length === 0 ? (
+        <p className="mt-3 text-[14px] text-body-light">{t("interviews.cvEmpty")}</p>
+      ) : (
+        <ul className="mt-3 space-y-3">
+          {resumes.map((resume) => (
+            <li key={resume.id} className="card rounded-[24px] p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-[15px] font-semibold">{resume.title}</h3>
+                {resume.is_active ? (
+                  <span className="rounded-pill bg-tangerine-soft px-2.5 py-0.5 text-[11px] font-semibold text-tangerine-darker">
+                    {t("interviews.cvActive")}
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void activate(resume.id)}
+                    className="rounded-pill border border-line px-2.5 py-0.5 text-[11px] font-medium text-body hover:border-tangerine"
+                  >
+                    {t("interviews.cvActivate")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void remove(resume.id)}
+                  className="ml-auto rounded-pill border border-line px-2.5 py-0.5 text-[11px] font-medium text-body hover:border-tangerine hover:text-tangerine-darker"
+                >
+                  {t("interviews.cvDelete")}
+                </button>
+              </div>
+              {resume.profile.headline ? (
+                <p className="mt-1 text-[14px] font-medium">{resume.profile.headline}</p>
+              ) : null}
+              {resume.profile.summary ? (
+                <p className="mt-1 line-clamp-3 text-[13px] leading-relaxed text-body">
+                  {resume.profile.summary}
+                </p>
+              ) : null}
+              {resume.profile.skills.length > 0 ? (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {resume.profile.skills.slice(0, 12).map((skill) => (
+                    <span
+                      key={skill}
+                      className="rounded-pill bg-mist px-2.5 py-0.5 text-[12px] text-body"
+                    >
+                      {skill}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+              {resume.profile.experiences.length > 0 ? (
+                <ul className="mt-2 space-y-0.5 text-[13px] text-body">
+                  {resume.profile.experiences.slice(0, 4).map((exp, index) => (
+                    <li key={`${resume.id}-exp-${index}`}>
+                      {[exp.role, exp.company, exp.period].filter(Boolean).join(" · ")}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="card mt-4 rounded-[24px] p-4">
+        <label className="block text-[13px] font-medium text-body">
+          {t("interviews.cvTitleLabel")}
+          <input
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            placeholder={t("interviews.cvTitlePlaceholder")}
+            maxLength={160}
+            className="mt-1 w-full rounded-2xl border border-line px-3 py-2 text-[14px] text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+          />
+        </label>
+        <label className="mt-3 block text-[13px] font-medium text-body">
+          {t("interviews.cvUploadLabel")}
+          <input
+            type="file"
+            accept=".pdf,.docx,.txt,.md,application/pdf,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+            className="mt-1 block w-full text-[13px] text-body file:mr-3 file:rounded-pill file:border-0 file:bg-tangerine-soft file:px-3 file:py-1.5 file:text-[13px] file:font-medium file:text-tangerine-darker"
+          />
+        </label>
+        <label className="mt-3 block text-[13px] font-medium text-body">
+          {t("interviews.cvPasteLabel")}
+          <textarea
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            placeholder={t("interviews.cvPastePlaceholder")}
+            rows={4}
+            className="mt-1 w-full rounded-2xl border border-line px-3 py-2 text-[14px] text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+          />
+        </label>
+        <button
+          type="button"
+          onClick={() => void save()}
+          disabled={saving || (!file && text.trim().length < 40)}
+          className="mt-3 rounded-pill bg-tangerine px-5 py-2.5 text-[14px] font-semibold text-white transition hover:bg-tangerine-dark disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine focus-visible:ring-offset-2"
+        >
+          {saving ? t("interviews.cvSaving") : t("interviews.cvSave")}
+        </button>
+      </div>
+    </section>
+  );
+}

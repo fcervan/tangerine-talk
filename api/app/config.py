@@ -77,6 +77,8 @@ class Settings(BaseSettings):
 
     # Imagens dos exercícios: geração no provedor + cache em disco.
     media_dir: str = "data/storage/media"
+    # Entrevistas: cache de TTS e, nas fases seguintes, os vídeos gravados.
+    interview_storage_dir: str = "data/storage/interviews"
     image_size: str = "1024x1024"
     image_cache_max_mb: int = 512
 

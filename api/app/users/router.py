@@ -44,10 +44,14 @@ from ..models import (
     AuthSession,
     CurriculumDocument,
     GenerationJob,
+    InterviewRecording,
+    InterviewSession,
+    InterviewTurn,
     Invite,
     LearningProgram,
     ProviderCredential,
     ProviderRoute,
+    Resume,
     User,
     UserErrorNote,
     UserExerciseAttempt,
@@ -500,6 +504,20 @@ async def change_password(
     user.password_hash = hash_password(payload.new_password)
     # Trocar a senha encerra todas as sessões — inclusive a atual.
     await session.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+    await session.execute(
+        delete(InterviewRecording).where(InterviewRecording.user_id == user.id)
+    )
+    await session.execute(
+        delete(InterviewTurn).where(
+            InterviewTurn.session_id.in_(
+                select(InterviewSession.id).where(InterviewSession.user_id == user.id)
+            )
+        )
+    )
+    await session.execute(
+        delete(InterviewSession).where(InterviewSession.user_id == user.id)
+    )
+    await session.execute(delete(Resume).where(Resume.user_id == user.id))
     await session.commit()
 
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -543,6 +561,26 @@ async def export_me(user: CurrentUser, session: SessionDep) -> JSONResponse:
             select(CurriculumDocument)
             .where(CurriculumDocument.user_id == user.id)
             .order_by(CurriculumDocument.created_at)
+        )
+    )
+    resumes = list(
+        await session.scalars(
+            select(Resume).where(Resume.user_id == user.id).order_by(Resume.created_at)
+        )
+    )
+    interviews = list(
+        await session.scalars(
+            select(InterviewSession)
+            .where(InterviewSession.user_id == user.id)
+            .order_by(InterviewSession.created_at)
+        )
+    )
+    interview_turns = list(
+        await session.scalars(
+            select(InterviewTurn)
+            .join(InterviewSession, InterviewSession.id == InterviewTurn.session_id)
+            .where(InterviewSession.user_id == user.id)
+            .order_by(InterviewTurn.session_id, InterviewTurn.seq)
         )
     )
     payload = {
@@ -636,6 +674,44 @@ async def export_me(user: CurrentUser, session: SessionDep) -> JSONResponse:
             }
             for row in documents
         ],
+        "resumes": [
+            {
+                "id": str(row.id),
+                "title": row.title,
+                "language": row.language,
+                "source": row.source,
+                "profile": row.profile,
+                "raw_text": row.raw_text,
+                "is_active": row.is_active,
+                "created_at": row.created_at.isoformat(),
+            }
+            for row in resumes
+        ],
+        "interviews": [
+            {
+                "id": str(row.id),
+                "target_language": row.target_language,
+                "stage": row.stage,
+                "mode": row.mode,
+                "status": row.status,
+                "score": row.score,
+                "report": row.report,
+                "xp_awarded": row.xp_awarded,
+                "started_at": row.started_at.isoformat(),
+                "ended_at": row.ended_at.isoformat() if row.ended_at else None,
+                "turns": [
+                    {
+                        "seq": turn.seq,
+                        "role": turn.role,
+                        "text": turn.text,
+                        "translation": turn.translation,
+                    }
+                    for turn in interview_turns
+                    if turn.session_id == row.id
+                ],
+            }
+            for row in interviews
+        ],
     }
     return JSONResponse(
         payload,
@@ -659,6 +735,20 @@ async def delete_me(payload: DeleteMeIn, user: CurrentUser, session: SessionDep)
             )
 
     await session.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+    await session.execute(
+        delete(InterviewRecording).where(InterviewRecording.user_id == user.id)
+    )
+    await session.execute(
+        delete(InterviewTurn).where(
+            InterviewTurn.session_id.in_(
+                select(InterviewSession.id).where(InterviewSession.user_id == user.id)
+            )
+        )
+    )
+    await session.execute(
+        delete(InterviewSession).where(InterviewSession.user_id == user.id)
+    )
+    await session.execute(delete(Resume).where(Resume.user_id == user.id))
     await session.execute(delete(GenerationJob).where(GenerationJob.user_id == user.id))
     await session.execute(
         delete(UserExerciseAttempt).where(UserExerciseAttempt.user_id == user.id)

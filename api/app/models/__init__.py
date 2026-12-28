@@ -25,6 +25,7 @@ from .gamification import (
     UserSRSItem,
     UserStreakDay,
 )
+from .interview import InterviewRecording, InterviewSession, InterviewTurn, Resume
 from .notifications import PushSubscription, UserNotification
 from .program import (
     CurriculumDocument,
@@ -47,6 +48,9 @@ __all__ = [
     "Exercise",
     "ExerciseGradeCache",
     "GenerationJob",
+    "InterviewRecording",
+    "InterviewSession",
+    "InterviewTurn",
     "Invite",
     "Item",
     "ItemTranslation",
@@ -56,6 +60,7 @@ __all__ = [
     "ProviderCredential",
     "PushSubscription",
     "ProviderRoute",
+    "Resume",
     "Unit",
     "User",
     "UserBadge",

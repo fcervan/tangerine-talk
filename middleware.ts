@@ -28,6 +28,7 @@ export const config = {
     "/escuta",
     "/escrita",
     "/cartas",
+    "/entrevistas",
     "/revisao",
     "/progresso",
     "/placement",

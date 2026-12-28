@@ -29,6 +29,7 @@ from .db import dispose_engine
 from .gamification.router import router as gamification_router
 from .generation.router import router as generation_router
 from .generation.worker import start_worker, stop_worker
+from .interviews.router import router as interviews_router
 from .media.router import router as media_router
 from .notifications.router import router as notifications_router
 from .notifications.worker import start_worker as start_reminder_worker
@@ -115,3 +116,4 @@ app.include_router(admin_router)
 app.include_router(search_router)
 app.include_router(notifications_router)
 app.include_router(certificates_router)
+app.include_router(interviews_router)
