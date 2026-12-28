@@ -725,6 +725,12 @@ provedor ou reconhecimento do navegador), com opção de digitar.
   além de diretórios vazios. O worker `api/app/interviews/cleanup.py` repete
   essa limpeza a cada 6h dentro da API (desligado no ambiente de teste), e a
   ação devolve quantos arquivos saíram e quantos bytes foram liberados.
+- **Testes E2E (`e2e/interviews.spec.ts`):** cobrem o lobby (abas, cotas,
+  vídeo opcional), a etapa 0 respondida por digitação (cada turno pelo
+  endpoint SSE `/turn/stream` com `text/event-stream`), relatório com nota,
+  dimensões e transcrição salva no histórico, e o modo contínuo (mãos livres)
+  com encerramento sem respostas. O modo digitado continua ativo entre turnos
+  (não precisa clicar em "Prefiro digitar" de novo a cada resposta).
 - **Rotas:** `GET/POST /resumes`, `PATCH/DELETE /resumes/{id}`,
   `POST /resumes/{id}/activate`, `GET /interviews/meta`, `POST/GET /interviews`
   (`POST` aceita `stage` 0–4 e `job_description` na etapa 3; `GET /interviews/{id}`
@@ -911,7 +917,8 @@ docs/             produto, arquitetura, referências, catálogo de efeitos
 public/           mascote, service worker (`sw.js`) e pacote estático de imagens dos exercícios
 scripts/          validação no browser (papéis, exercício de imagem, overflow)
 e2e/              Playwright: landing, login, home, práticas, cartas,
-                  onboarding, lição e consentimento de analytics
+                  onboarding, lição, entrevistas (streaming/relatório/mãos
+                  livres) e consentimento de analytics
 playwright.config.ts  runner E2E (baseURL, trace, chromium, global setup)
 docker-compose.yml
 web.Dockerfile

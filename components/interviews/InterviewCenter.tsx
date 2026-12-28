@@ -353,7 +353,6 @@ export default function InterviewCenter() {
       setSubmitting(true);
       setError(null);
       setInterrupted(false);
-      setTyping(false);
       const payload = {
         text: cleaned,
         duration_ms: durationMs && durationMs > 0 ? Math.round(durationMs) : null,
