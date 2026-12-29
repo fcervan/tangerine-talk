@@ -36,6 +36,7 @@ from .catalog import (
 from .kokoro import KokoroError, KokoroUnavailableError
 from .kokoro import synthesize as kokoro_synthesize
 from .schemas import TestStatus
+from .speech_text import spoken_text_for_tts
 
 
 class ProviderConnectionError(Exception):
@@ -1326,6 +1327,9 @@ async def tts_synthesize(
     language: str | None = None,
 ) -> TtsResult:
     """Síntese de fala via provedor (OpenAI-compatible /audio/speech)."""
+    # Telefones/códigos longos precisam ser falados dígito a dígito; a
+    # transcrição exibida continua com o texto original.
+    text = spoken_text_for_tts(text)
     row = target.credential
     model = target.model
     provider = row.provider if row is not None else target.provider

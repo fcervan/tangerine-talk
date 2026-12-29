@@ -300,6 +300,40 @@ async def test_tutor_tts_usa_o_motor_local(
     assert fake_engine.calls[0]["voice"] == "pf_dora"
 
 
+async def test_tutor_tts_fala_telefone_digito_a_digito(
+    client: AsyncClient,
+    session: AsyncSession,
+    fake_engine: FakeEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(kokoro, "is_available", lambda: True)
+    await make_user(session, "telefone@example.com")
+    await login(client, "telefone@example.com")
+    await client.post(
+        "/me/providers",
+        json={"provider": "openai", "api_key": OPENAI_KEY},
+    )
+    await client.put(
+        "/me/providers/routes",
+        json={
+            "routes": {
+                "text": [{"provider": "openai", "model": "gpt-4.1-mini"}],
+                "tts": [{"provider": "kokoro", "model": "kokoro-v1.0", "voice": "af_heart"}],
+                "stt": [],
+                "image": [],
+            }
+        },
+    )
+
+    response = await client.post(
+        "/tutor/tts",
+        json={"text": "My phone is 11993774082", "language": "en-US"},
+    )
+    assert response.status_code == 200
+    assert response.json()["ok"] is True
+    assert fake_engine.calls[0]["text"] == "My phone is 1 1 9 9 3 7 7 4 0 8 2"
+
+
 async def test_teste_do_motor_local_devolve_audio(
     client: AsyncClient,
     session: AsyncSession,

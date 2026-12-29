@@ -40,6 +40,7 @@ from ..models import (
     UserLessonProgress,
 )
 from ..providers.client import resolve_chain, tts_with_fallback
+from ..providers.speech_text import spoken_text_for_tts
 from ..tutor.scoring import answers_equivalent, normalize
 from . import generative
 from .scripts import Script, ScriptStep, script_for, translate
@@ -248,7 +249,10 @@ async def synthesize_line(
     target = chain[0] if chain else None
     provider = target.provider if target else ""
     model = target.model if target else ""
-    digest = hashlib.sha256(f"{language}|{provider}|{model}|{text}".encode()).hexdigest()[:40]
+    # A chave usa o texto falado: se a normalização mudar a leitura de um
+    # número, o áudio antigo (lido errado) deixa de ser reaproveitado.
+    spoken = spoken_text_for_tts(text)
+    digest = hashlib.sha256(f"{language}|{provider}|{model}|{spoken}".encode()).hexdigest()[:40]
     cache_path = _tts_cache_dir() / f"{digest}.json"
     if cache_path.exists():
         try:

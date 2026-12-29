@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { apiFetch, jsonBody, type TutorTtsResult } from "@/lib/api";
+import { spokenTextForTts } from "@/lib/speech";
 
 interface TtsValue {
   playing: boolean;
@@ -41,13 +42,14 @@ export function useTts(language: string): TtsValue {
     (text: string, rate: number): boolean => {
       if (typeof window === "undefined" || !("speechSynthesis" in window)) return false;
       window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
+      const spoken = spokenTextForTts(text);
+      const utterance = new SpeechSynthesisUtterance(spoken);
       utterance.lang = language;
       utterance.rate = rate;
       utterance.onend = () => setPlaying(false);
       utterance.onerror = () => setPlaying(false);
       // Estimativa: ~2,5 palavras por segundo.
-      setDuration(Math.max(2, Math.round(text.split(/\s+/).length / 2.5)));
+      setDuration(Math.max(2, Math.round(spoken.split(/\s+/).length / 2.5)));
       window.speechSynthesis.speak(utterance);
       setPlaying(true);
       return true;

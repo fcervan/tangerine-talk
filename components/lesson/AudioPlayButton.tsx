@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { apiFetch, jsonBody, type TutorTtsResult } from "@/lib/api";
+import { spokenTextForTts } from "@/lib/speech";
 
 interface Props {
   text: string;
@@ -24,7 +25,7 @@ export default function AudioPlayButton({
   function speakWithBrowser(content: string) {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return false;
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(content);
+    const utterance = new SpeechSynthesisUtterance(spokenTextForTts(content));
     utterance.lang = language;
     window.speechSynthesis.speak(utterance);
     return true;

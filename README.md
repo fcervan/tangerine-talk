@@ -111,7 +111,9 @@ docker compose exec api python -c "from app.providers import kokoro; print(kokor
 Depois é só escolher **Kokoro (local)** no papel “Texto → fala” em `/providers`
 (ou no onboarding). O selo “Grátis · roda no servidor” aparece na tela; o
 modelo é carregado sob demanda e o áudio é cacheado em disco por hash da
-frase, então repetir a mesma lição não paga inferência de novo.
+frase, então repetir a mesma lição não paga inferência de novo. Números longos
+como telefones (`11993774082`) são falados dígito a dígito: o texto é espaçado
+só na hora de sintetizar, então a transcrição na tela não muda.
 
 | Variável | Padrão | Para quê |
 |---|---|---|
@@ -329,7 +331,10 @@ Regras:
 - a **fala** usa o STT configurado e, se ele falhar, o reconhecimento de voz do
   navegador; sem microfone, o aluno pode digitar a resposta;
 - o **áudio** usa o TTS configurado (incluindo o Kokoro local) e cai para a voz
-  do navegador quando não há rota;
+  do navegador quando não há rota; antes da síntese, sequências longas de
+  dígitos (telefones e códigos, contínuas ou formatadas) são separadas por
+  espaços para o motor falar dígito a dígito — a transcrição exibida continua
+  com o texto original (`speech_text.py` e `lib/speech.ts`);
 - cada resposta confirmada vira uma linha em `user_exercise_attempts`, dá
   **10 XP** quando acerta e avança a missão diária da habilidade;
 - o enunciado de `flashcard`, `multiple_choice` e `translation` é montado no
