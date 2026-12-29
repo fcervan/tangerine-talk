@@ -64,8 +64,16 @@ test.describe("lição", () => {
           .getByRole("button", { name: exercise.answer, exact: true })
           .click();
       } else {
+        await expect(
+          page.getByRole("button", { name: "Ver Transcrição" }),
+        ).toHaveCount(0);
         await page.getByLabel("Sua resposta").fill(exercise.answer);
         await page.getByRole("button", { name: "Verificar" }).click();
+        // No ditado, a transcrição fica disponível só depois de verificar.
+        await page.getByRole("button", { name: "Ver Transcrição" }).click();
+        await expect(
+          page.getByText(`Transcrição: ${exercise.answer}`),
+        ).toBeVisible();
       }
 
       await expect(page.getByText(/Isso mesmo! \+10 XP/)).toBeVisible();

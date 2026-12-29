@@ -686,6 +686,8 @@ const ptBR = {
       ready: "Toque para ouvir o áudio",
       feedbackRight: "Isso mesmo! +{xp} XP.",
       feedbackWrong: "Quase. A resposta é {expected}.",
+      showTranscript: "Ver Transcrição",
+      hideTranscript: "Ocultar transcrição",
     },
     writing: {
       eyebrow: "Escrita · Exercício {current} de {total}",

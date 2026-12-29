@@ -687,6 +687,8 @@ const enUS: Dictionary = {
       ready: "Tap to listen to the audio",
       feedbackRight: "That's right! +{xp} XP.",
       feedbackWrong: "Almost. The answer is {expected}.",
+      showTranscript: "Show transcript",
+      hideTranscript: "Hide transcript",
     },
     writing: {
       eyebrow: "Writing · Exercise {current} of {total}",

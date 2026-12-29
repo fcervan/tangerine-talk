@@ -317,7 +317,7 @@ interface traduzida no idioma ativo (pt-BR ou en-US):
 | Habilidade | Tipos de exercício | Como o aluno responde |
 |---|---|---|
 | **Fala** | `read_aloud`, `repeat_after`, `answer_spoken` | grava → STT do provedor → nota palavra a palavra |
-| **Escuta** | `listen_choose`, `listen_type`, `dictation` | ouve o áudio → escolhe ou escreve o que ouviu |
+| **Escuta** | `listen_choose`, `listen_type`, `dictation` | ouve o áudio → escolhe ou escreve o que ouviu; no ditado, **Ver Transcrição** aparece após verificar |
 | **Escrita** | `sentence_tiles`, `order_words`, `fill_blank`, `translate_write`, `translation` | monta a frase, completa a lacuna ou traduz |
 | **Testes** | `multiple_choice`, `matching`, `flashcard`, `image_naming` | alternativa, pares, resposta curta ou imagem |
 
@@ -337,7 +337,9 @@ Regras:
   `lesson.translateTo`), usando a glosa do item; os demais tipos usam o `prompt`
   pronto do conteúdo;
 - "mostrar a resposta" existe **só no flashcard** — nos outros tipos revelaria a
-  nota antes da tentativa;
+  nota antes da tentativa; na escuta sem alternativas (ditado), a transcrição do
+  áudio pode ser revelada pelo botão **Ver Transcrição** depois da verificação,
+  em acerto ou erro;
 - a nota da lição (em `complete`) é a média das tentativas registradas.
 
 | Arquivo | Papel |

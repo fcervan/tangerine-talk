@@ -54,6 +54,7 @@ export function ListeningCard({
   const [busy, setBusy] = useState(false);
   const [typed, setTyped] = useState("");
   const [saveFailed, setSaveFailed] = useState(false);
+  const [showTranscript, setShowTranscript] = useState(false);
   const taskRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
@@ -65,6 +66,7 @@ export function ListeningCard({
     setAnswer("");
     setTyped("");
     setSaveFailed(false);
+    setShowTranscript(false);
     tts.stop();
   }, [exercise.id, tts.stop]);
 
@@ -94,6 +96,7 @@ export function ListeningCard({
 
   const checked = grade !== null ? grade.correct : null;
   const expected = grade?.expected || exercise.answer;
+  const transcript = audioTextOf(exercise);
   const seconds = tts.duration;
 
   return (
@@ -229,12 +232,25 @@ export function ListeningCard({
               </p>
             ) : null}
             <div className="mt-4 flex flex-wrap gap-3">
+              {!hasOptions ? (
+                <button
+                  type="button"
+                  aria-expanded={showTranscript}
+                  onClick={() => setShowTranscript((value) => !value)}
+                  className="inline-flex items-center gap-2 rounded-pill border border-tangerine bg-white px-4 py-2 text-[14px] font-semibold text-tangerine-darker transition-colors hover:bg-tangerine-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tangerine"
+                >
+                  {showTranscript
+                    ? t("practice.listening.hideTranscript")
+                    : t("practice.listening.showTranscript")}
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={() => {
                   setGrade(null);
                   setAnswer("");
                   setTyped("");
+                  setShowTranscript(false);
                 }}
                 className="inline-flex items-center gap-2 rounded-pill bg-white px-4 py-2 text-[14px] font-semibold text-tangerine-darker"
               >
@@ -250,6 +266,14 @@ export function ListeningCard({
                 <ArrowIcon size={15} />
               </button>
             </div>
+            {!hasOptions && showTranscript ? (
+              <p className="mt-3 rounded-xl bg-white px-4 py-3 text-[15px] text-ink">
+                <span className="font-semibold text-tangerine-darker">
+                  {t("lesson.transcript")}
+                </span>{" "}
+                {transcript}
+              </p>
+            ) : null}
           </div>
         ) : null}
         {saveFailed ? (
